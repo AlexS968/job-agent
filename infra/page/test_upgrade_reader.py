@@ -41,6 +41,34 @@ class UpgradeReaderTest(unittest.TestCase):
         upgrade.upgrade(self.sts, self.clusters, self.rds, self.secrets,
                         "123456789012", self.cluster, self.migrator, report_reader)
 
+    def test_enrichment_upgrade_is_narrow_idempotent_and_rejects_raw_payload_access(self):
+        secret = "arn:aws:secretsmanager:us-east-1:123456789012:secret:synthetic-reader"
+        self.secrets.describe_secret.return_value = {"ARN": secret}
+        def response(**request):
+            actor = "job_agent_page_reader" if request.get("secretArn") == secret else "job_agent_migrator"
+            return {"records": [[{"stringValue": actor}]]}
+        self.rds.execute_statement.side_effect = response
+        expected = upgrade.reader.EXPECTED_COLUMNS | upgrade.FEEDBACK_READ_COLUMNS
+        before = reader_state(expected - upgrade.reader.ENRICHMENT_COLUMNS)
+        after = reader_state(expected)
+        with patch.object(upgrade.reader, "inspect_role", side_effect=[before, after, after]):
+            for _ in range(2):
+                upgrade.upgrade(self.sts, self.clusters, self.rds, self.secrets,
+                    "123456789012", self.cluster, self.migrator, enrichment_reader=secret)
+        grants = [c.kwargs["sql"] for c in self.rds.execute_statement.call_args_list
+                  if c.kwargs["sql"].startswith("GRANT")]
+        self.assertEqual(len(upgrade.reader.ENRICHMENT_GRANTS), len(grants))
+        self.assertTrue(all("linkedin_enrichment_" in sql for sql in grants))
+        self.assertFalse(any("raw_payload" in sql or "UPDATE" in sql for sql in grants))
+        partial = reader_state((expected - upgrade.reader.ENRICHMENT_COLUMNS) | {"linkedin_enrichment_work.vacancy_id"})
+        with patch.object(upgrade.reader, "inspect_role", side_effect=[partial, after]):
+            upgrade.upgrade(self.sts, self.clusters, self.rds, self.secrets,
+                "123456789012", self.cluster, self.migrator, enrichment_reader=secret)
+        with patch.object(upgrade.reader, "inspect_role", return_value=reader_state(expected | {"source_items.raw_payload"})):
+            with self.assertRaisesRegex(RuntimeError, "unexpected SELECT"):
+                upgrade.upgrade(self.sts, self.clusters, self.rds, self.secrets,
+                    "123456789012", self.cluster, self.migrator, enrichment_reader=secret)
+
     def test_partial_state_gets_only_additive_grants_and_can_replay(self):
         old = {"connect": True, "schemaUsage": True,
                "selectedColumns": list(upgrade.OLD_COLUMNS)}

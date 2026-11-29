@@ -52,6 +52,28 @@ class PageTest(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
 
+    def test_acquired_excerpt_is_plain_data_with_unverified_dates_and_bounded_response(self):
+        cells = row()
+        extra = ["LINKEDIN", "CURRENT", "UNKNOWN", "CANDIDATE", False, None, "Berlin", "GERMANY", "Berlin", 20,
+                 "ACQUIRED", None, "<script>not executable</script>" + "Java backend " * 500,
+                 False, "2026-11-25", "2 days ago", "RELATIVE_DERIVED", "HYBRID", "UNVERIFIED", "2026-11-28T12:00:00Z", "SUMMARY_FALLBACK",
+                 json.dumps({"pending": 2, "heldRecords": 10, "notices": [{"reason": "BUDGET_EXHAUSTED"}]})]
+        cells += [{"isNull": True} if v is None else {"booleanValue": v} if isinstance(v, bool)
+                  else {"longValue": v} if isinstance(v, int) else {"stringValue": v} for v in extra]
+        db = FakeDataApi([cells for _ in range(20)])
+        result = page.read_page(event(), db)
+        self.assertEqual(200, result["statusCode"])
+        payload = json.loads(result["body"])
+        self.assertEqual(20, payload["total"])
+        self.assertEqual(2,payload["enrichment"]["pending"])
+        self.assertEqual("BUDGET_EXHAUSTED",payload["enrichment"]["notices"][0]["reason"])
+        item = payload["items"][0]
+        self.assertEqual("RELATIVE_DERIVED", item["datePrecision"])
+        self.assertEqual("UNVERIFIED", item["availabilityStatus"])
+        self.assertTrue(item["descriptionTruncated"])
+        self.assertLessEqual(len(item["descriptionExcerpt"]), 600)
+        self.assertLessEqual(len(result["body"].encode()), page.MAX_BODY)
+
     def test_read_failures_identify_only_confirmed_resume_without_private_details(self):
         class Failure(Exception):
             response = {"Error": {"Code": "DatabaseResumingException", "Message": "private SQL secret"}}
@@ -187,7 +209,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(4, parameters["offset"]["longValue"])
         db.records = []
         self.assertEqual({"profile": "alex-de", "source": "ALL", "status": "CANDIDATES",
-                          "total": 0, "items": [], "nextOffset": None},
+                          "total": 0, "items": [], "nextOffset": None, "enrichment": {}},
                          json.loads(page.read_page(event(), db)["body"]))
         for bad in ("0", "21", "-1", "1e2"):
             self.assertEqual(400, page.read_page(event(limit=bad), db)["statusCode"])

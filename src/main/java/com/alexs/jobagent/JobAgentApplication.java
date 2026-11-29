@@ -194,6 +194,40 @@ public class JobAgentApplication {
             }
             case "--mode=linkedin-repair", "--mode=linkedin-geography-repair" -> runLinkedInRepair(args, context);
             case "--mode=linkedin-intake" -> runLinkedInIntake(args, context);
+            case "--mode=linkedin-enrichment-budget" -> {
+                requireOnlyOptions(args, "--mode=linkedin-enrichment-budget", "--confirm-budget-reviewed", "--confirm-paid-budget-reviewed");
+                if (!Arrays.asList(args).contains("--confirm-budget-reviewed")) {
+                    throw new IllegalArgumentException("Explicit provider accounting review is required");
+                }
+                var checkpoint=context.getBean(com.alexs.jobagent.source.service.LinkedInBudgetService.class)
+                        .confirm(Arrays.asList(args).contains("--confirm-paid-budget-reviewed"));
+                LOGGER.info("Owner-reviewed enrichment budget checkpoint recorded: {}",checkpoint);
+            }
+            case "--mode=linkedin-enrichment-once" -> {
+                requireOnlyOptions(args, "--mode=linkedin-enrichment-once");
+                var enrichment = context.getBean(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class);
+                LOGGER.info("LinkedIn enrichment: {}", enrichment.runUntil(java.time.Instant.now().plusSeconds(150)));
+            }
+            case "--mode=linkedin-enrichment-resume-reviewed" -> {
+                requireOnlyOptions(args, "--mode=linkedin-enrichment-resume-reviewed", "--confirm-account-reviewed");
+                if (!java.util.Arrays.asList(args).contains("--confirm-account-reviewed")) {
+                    throw new IllegalArgumentException("Explicit account review confirmation is required");
+                }
+                context.getBean(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class).resumeReviewedConfiguration();
+                LOGGER.info("LinkedIn enrichment configuration gate reviewed; no collection submitted");
+            }
+            case "--mode=linkedin-enrichment-status" -> {
+                requireOnlyOptions(args, "--mode=linkedin-enrichment-status");
+                String ledger = context.getBean(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class).status();
+                LOGGER.info("LinkedIn enrichment ledger: {}", ledger);
+            }
+            case "--mode=linkedin-enrichment-reconcile" -> {
+                requireOnlyOptions(args, "--mode=linkedin-enrichment-reconcile", "--batch-id=", "--snapshot-id=");
+                context.getBean(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class).reconcile(
+                        java.util.UUID.fromString(option(args, "--batch-id=")),
+                        option(args, "--snapshot-id="));
+                LOGGER.info("LinkedIn enrichment snapshot association verified; no new collection submitted");
+            }
             case "--mode=himalayas-intake" -> runHimalayasIntake(args, context);
             case "--mode=evaluation-input-refresh" -> {
                 requireOnlyOptions(args, "--mode=evaluation-input-refresh", "--after-id=", LIMIT_OPTION);

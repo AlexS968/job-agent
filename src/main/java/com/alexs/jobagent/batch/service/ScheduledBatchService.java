@@ -29,14 +29,17 @@ public class ScheduledBatchService {
     private final EvaluationService evaluations;
     private final GmailCutoverService gmail;
     private final Clock clock;
+    private final com.alexs.jobagent.source.service.LinkedInEnrichmentService enrichment;
 
     public ScheduledBatchService(ScheduledBatchRepository repository, BatchPipelineService pipeline,
-                                 EvaluationService evaluations, GmailCutoverService gmail, Clock clock) {
+                                 EvaluationService evaluations, GmailCutoverService gmail, Clock clock,
+                                 com.alexs.jobagent.source.service.LinkedInEnrichmentService enrichment) {
         this.repository = repository;
         this.pipeline = pipeline;
         this.evaluations = evaluations;
         this.gmail = gmail;
         this.clock = clock;
+        this.enrichment = enrichment;
     }
 
     /** One Berlin-date slot for collection and both profile sweeps. */
@@ -57,6 +60,8 @@ public class ScheduledBatchService {
         Instant deadline = started.plus(Duration.ofMinutes(24));
         try {
             collectGmail(started.plus(Duration.ofMinutes(3)));
+            var acquired = enrichment.runUntil(started.plusSeconds(330));
+            LOGGER.info("LinkedIn enrichment: {}", acquired);
             var base = pipeline.runWithoutShortlist(profiles.getFirst(), 50, Duration.ofMinutes(10), 20);
             if ("FAILED".equals(base.outcome()) || "TIME_LIMIT".equals(base.outcome())) {
                 throw new IllegalStateException("Batch pipeline failed or reached its time limit");

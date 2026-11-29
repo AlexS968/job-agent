@@ -42,10 +42,12 @@ class ScheduledBatchServiceTest {
     private final BatchPipelineService pipeline = mock(BatchPipelineService.class);
     private final EvaluationService evaluations = mock(EvaluationService.class);
     private final GmailCutoverService gmail = mock(GmailCutoverService.class);
+    private final com.alexs.jobagent.source.service.LinkedInEnrichmentService enrichment =
+            mock(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class);
     private final LoadedProfileDTO de = profile("alex-de", "DE");
     private final LoadedProfileDTO at = profile("alex-at", "AT");
     private final ScheduledBatchService service = new ScheduledBatchService(
-            repository, pipeline, evaluations, gmail, Clock.fixed(START, ZoneOffset.UTC));
+            repository, pipeline, evaluations, gmail, Clock.fixed(START, ZoneOffset.UTC), enrichment);
 
     private static LoadedProfileDTO profile(String id, String country) {
         return new LoadedProfileDTO(new SearchProfileDTO(id, "v1", country,
@@ -59,18 +61,19 @@ class ScheduledBatchServiceTest {
         when(gmail.runUntil(GMAIL_DEADLINE)).thenReturn(
                 new GmailCutoverService.Result(true, false, false, 1, 0, 1, 0));
         when(pipeline.runWithoutShortlist(eq(de), eq(50), any(), eq(20))).thenReturn(emptyRun("NO_NEW_VACANCIES"));
-        when(evaluations.evaluate(any(), eq(0L), eq(500), eq("rules-v2")))
+        when(evaluations.evaluate(any(), eq(0L), eq(500), eq("rules-v3")))
                 .thenReturn(new EvaluationBatchResultDTO(0, 0, 0, 0, false));
     }
 
     @Test
     void gmailPrecedesCollectionAndBothEvaluationSweeps() {
         service.run(List.of(de, at));
-        var order = inOrder(gmail, pipeline, evaluations, repository);
+        var order = inOrder(gmail, enrichment, pipeline, evaluations, repository);
         order.verify(gmail).runUntil(GMAIL_DEADLINE);
+        order.verify(enrichment).runUntil(START.plusSeconds(330));
         order.verify(pipeline).runWithoutShortlist(eq(de), eq(50), any(), eq(20));
-        order.verify(evaluations).evaluate(de, 0, 500, "rules-v2");
-        order.verify(evaluations).evaluate(at, 0, 500, "rules-v2");
+        order.verify(evaluations).evaluate(de, 0, 500, "rules-v3");
+        order.verify(evaluations).evaluate(at, 0, 500, "rules-v3");
         order.verify(repository).finishInvocation(DATE, "COMPLETE");
     }
 
@@ -79,7 +82,7 @@ class ScheduledBatchServiceTest {
         when(gmail.runUntil(GMAIL_DEADLINE)).thenThrow(new GmailAccessException("Gmail request failed with HTTP 503"));
         service.run(List.of(de, at));
         verify(pipeline).runWithoutShortlist(eq(de), eq(50), any(), eq(20));
-        verify(evaluations).evaluate(at, 0, 500, "rules-v2");
+        verify(evaluations).evaluate(at, 0, 500, "rules-v3");
         verify(repository).finishInvocation(DATE, "COMPLETE");
     }
 

@@ -33,6 +33,7 @@ public class LinkedInIntakeService {
     private static final int MAX_CARDS_PER_RUN = 100;
     private final GmailReadClient gmail;
     private final LinkedInAlertParser parser;
+    private final LinkedInEnrichmentService enrichment;
     private final GmailAlertRepository messages;
     private final SourceItemRepository sources;
     private final VacancyPersistenceService vacancies;
@@ -45,8 +46,9 @@ public class LinkedInIntakeService {
     public LinkedInIntakeService(GmailReadClient gmail, LinkedInAlertParser parser, GmailAlertRepository messages,
                                  SourceItemRepository sources, VacancyPersistenceService vacancies,
                                  AgentRunService runs, OutboxService outbox, SourceContentDigest digests,
-                                 JsonMapper json, PlatformTransactionManager manager) {
+                                 JsonMapper json, PlatformTransactionManager manager, LinkedInEnrichmentService enrichment) {
         this.gmail = gmail;
+        this.enrichment = enrichment;
         this.parser = parser;
         this.messages = messages;
         this.sources = sources;
@@ -218,6 +220,7 @@ public class LinkedInIntakeService {
                     vacancy, sourceId, null, observed, digest,
                     card.hasAdvertisedTitle());
             if (stored.change() == VacancyChangeDTO.CREATED) {
+                enrichment.enrollNew(stored.vacancyId(), card, observed);
                 outbox.vacancyDiscovered(stored.vacancyId(), runId);
                 created++;
             } else if (stored.change() == VacancyChangeDTO.UPDATED) {

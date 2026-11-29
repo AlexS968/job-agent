@@ -131,4 +131,14 @@ public class VacancyRepository {
                         + "content_digest = ? WHERE id = ?", vacancy.title(), vacancy.location(), description,
                 Timestamp.from(observedAt), digest, id);
     }
+    public boolean hasLinkedInEnrichment(long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM linkedin_enrichment_evidence WHERE vacancy_id = ?)", Boolean.class, id));
+    }
+
+    public void updateLinkedInContent(long id, String title, String location, String description, String digest) {
+        jdbc.update("UPDATE vacancies SET title = ?, location = ?, description = ?, content_digest = ? WHERE id = ?",
+                title, location, description, digest, id);
+    }
+
 }

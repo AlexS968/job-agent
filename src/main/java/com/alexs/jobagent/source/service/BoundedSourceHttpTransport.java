@@ -46,11 +46,21 @@ public class BoundedSourceHttpTransport {
     }
 
     public Response postJson(URI uri, String authorization, String json) throws IOException {
-        HttpRequest request = HttpRequest.newBuilder(uri).timeout(REQUEST_TIMEOUT)
+        return postJson(uri, authorization, json, completionTimeout);
+    }
+
+    public Response getAuthorized(URI uri, String authorization, Duration budget) throws IOException {
+        HttpRequest request = HttpRequest.newBuilder(uri).timeout(shorter(REQUEST_TIMEOUT, budget))
+                .header("Authorization", "Bearer " + authorization).GET().build();
+        return send(request, shorter(completionTimeout, budget));
+    }
+
+    public Response postJson(URI uri, String authorization, String json, Duration budget) throws IOException {
+        HttpRequest request = HttpRequest.newBuilder(uri).timeout(shorter(REQUEST_TIMEOUT, budget))
                 .header("Authorization", "Bearer " + authorization)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build();
-        return send(request, completionTimeout);
+        return send(request, shorter(completionTimeout, budget));
     }
 
     private static Duration shorter(Duration limit, Duration budget) {

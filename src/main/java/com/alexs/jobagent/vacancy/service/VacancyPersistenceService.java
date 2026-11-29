@@ -111,7 +111,10 @@ public class VacancyPersistenceService {
             if (current.employerDbId() != candidate.employerDbId()) {
                 throw new VacancyConflictException("Listing identity has conflicting employer identity");
             }
-            if (observationStartedAt.isBefore(current.observationStartedAt())) {
+            if ("linkedin".equals(candidate.sourceNamespace()) && vacancies.hasLinkedInEnrichment(vacancyId)) {
+                // Keep the acquired posting current; the teaser is still linked as immutable provenance.
+                change = VacancyChangeDTO.UNCHANGED;
+            } else if (observationStartedAt.isBefore(current.observationStartedAt())) {
                 change = VacancyChangeDTO.STALE;
             } else if (!titleSupported) {
                 // A link-only observation retains provenance but cannot replace an established title.
@@ -130,4 +133,18 @@ public class VacancyPersistenceService {
         links.link(vacancyId, sourceItemId);
         return new LiveResult(vacancyId, change);
     }
+    public void enrichLinkedIn(long vacancyId, String jobId, long sourceId, String title, String location,
+                               String description, String digest) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Enrichment requires its evidence transaction");
+        }
+        var current = vacancies.lockObserved("linkedin", jobId);
+        if (current.id() != vacancyId) {
+            throw new VacancyConflictException("Enrichment identity mismatch");
+        }
+        // Do not move the original alert timestamp or first-discovery identity.
+        vacancies.updateLinkedInContent(vacancyId, title, location, description, digest);
+        links.link(vacancyId, sourceId);
+    }
+
 }
