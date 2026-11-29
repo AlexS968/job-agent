@@ -176,3 +176,124 @@ The owner approved a manual provider-accounting checkpoint without a billing-pri
 ### Current-revision local verification — 2026-11-29
 
 Focused Java (24 unit/21 integration), Python/page/grants (57 selected cases across approved runs), Node (5), infrastructure contracts (8), scoped HCL formatting and isolated init/validate passed. The initial Python fixture failures and formatter failure were corrected only after the recorded approvals. Runtime app-role free/paid budget permission paths are covered. Exact commands/results and historical attempts remain in the [implementation guide](PHASE_9C_LINKEDIN_ENRICHMENT.md). Independent diff review and all cloud/security release gates remain pending; this does not close Phase 9C or resolve country/feedback behavior.
+
+## Step 1: source-backed LinkedIn location assessment (local preparation)
+
+Prepared on `codex/9c-linkedin-geography` from merged PR #78. This is a local,
+review-pending change, not evidence of enrichment deployment or AWS acceptance.
+No provider request or production refresh is part of this increment.
+
+**Interpretation.** A dedicated, current role-location field has the same meaning
+for LinkedIn as for Greenhouse/Lever: it supports the role's work location, never
+the owner's personal immigration/work authorization. Country names in arbitrary
+company text, headquarters, generic remote scopes and short stays abroad do not
+establish ongoing work-country support. Working arrangement remains a separate
+source claim. Deterministic English role-bound statements are recognized narrowly;
+unrecognized/contradictory restrictions stay `UNKNOWN` with their source, field
+and bounded excerpt. This is not multilingual legal or natural-language analysis.
+
+| Synthetic evidence | Advertised geography / arrangement | DE | AT |
+|---|---|---|---|
+| Dedicated `Berlin, Germany` | Germany / unknown | CONFIRMED | UNKNOWN |
+| Dedicated `Vienna, Austria` | Austria / unknown | UNKNOWN | CONFIRMED |
+| Dedicated `Germany (Remote)` | Germany / remote | CONFIRMED | UNKNOWN |
+| Dedicated `Austria (Hybrid)` | Austria / hybrid | UNKNOWN | CONFIRMED |
+| `Remote Europe` or `Worldwide`, no country list | Europe or Worldwide / remote if stated | UNKNOWN | UNKNOWN |
+| Role explicitly permits ongoing work from Germany and Austria | Preserve advertised geography | CONFIRMED | CONFIRMED |
+| Remote work explicitly limited to France | Preserve advertised geography | UNKNOWN, restriction retained | UNKNOWN, restriction retained |
+| Berlin role; Austria allowed only for 12 weeks/year | Germany / as stated | CONFIRMED | UNKNOWN |
+| Acquired posting Germany; compatible card Austria | Conflicting claims retained | UNKNOWN | UNKNOWN |
+| Headquarters mention, missing location or unsupported wording | Unknown unless a dedicated field supports it | UNKNOWN | UNKNOWN |
+
+The decision table is encoded in synthetic tests. The five LinkedIn country-policy
+unit tests passed in the approved focused run; the affected PostgreSQL regressions
+passed after the two fixture-only corrections described below. A placeholder title and absent description still cannot establish
+role relevance merely because location is known.
+
+**Evidence selection and fingerprint.** Alert observations use their own card only,
+matched by vacancy and LinkedIn job ID. Acquired observations may use the latest
+card for that exact vacancy/job whose original email timestamp is no later than
+acquisition (`fetched_at`, source ID tie-breaker). Later mail cannot silently amend
+an earlier acquired observation. Card and acquired location conflicts are retained,
+not silently resolved. Only selected card source ID/location extend Java's existing
+LinkedIn revision; other sources retain their exact revision contract. Intake writes
+the card before constructing its outbox snapshot, so both paths use the same input.
+
+**Currentness audit.** Default rules evaluation selects `rules-linkedin-location-v1`
+with `country-linkedin-v1` for LinkedIn; other sources retain `rules-v3/country-v1`.
+Scheduled sweeps, manual rules evaluation, SQS evaluation/receipt identity, Java
+shortlists, page cards, Source Report and diagnostic SQL select the applicable pair
+by source. Explicit legacy/extraction modes retain their prior country behavior;
+they do not acquire the new location interpretation in place. Historical evaluations
+and receipts remain stored. Old LinkedIn results are stale until a later approved
+bounded normal evaluation sweep; old SQS messages are not automatically replayed.
+Feedback validation is audited for the correct pair, but LinkedIn feedback remains
+disabled in both the page editor and server validation in this increment. Existing
+non-LinkedIn feedback behavior, dates, filters and authorization are unchanged.
+
+**V31 and grants.** V29 already covers vacancy content, source payload and link
+changes. V31 only closes the separately stored card-location gap: insert/update/
+removal of selected compatible card evidence invalidates the input projection under
+the vacancy lock. Unchanged replay, title-only card edits and unselected card changes
+do not invalidate it. A new/changed source link still follows V29's existing rules.
+No historical rows or full-table fingerprints are rewritten by the migration.
+The only new page-reader permission is `SELECT (country_evidence)` on
+`public.vacancy_evaluations`; no raw mail/payload or writer grants are added.
+
+**Later reviewed rollout (do not execute during implementation).** Use the shared
+Phase 9C release window: one reviewed image with V30/V31, exact-image security scan,
+migrations before runtime switching, and the existing page package deployment.
+Using the existing reviewed account/cluster/migrator/reader environment variables,
+the additive, metadata-checked upgrade is:
+
+```sh
+python3 infra/page/upgrade_reader.py --country-evidence
+```
+
+Run this column-only step before `--enrichment` if the PR #78 projection is not yet
+granted. In that case it verifies just the new column under the reader; the already
+reviewed `--enrichment` step then verifies both profiles' complete page queries.
+When enrichment grants already exist, `--country-evidence` verifies both page
+queries itself. Both paths reject unexpected SELECT/write privileges. Review/approve any normal bounded rules
+sweep separately; it uses stored evidence and makes no historical acquisitions.
+Before that sweep, the page may show `STALE` or `INPUT_REFRESH_REQUIRED`, not queued
+or failed processing. Verify representative LinkedIn DE/AT locations, explicit
+restrictions/conflicts, unchanged career-board results, Source Report counts and
+continued LinkedIn feedback gating after deployment. Do not infer success from
+these local plans. Roll back application/page packages together if necessary;
+retain additive V31 and historical data, and refresh projections using the selected
+application version before treating results as current. No production repair or
+backfill is authorized here. Feedback availability and further 9C browsing changes
+remain separate follow-ups before Telegram.
+
+### Local verification, 2026-11-29
+
+The first focused Maven run passed 23 unit tests and executed 84 integration tests
+with one failure and three errors: a stale expected migration count (30 versus 31)
+and retained Gmail message fixtures causing duplicate keys. Only those fixtures
+were corrected. The approved affected rerun passed all 25 `RuleEvaluationIT` and
+`LinkedInCountryEvidenceIT` tests. The other 59 integration tests and 23 unit tests
+retain their passing results; they were not repeated. This is combined focused
+evidence, not a full-suite or PR Quality Gate result.
+
+The sequential page/SQL/permission suite passed 60 tests; Node presentation passed
+6 tests. Python syntax, the added documentation link/anchor and `git diff --check`
+passed. No AWS/Bright Data request, image build/scan, deployment, production refresh
+or full Maven suite ran. PR CI, exact-release-image security checks and separately
+approved cloud acceptance remain pending; Phase 9C is not complete.
+
+P2 geography review follow-up: the shared SQL location projection now covers the
+same supported single-country city/location forms (including Munich/München,
+Hamburg and Graz) and uses the compatible card when an acquired posting omits
+location. Vacancy cards and Source Report geographic filtering use that same
+fallback; the shared Market Analysis projection follows it too. Europe/Worldwide
+and ambiguous/multi-country labels remain distinct/unknown as appropriate, with
+no profile-country or eligibility inference. The first affected SQL run executed eight tests with one failure because the new
+fixture omitted the enrichment work parent rows; the existing helper truncated
+PostgreSQL stderr behind cascade notices. Only the synthetic fixture was corrected.
+The approved affected rerun passed all eight SQL tests in 7.792 seconds (exit 0),
+including reader-role projections and report filters. Separate full PostgreSQL
+error capture was enabled outside the repository; no further failure occurred.
+`git diff --check` passed. Java, V31 and grants
+are unchanged, so the successful Java and permission evidence is retained. The
+previous 60-test Python result describes the pre-follow-up revision.

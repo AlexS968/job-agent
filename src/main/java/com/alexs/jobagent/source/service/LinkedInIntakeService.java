@@ -219,6 +219,7 @@ public class LinkedInIntakeService {
             VacancyPersistenceService.LiveResult stored = vacancies.persistObserved(
                     vacancy, sourceId, null, observed, digest,
                     card.hasAdvertisedTitle());
+            messages.card(alert.messageId(), card, sourceId, stored.vacancyId(), stored.change().name());
             if (stored.change() == VacancyChangeDTO.CREATED) {
                 enrichment.enrollNew(stored.vacancyId(), card, observed);
                 outbox.vacancyDiscovered(stored.vacancyId(), runId);
@@ -227,7 +228,6 @@ public class LinkedInIntakeService {
                 outbox.vacancyUpdated(stored.vacancyId(), runId);
                 updated++;
             }
-            messages.card(alert.messageId(), card, sourceId, stored.vacancyId(), stored.change().name());
         }
         runs.succeedLive(runId, created > 0 ? RunResultDTO.CREATED
                 : updated > 0 ? RunResultDTO.UPDATED : RunResultDTO.UNCHANGED);

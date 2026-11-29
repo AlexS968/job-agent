@@ -300,10 +300,10 @@ public class LinkedInAlertParser {
         if (normalized.matches("(?:remote[- ]*europe|europe(?:an)?(?: union)?[ ,()-]+remote\\)?|remote[ ,()-]+(?:europe|european union)\\)?)")) {
             return "REMOTE_EUROPE";
         }
-        if (normalized.matches("(?:berlin|munich|münchen|hamburg|germany|deutschland)(?:,? germany)?(?: \\(remote\\))?")) {
+        if (normalized.matches("(?:berlin|munich|münchen|hamburg|germany|deutschland)(?:,? germany)?(?: \\((?:remote|hybrid|on-site|onsite)\\))?")) {
             return "GERMANY";
         }
-        if (normalized.matches("(?:vienna|wien|graz|austria|österreich)(?:,? austria)?(?: \\(remote\\))?")) {
+        if (normalized.matches("(?:vienna|wien|graz|austria|österreich)(?:,? austria)?(?: \\((?:remote|hybrid|on-site|onsite)\\))?")) {
             return "AUSTRIA";
         }
         return "UNKNOWN";

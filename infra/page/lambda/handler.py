@@ -15,13 +15,25 @@ MAX_BODY = 64_000
 MIN_COMPARABLE_FEEDBACK = 10
 
 def advertised_location_sql(column):
-    # Column expressions are static call-site constants, never request input.
-    return rf"""CASE
-      WHEN lower(btrim({column})) ~ '^(germany|deutschland|berlin|berlin, germany)( \(remote\))?$' THEN 'GERMANY'
-      WHEN lower(btrim({column})) ~ '^(austria|österreich|vienna|wien|vienna, austria)( \(remote\))?$' THEN 'AUSTRIA'
-      WHEN lower(btrim({column})) ~ '^(remote[- ]*europe|europe(an)?( union)?[ ,()-]+remote[)]?|remote[ ,()-]+(europe|european union)[)]?)$' THEN 'REMOTE_EUROPE'
-      WHEN lower(btrim({column})) IN ('remote worldwide','worldwide','remote anywhere') THEN 'REMOTE_WORLDWIDE'
-      ELSE 'UNKNOWN' END"""
+    # Static column expressions only. Match dedicated location labels, including
+    # the single-country forms accepted by LinkedInRoleLocation, not arbitrary prose.
+    countries = "(germany|deutschland|austria|österreich|france|berlin|munich|münchen|hamburg|vienna|wien|graz|paris)"
+    german = r"value ~ '\m(germany|deutschland|berlin|munich|münchen|hamburg)\M'"
+    austrian = r"value ~ '\m(austria|österreich|vienna|wien|graz)\M'"
+    french = r"value ~ '\m(france|paris)\M'"
+    label = rf"""btrim(regexp_replace(replace(replace(regexp_replace(lower(btrim({column})),
+        '\m(remote|hybrid|on-site|onsite|only)\M', '', 'g'), '(', ' '), ')', ' '),
+        '^[-, ]+|[-, ]+$', '', 'g'))"""
+    valid = rf"""length(value) <= 255 AND
+        value !~ '\m(headquarters|head office|office address|temporary|weeks?|abroad|except|not)\M' AND
+        label ~ '^([[:alpha:]. -]+,\s*)?{countries}(\s*(/|,|&|and)\s*{countries}){{0,4}}$'"""
+    return rf"""(SELECT CASE
+      WHEN {valid} AND {german} AND NOT ({austrian}) AND NOT ({french}) THEN 'GERMANY'
+      WHEN {valid} AND {austrian} AND NOT ({german}) AND NOT ({french}) THEN 'AUSTRIA'
+      WHEN value ~ '^(remote[- ]*europe|europe(an)?( union)?[ ,()-]+remote[)]?|remote[ ,()-]+(europe|european union)[)]?)$' THEN 'REMOTE_EUROPE'
+      WHEN value IN ('remote worldwide','worldwide','remote anywhere') THEN 'REMOTE_WORLDWIDE'
+      ELSE 'UNKNOWN' END
+      FROM (SELECT lower(btrim({column})) AS value, {label} AS label) role_location)"""
 
 
 LINKEDIN_SQL = """
@@ -57,8 +69,8 @@ LEFT JOIN LATERAL (
   WHERE e.vacancy_id = v.id AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision)
-    AND e.profile_id = :profile AND e.policy_version = 'rules-v3'
-    AND e.country_evidence_policy = 'country-v1'
+    AND e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND e.criteria_hash = (SELECT criteria_hash FROM evaluation_profiles WHERE profile_id = :profile
       ORDER BY first_seen_at DESC, profile_version DESC LIMIT 1)
     AND e.profile_version = (
@@ -102,12 +114,12 @@ def current_shortlist_ctes(profile_filter, for_source_report=False):
   JOIN vacancies v ON v.id = e.vacancy_id
   JOIN employers em ON em.id = v.employer_id
   JOIN source_items si ON si.id = e.source_item_id
-  WHERE e.policy_version = 'rules-v3'
+  WHERE e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
         AND (fingerprint.expires_at IS NULL OR fingerprint.expires_at > now()))
-    AND e.country_evidence_policy = 'country-v1'
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND e.country_eligibility = 'CONFIRMED'
     AND e.decision IN ('SUITABLE', 'NEEDS_REVIEW')
     AND e.role_classification IN ('PREFERRED', 'RESERVE')
@@ -132,15 +144,15 @@ WITH profile AS (
          CASE WHEN v.source_namespace = 'linkedin' THEN 'LINKEDIN'
               WHEN v.source_namespace = 'himalayas' THEN 'HIMALAYAS' ELSE 'CAREER_BOARDS' END AS channel,
          e.id, e.decision, e.role_classification, e.reasons, e.unknowns, e.profile_version,
-         e.vacancy_revision, e.country_eligibility, candidate.decision AS candidate_decision,
+         e.vacancy_revision, e.country_eligibility, e.country_evidence, candidate.decision AS candidate_decision,
          coalesce(enrichment.company_name, card.advertised_employer) AS advertised_employer,
          CASE WHEN enrichment.vacancy_id IS NOT NULL THEN v.title ELSE card.advertised_title END AS advertised_title,
-         CASE WHEN enrichment.vacancy_id IS NOT NULL THEN v.location ELSE card.advertised_location END AS advertised_location,
+         CASE WHEN enrichment.vacancy_id IS NOT NULL THEN coalesce(v.location, card.advertised_location) ELSE card.advertised_location END AS advertised_location,
          work.status AS acquisition_status, work.reason AS acquisition_reason,
          enrichment.description_excerpt, enrichment.description_truncated, enrichment.posted_date_reported,
          enrichment.posted_relative, enrichment.date_precision, enrichment.working_arrangement,
          enrichment.availability_status, enrichment.acquired_at, enrichment.description_source,
-         CASE WHEN enrichment.vacancy_id IS NOT NULL THEN {advertised_location_sql('v.location')}
+         CASE WHEN enrichment.vacancy_id IS NOT NULL THEN {advertised_location_sql('coalesce(v.location, card.advertised_location)')}
               WHEN v.source_namespace = 'linkedin' THEN coalesce(card.parsed_direction, card.advertised_direction, 'UNKNOWN')
               ELSE {advertised_location_sql('v.location')} END AS advertised_direction,
          f.id AS feedback_id, f.owner_decision, f.owner_reason, f.evaluation_id AS feedback_evaluation_id,
@@ -151,18 +163,18 @@ WITH profile AS (
               ELSE 'NOT_EVALUATED' END AS evaluation_state
   FROM vacancies v JOIN employers em ON em.id = v.employer_id
   JOIN LATERAL (
-    SELECT si.id, si.source_namespace, si.input_version FROM vacancy_sources vs JOIN source_items si ON si.id = vs.source_item_id
+    SELECT si.id, si.source_namespace, si.input_version, si.listing_id, si.fetched_at FROM vacancy_sources vs JOIN source_items si ON si.id = vs.source_item_id
     WHERE vs.vacancy_id = v.id AND si.content_digest IS NOT DISTINCT FROM v.content_digest
     ORDER BY si.id DESC LIMIT 1
   ) si ON TRUE
   LEFT JOIN vacancy_evaluation_inputs i ON i.vacancy_id = v.id AND i.source_item_id = si.id
   LEFT JOIN LATERAL (
     SELECT e.id, e.decision, e.role_classification, e.reasons, e.unknowns, e.profile_version,
-           e.vacancy_revision, e.country_eligibility FROM vacancy_evaluations e JOIN profile p
+           e.vacancy_revision, e.country_eligibility, e.country_evidence FROM vacancy_evaluations e JOIN profile p
       ON p.profile_version = e.profile_version AND p.criteria_hash = e.criteria_hash
     WHERE e.vacancy_id = v.id AND e.source_item_id = si.id AND e.vacancy_revision = i.input_fingerprint
-      AND e.profile_id = :profile AND e.policy_version = 'rules-v3'
-      AND e.country_evidence_policy = 'country-v1'
+      AND e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+      AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     ORDER BY e.evaluated_at DESC, e.id DESC LIMIT 1
   ) e ON TRUE
   LEFT JOIN linkedin_enrichment_work work ON work.vacancy_id = v.id
@@ -170,10 +182,14 @@ WITH profile AS (
   LEFT JOIN vacancy_candidate_assessments candidate ON candidate.source_item_id = si.id
     AND candidate.policy_version = 'java-backend-candidate-v3'
   LEFT JOIN LATERAL (
-    SELECT card.advertised_employer, card.advertised_title, card.advertised_location,
+    SELECT card.advertised_employer, card.advertised_title,
+           coalesce(card.advertised_location, card.direction_evidence) AS advertised_location,
            card.parsed_direction, card.advertised_direction FROM vacancy_sources vs JOIN source_items observation ON observation.id = vs.source_item_id
     JOIN gmail_alert_cards card ON card.source_item_id = observation.id
-    WHERE vs.vacancy_id = v.id ORDER BY observation.fetched_at DESC, observation.id DESC LIMIT 1
+    WHERE vs.vacancy_id = v.id AND observation.listing_id = si.listing_id
+      AND ((si.input_version = 'linkedin-alert-v1' AND observation.id = si.id)
+        OR (si.input_version = 'linkedin-posting-content-v1' AND observation.fetched_at <= si.fetched_at))
+    ORDER BY observation.fetched_at DESC, observation.id DESC LIMIT 1
   ) card ON TRUE
   LEFT JOIN LATERAL (
     SELECT id, owner_decision, owner_reason, evaluation_id FROM review_feedback
@@ -210,7 +226,7 @@ SELECT entries.id, entries.vacancy_id,
        entries.advertised_location, totals.total, entries.acquisition_status, entries.acquisition_reason,
        entries.description_excerpt, entries.description_truncated, entries.posted_date_reported, entries.posted_relative,
        entries.date_precision, entries.working_arrangement, entries.availability_status, entries.acquired_at::text, entries.description_source,
-       (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget
+       (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget, entries.country_evidence
 FROM (SELECT count(*) AS total FROM filtered) totals
 LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY vacancy_id DESC LIMIT :limit OFFSET :offset) entries ON TRUE
 """
@@ -238,12 +254,12 @@ WITH current_profile AS (
       AND cs.source_item_id = e.source_item_id AND cs.source_rank = 1
   JOIN vacancies v ON v.id = e.vacancy_id
   JOIN source_items si ON si.id = e.source_item_id
-  WHERE e.policy_version = 'rules-v3'
+  WHERE v.source_namespace <> 'linkedin' AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
         AND (fingerprint.expires_at IS NULL OR fingerprint.expires_at > now()))
-    AND e.country_evidence_policy = 'country-v1'
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND e.country_eligibility = 'CONFIRMED'
     AND e.decision IN ('SUITABLE', 'NEEDS_REVIEW')
     AND e.role_classification IN ('PREFERRED', 'RESERVE')
@@ -307,15 +323,16 @@ WITH active_sources AS (
          si.source_namespace, e.vacancy_id, e.profile_id, e.profile_version,
          e.decision, e.role_classification, e.country_eligibility, e.reasons, e.unknowns
   FROM current_source cs JOIN source_items si ON si.id = cs.source_item_id
+  JOIN vacancies v ON v.id = cs.vacancy_id
   JOIN vacancy_evaluations e ON e.vacancy_id = cs.vacancy_id AND e.source_item_id = cs.source_item_id
   JOIN profiles p ON p.profile_id = e.profile_id AND p.profile_version = e.profile_version
                  AND p.criteria_hash = e.criteria_hash
-  WHERE cs.rank = 1 AND e.policy_version = 'rules-v3'
+  WHERE cs.rank = 1 AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
         AND (fingerprint.expires_at IS NULL OR fingerprint.expires_at > now()))
-    AND e.country_evidence_policy = 'country-v1'
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
   ORDER BY si.source_namespace, e.vacancy_id, e.profile_id, e.evaluated_at DESC, e.id DESC
 ), rows AS (
   SELECT s.namespace, p.profile_id, p.profile_version,
@@ -391,12 +408,12 @@ WITH active_sources AS (
   JOIN source_items si ON si.id = e.source_item_id
   JOIN active_sources a ON a.namespace = si.source_namespace
   JOIN vacancies v ON v.id = e.vacancy_id
-  WHERE e.profile_id = :profile AND e.policy_version = 'rules-v3'
+  WHERE e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
         AND (fingerprint.expires_at IS NULL OR fingerprint.expires_at > now()))
-    AND e.country_evidence_policy = 'country-v1'
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
       OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
@@ -440,12 +457,12 @@ WITH active_sources AS (
   JOIN source_items si ON si.id = e.source_item_id
   JOIN active_sources a ON a.namespace = si.source_namespace
   JOIN vacancies v ON v.id = e.vacancy_id
-  WHERE e.profile_id = :profile AND e.policy_version = 'rules-v3'
+  WHERE e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
         AND (fingerprint.expires_at IS NULL OR fingerprint.expires_at > now()))
-    AND e.country_evidence_policy = 'country-v1'
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
       OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
@@ -574,8 +591,8 @@ REPORT_SOURCE_NAMESPACES = """
 ADVERTISED_DIRECTION_SQL = """
 CASE
   WHEN c.namespace = 'linkedin:brightdata' AND c.content_digest = v.content_digest THEN
-    """ + advertised_location_sql("v.location") + """
-  WHEN c.channel = 'LINKEDIN' THEN coalesce(card.parsed_direction, card.advertised_direction)
+    """ + advertised_location_sql("coalesce(v.location, card.advertised_location, card.direction_evidence)") + """
+  WHEN c.namespace = 'linkedin:gmail' THEN coalesce(card.parsed_direction, card.advertised_direction)
   WHEN c.namespace = v.source_namespace AND c.content_digest = v.content_digest THEN
     """ + advertised_location_sql("v.location") + """
 END
@@ -615,7 +632,17 @@ WITH report_period AS (
          (a.policy_version = 'java-backend-candidate-v3' OR a.decision IN ('CANDIDATE','REVIEW')) AS assessment_compatible,
     """ + ADVERTISED_DIRECTION_SQL + """ AS advertised
   FROM cohort c JOIN vacancies v ON v.id = c.vacancy_id
-  LEFT JOIN gmail_alert_cards card ON card.source_item_id = c.source_item_id AND c.channel = 'LINKEDIN'
+  LEFT JOIN LATERAL (
+    SELECT card.parsed_direction, card.advertised_direction, card.advertised_location, card.direction_evidence
+    FROM vacancy_sources vs JOIN source_items observation ON observation.id = vs.source_item_id
+    JOIN gmail_alert_cards card ON card.source_item_id = observation.id
+    JOIN source_items assessed ON assessed.id = c.source_item_id
+    WHERE vs.vacancy_id = c.vacancy_id AND c.channel = 'LINKEDIN'
+      AND observation.source_namespace = 'linkedin:gmail' AND observation.listing_id = assessed.listing_id
+      AND (observation.id = c.source_item_id
+        OR (c.namespace = 'linkedin:brightdata' AND observation.fetched_at <= c.fetched_at))
+    ORDER BY observation.fetched_at DESC, observation.id DESC LIMIT 1
+  ) card ON TRUE
   LEFT JOIN LATERAL (
     SELECT a.policy_version, a.decision FROM vacancy_candidate_assessments a
     WHERE a.source_item_id = c.source_item_id
@@ -727,7 +754,17 @@ WITH berlin_clock AS (
 ), evidence AS MATERIALIZED (
   SELECT c.*, """ + ADVERTISED_DIRECTION_SQL + """ AS advertised
   FROM cohort c JOIN vacancies v ON v.id = c.vacancy_id
-  LEFT JOIN gmail_alert_cards card ON card.source_item_id = c.source_item_id AND c.channel = 'LINKEDIN'
+  LEFT JOIN LATERAL (
+    SELECT card.parsed_direction, card.advertised_direction, card.advertised_location, card.direction_evidence
+    FROM vacancy_sources vs JOIN source_items observation ON observation.id = vs.source_item_id
+    JOIN gmail_alert_cards card ON card.source_item_id = observation.id
+    JOIN source_items assessed ON assessed.id = c.source_item_id
+    WHERE vs.vacancy_id = c.vacancy_id AND c.channel = 'LINKEDIN'
+      AND observation.source_namespace = 'linkedin:gmail' AND observation.listing_id = assessed.listing_id
+      AND (observation.id = c.source_item_id
+        OR (c.namespace = 'linkedin:brightdata' AND observation.fetched_at <= c.fetched_at))
+    ORDER BY observation.fetched_at DESC, observation.id DESC LIMIT 1
+  ) card ON TRUE
 ), vacancies_by_month AS (
   SELECT month, vacancy_id, count(DISTINCT channel) AS channels,
     CASE WHEN count(DISTINCT advertised) FILTER (WHERE advertised <> 'UNKNOWN') = 1
@@ -825,6 +862,7 @@ def decode_row(row):
               "descriptionExcerpt", "descriptionTruncated", "postedDateReported", "postedRelative",
               "datePrecision", "workingArrangement", "availabilityStatus", "acquiredAt", "descriptionSource")
     item.update(zip(extras, values[15:]))
+    item["countryEvidence"] = values[37] if len(values) > 37 else None
     item["applicationUrl"] = safe_link(item.get("applicationUrl"))
     item["explanation"] = explain_vacancy(item)
     for key in ("reasons", "unknowns"):
@@ -888,6 +926,14 @@ def explain_vacancy(item):
                   for code in unknowns[:20]]
     if item.get("countryEligibility") != "CONFIRMED" and not any("Permission to work" in q for q in unresolved):
         unresolved.append(questions["WORK_ELIGIBILITY_UNCONFIRMED"])
+    country_evidence = item.get("countryEvidence")
+    if country_evidence:
+        country_evidence = str(country_evidence)[:320]
+        unresolved = [q for q in unresolved if q != questions["WORK_ELIGIBILITY_UNCONFIRMED"]]
+        if item.get("countryEligibility") != "CONFIRMED":
+            unresolved.append("Source work-location evidence: " + country_evidence
+                              + " — check the posting or ask the employer which restriction applies.")
+        unresolved.append("The owner's personal immigration/work authorization must be checked separately.")
     raw_reasons = item.get("reasons") or []
     if isinstance(raw_reasons, str):
         raw_reasons = json.loads(raw_reasons)
@@ -898,7 +944,10 @@ def explain_vacancy(item):
                 .get(item.get("decision"), "No current assessment") if state == "CURRENT" else "No current assessment"),
             "relevance": relevance, "questions": list(dict.fromkeys(unresolved)),
             "exclusions": list(dict.fromkeys(exclusions)),
-            "nextAction": "Open the original posting, verify the unresolved facts and record your own decision where a current shortlist assessment is available.",
+            "countryEvidence": country_evidence,
+            "nextAction": ("Open the original posting and verify the unresolved facts. LinkedIn feedback is not enabled in this increment."
+                           if item.get("source") == "LINKEDIN" else
+                           "Open the original posting, verify the unresolved facts and record your own decision where a current shortlist assessment is available."),
             "failureEvidence": "Per-vacancy failure history is unavailable; absence of an assessment does not establish a failed or queued run."}
 
 

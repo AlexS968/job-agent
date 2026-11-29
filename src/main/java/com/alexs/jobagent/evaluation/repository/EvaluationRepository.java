@@ -83,13 +83,13 @@ public class EvaluationRepository {
 
     public void recordCountryEvidence(long vacancyId, String revision, LoadedProfileDTO profile,
                                       String policyVersion, Long extractionWorkId, String extractionBasis,
-                                      String status, String evidence) {
+                                      String countryPolicy, String status, String evidence) {
         int updated = jdbc.update("UPDATE vacancy_evaluations SET country_evidence_policy = ?, "
                         + "country_eligibility = ?, country_evidence = ? WHERE vacancy_id = ? "
                         + "AND vacancy_revision = ? AND profile_id = ? AND profile_version = ? "
                         + "AND criteria_hash = ? AND policy_version = ? "
                         + "AND extraction_work_id IS NOT DISTINCT FROM ? AND extraction_basis = ?",
-                "country-v1", status, evidence, vacancyId, revision, profile.profile().profileId(),
+                countryPolicy, status, evidence, vacancyId, revision, profile.profile().profileId(),
                 profile.profile().version(), profile.criteriaHash(), policyVersion,
                 extractionWorkId, extractionBasis);
         if (updated != 1) {
@@ -101,11 +101,14 @@ public class EvaluationRepository {
                                     String policyVersion) {
         Integer count = jdbc.queryForObject("SELECT count(*) FROM vacancy_evaluations WHERE vacancy_id = ? "
                         + "AND vacancy_revision = ? AND profile_id = ? AND profile_version = ? "
-                        + "AND criteria_hash = ? AND policy_version = ? "
+                        + "AND criteria_hash = ? AND policy_version = CASE WHEN ? = 'rules-v3' "
+                        + "AND (SELECT source_namespace FROM vacancies WHERE id = vacancy_id) = 'linkedin' "
+                        + "THEN 'rules-linkedin-location-v1' ELSE ? END "
                         + "AND extraction_work_id IS NOT DISTINCT FROM ? AND extraction_basis = ? "
-                        + "AND country_evidence_policy = 'country-v1' AND country_eligibility = 'CONFIRMED'",
+                        + "AND country_evidence_policy = CASE WHEN (SELECT source_namespace FROM vacancies WHERE id = vacancy_id) "
+                        + "= 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END AND country_eligibility = 'CONFIRMED'",
                 Integer.class, current.vacancyId(), current.vacancyRevision(), profile.profile().profileId(),
-                profile.profile().version(), profile.criteriaHash(), policyVersion,
+                profile.profile().version(), profile.criteriaHash(), policyVersion, policyVersion,
                 current.extractionWorkId(), current.extractionStatus());
         return count != null && count == 1;
     }

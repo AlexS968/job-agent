@@ -18,6 +18,14 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class RuleEvaluationPolicy {
     public static final String VERSION = "rules-v3";
+    public static final String LINKEDIN_VERSION = "rules-linkedin-location-v1";
+
+    public static String versionFor(String requested, String namespace) {
+        if (LINKEDIN_VERSION.equals(requested) && !"linkedin".equals(namespace)) {
+            throw new IllegalArgumentException("LinkedIn policy requires LinkedIn evidence");
+        }
+        return VERSION.equals(requested) && "linkedin".equals(namespace) ? LINKEDIN_VERSION : requested;
+    }
     public static final String LEGACY_VERSION = "rules-v1";
     private static final String REMOTE = "REMOTE";
     private static final String UNMATCHED = "UNMATCHED";
@@ -60,6 +68,11 @@ public class RuleEvaluationPolicy {
                 ? assessRole(profile, vacancy.title(), reasons, unknowns, evidence)
                 : assessCandidateRole(profile, vacancy.title(), assessment, reasons, unknowns, evidence);
         String arrangement = arrangement(asserted, raw, evidence);
+        if (arrangement == null && "linkedin".equals(vacancy.sourceNamespace())) {
+            arrangement = com.alexs.jobagent.source.service.LinkedInRoleLocation.arrangement(
+                    vacancy.location() == null ? source.cardLocation() : vacancy.location());
+            if (arrangement != null) evidence.add("source role-location arrangement: " + arrangement);
+        }
         WorkAssessment work = assessWork(profile, asserted, arrangement, reasons, unknowns, evidence);
         salary(asserted == null ? null : asserted.get("salary"), profile.salaryPreference(), reasons, unknowns);
         boolean arrangementExcluded = arrangement != null
@@ -214,9 +227,14 @@ public class RuleEvaluationPolicy {
     }
 
     public String revision(VacancyReadDTO vacancy, SourceEvidenceDTO source) {
-        return ProfileFileService.sha256(json.writeValueAsBytes(Arrays.asList(source.sourceItemId(), vacancy.title(), vacancy.location(),
+        List<Object> fields = new ArrayList<>(Arrays.asList(source.sourceItemId(), vacancy.title(), vacancy.location(),
                 vacancy.description(), vacancy.contentDigest() == null ? source.rawPayload()
-                        : vacancy.contentDigest(), source.originalUrl())));
+                        : vacancy.contentDigest(), source.originalUrl()));
+        if ("linkedin".equals(vacancy.sourceNamespace())) {
+            fields.add(source.cardSourceItemId());
+            fields.add(source.cardLocation());
+        }
+        return ProfileFileService.sha256(json.writeValueAsBytes(fields));
     }
 
     private static String matching(List<String> terms, String title) {

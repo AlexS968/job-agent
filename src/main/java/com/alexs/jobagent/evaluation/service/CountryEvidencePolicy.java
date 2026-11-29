@@ -11,6 +11,11 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class CountryEvidencePolicy {
     public static final String VERSION = "country-v1";
+    public static final String LINKEDIN_VERSION = "country-linkedin-v1";
+
+    public static String versionFor(String namespace) {
+        return "linkedin".equals(namespace) ? LINKEDIN_VERSION : VERSION;
+    }
     private final JsonMapper json;
 
     public CountryEvidencePolicy(JsonMapper json) {
@@ -33,6 +38,9 @@ public class CountryEvidencePolicy {
         }
         if (raw == null || !raw.isObject()) {
             return unknown();
+        }
+        if ("linkedin".equals(namespace)) {
+            return LinkedInCountryEvidence.assess(vacancy, source, raw, country);
         }
         String location;
         if (namespace.startsWith("greenhouse:") && "greenhouse-board-v1".equals(source.inputVersion())) {

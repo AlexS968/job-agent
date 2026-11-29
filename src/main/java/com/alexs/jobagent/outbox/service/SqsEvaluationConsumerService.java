@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 @ConditionalOnProperty(name = "jobagent.sqs.enabled", havingValue = "true")
 public class SqsEvaluationConsumerService {
     private static final Logger LOGGER = LoggerFactory.getLogger(SqsEvaluationConsumerService.class);
-    private static final String HANDLER_PREFIX = "sqs-vacancy-evaluation-rules-v3-";
+    private static final String HANDLER_PREFIX = "sqs-vacancy-evaluation-";
     private final SqsGateway gateway;
     private final OutboxService outbox;
     private final ConsumerDeliveryRepository deliveries;
@@ -56,7 +56,6 @@ public class SqsEvaluationConsumerService {
                 || profile.criteriaHash() == null || !profile.criteriaHash().matches("[0-9a-f]{64}")) {
             throw new IllegalArgumentException("Invalid SQS evaluation configuration");
         }
-        String handler = handler(profile);
         int evaluated = 0;
         int duplicates = 0;
         int stale = 0;
@@ -67,7 +66,7 @@ public class SqsEvaluationConsumerService {
                 break;
             }
             try {
-                switch (process(messages.getFirst(), profile, handler)) {
+                switch (process(messages.getFirst(), profile)) {
                     case EVALUATED -> evaluated++;
                     case DUPLICATE -> duplicates++;
                     case STALE -> stale++;
@@ -84,7 +83,9 @@ public class SqsEvaluationConsumerService {
         if (eventId == null || profile == null) {
             throw new IllegalArgumentException("Evaluation status requires an event and profile");
         }
-        var effect = deliveries.evaluationEffect(handler(profile), eventId);
+        var event = outbox.findById(eventId);
+        if (event == null) throw new IllegalArgumentException("Unknown evaluation event");
+        var effect = deliveries.evaluationEffect(handler(profile, evaluations.eventPolicyVersion(event.aggregateId())), eventId);
         if (effect == null) {
             throw new IllegalArgumentException("No evaluation effect for this event and profile");
         }
@@ -100,15 +101,15 @@ public class SqsEvaluationConsumerService {
         return new SqsEvaluationStatusDTO(effect.outcome(), evaluation);
     }
 
-    private static String handler(LoadedProfileDTO profile) {
+    private static String handler(LoadedProfileDTO profile, String policyVersion) {
         if (profile == null || profile.profile() == null || profile.criteriaHash() == null
                 || !profile.criteriaHash().matches("[0-9a-f]{64}")) {
             throw new IllegalArgumentException("Invalid SQS evaluation profile");
         }
-        return HANDLER_PREFIX + profile.criteriaHash();
+        return HANDLER_PREFIX + policyVersion + "-" + profile.criteriaHash();
     }
 
-    private Outcome process(SqsMessageDTO message, LoadedProfileDTO profile, String handler) {
+    private Outcome process(SqsMessageDTO message, LoadedProfileDTO profile) {
         if (message.body() == null || message.body().getBytes(StandardCharsets.UTF_8).length > 4096) {
             throw new IllegalArgumentException("Invalid SQS envelope size");
         }
@@ -117,6 +118,7 @@ public class SqsEvaluationConsumerService {
         var payload = json.readTree(stored.payload());
         long sourceId = payload.path("source_item_id").asLong();
         String revision = payload.path("vacancy_revision").asText();
+        String handler = handler(profile, evaluations.eventPolicyVersion(stored.aggregateId()));
         Outcome outcome = transaction.execute(status -> {
             if (!deliveries.recordDeliveryIfAbsent(handler, stored.eventId(), clock.instant())) {
                 return Outcome.DUPLICATE;
