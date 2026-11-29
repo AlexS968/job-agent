@@ -215,7 +215,7 @@ public class LinkedInIntakeService {
                     card.originalUrl(), observed, raw.toString(), "linkedin-alert-v1",
                     "linkedin-normalization-v1", digest);
             long sourceId = sources.insertOrFindObservedSnapshot(snapshot, null, digest);
-            observations.record(snapshot);
+            observations.recordObservation(snapshot);
             // The alert does not establish employer identity. Scope the placeholder to the job ID.
             EmployerDTO employer = new EmployerDTO("linkedin-unverified-job", card.jobId(), "Employer unknown");
             VacancyDTO vacancy = new VacancyDTO("linkedin", card.jobId(), card.title(), null, employer);

@@ -47,6 +47,36 @@ class SourceDateNormalizerTest {
         assertEquals(OBSERVED.toString(), invalidReference.get("referenceTime"));
     }
 
+    @Test void calendarRangeValidationKeepsUsableBoundaryAndFallsBackForUnusableInstants() {
+        String calendarLimit = "+999999999-12-31T23:59:59Z";
+        var valid = publication("linkedin-posting-content-v1", json.writeValueAsString(Map.of(
+                "postedRelative", "2 days ago", "providerTimestamp", calendarLimit)));
+        assertEquals(calendarLimit, valid.get("referenceTime"));
+        assertEquals("providerTimestamp", valid.get("referenceField"));
+        for (String outsideCalendar : new String[]{Instant.MIN.toString(), Instant.MAX.toString()}) {
+            var fallback = publication("linkedin-posting-content-v1", json.writeValueAsString(Map.of(
+                    "postedRelative", "2 days ago", "providerTimestamp", outsideCalendar)));
+            assertEquals(OBSERVED.toString(), fallback.get("referenceTime"));
+            assertEquals("observedAt", fallback.get("referenceField"));
+            assertEquals("RELATIVE", fallback.get("kind"));
+        }
+    }
+
+    @Test void conciseDigitPatternsRemainAsciiOnly() {
+        for (String date : new String[]{"٢٠٢٦-١١-٢٧", "２０２６-１１-２７"}) {
+            assertEquals("UNKNOWN", publication("linkedin-posting-content-v1", json.writeValueAsString(Map.of(
+                    "postedDate", date))).get("kind"));
+        }
+        for (String relative : new String[]{"٢ days ago", "２ days ago"}) {
+            var claim = publication("linkedin-posting-content-v1", json.writeValueAsString(Map.of(
+                    "postedDate", "2026-11-27T12:00:00Z", "postedRelative", relative,
+                    "providerTimestamp", "2026-11-29T12:00:00Z")));
+            assertEquals("UNINTERPRETED", claim.get("comparisonStatus"));
+            assertEquals("TIMESTAMP", claim.get("kind"));
+            assertEquals("PROVIDER_APPROXIMATE", claim.get("precision"));
+        }
+    }
+
     @Test void conflictingProviderFieldsAndMalformedDatesStayInspectable() {
         var date = publication("linkedin-posting-content-v1", "{\"postedDate\":\"2026-11-28\",\"postedRelative\":\"months ago\"}");
         assertEquals("UNINTERPRETED", date.get("comparisonStatus"));

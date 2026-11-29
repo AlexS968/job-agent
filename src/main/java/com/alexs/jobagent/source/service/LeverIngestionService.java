@@ -77,7 +77,7 @@ public class LeverIngestionService {
                 namespace, listing.id(), listing.hostedUrl(), observationStartedAt,
                 listing.rawPayload().toString(), "lever-postings-v1", "lever-normalization-v1", contentDigest);
         long sourceId = sources.insertOrFindObservedSnapshot(snapshot, listing.applyUrl(), contentDigest);
-        observations.record(snapshot);
+        observations.recordObservation(snapshot);
         EmployerDTO employer = new EmployerDTO("lever-site:" + site.region(), site.site(), site.employerName());
         VacancyPersistenceService.LiveResult stored = vacancies.persistObserved(
                 mapper.toVacancy(listing, namespace, employer), sourceId, listing.description(),

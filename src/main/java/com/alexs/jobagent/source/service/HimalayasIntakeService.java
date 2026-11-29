@@ -126,7 +126,7 @@ public class HimalayasIntakeService {
                 NAMESPACE, posting.postingId(), posting.postingUrl(), observedAt, posting.evidence().toString(),
                 INPUT_VERSION, "himalayas-normalization-v1", digest);
         long sourceId = sources.insertOrFindObservedSnapshot(snapshot, posting.applicationLink(), digest);
-        observations.record(snapshot);
+        observations.recordObservation(snapshot);
         var employer = new EmployerDTO("himalayas:posting", posting.postingId(), "Employer not verified");
         var vacancy = new VacancyDTO(NAMESPACE, posting.postingId(), posting.title(),
                 posting.advertisedLocation(), employer);

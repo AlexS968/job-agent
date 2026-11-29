@@ -15,6 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -41,10 +42,10 @@ class SourceObservationIT {
         return new SourceItemEntity("synthetic-dates",identity,"himalayas","posting",
                 "https://example.test/job",Instant.parse(at),payload,version,"v1","a".repeat(64));
     }
-    private long record(SourceItemEntity source) {
+    private long persistObservation(SourceItemEntity source) {
         return new TransactionTemplate(manager).execute(status -> {
             long id = sources.insertOrFindObservedSnapshot(source,null,"a".repeat(64));
-            observations.record(source); return id;
+            observations.recordObservation(source); return id;
         });
     }
     private void link(long id) {
@@ -58,12 +59,12 @@ class SourceObservationIT {
 
     @Test void replayAndWeakerObservationPreserveFirstStorageAndPublication() {
         var first = snapshot("one","himalayas-search-v1","{\"pubDate\":1795867200}","2026-11-29T12:00:00Z");
-        long id=record(first); link(id);
+        long id=persistObservation(first); link(id);
         String stored=fact("facts->>'firstStoredAt'");
-        record(first);
+        persistObservation(first);
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM source_observation_facts",Integer.class));
         var teaser=snapshot("two","linkedin-alert-v1","{}","2026-11-30T12:00:00Z");
-        long second=record(teaser); jdbc.update("INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1,?)",second);
+        long second=persistObservation(teaser); jdbc.update("INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1,?)",second);
         assertEquals(stored,fact("facts->>'firstStoredAt'"));
         assertEquals("TIMESTAMP",fact("facts->'publication'->>'kind'"));
         assertEquals(Long.toString(id),fact("facts->'publication'->>'sourceItemId'"));
@@ -71,10 +72,10 @@ class SourceObservationIT {
 
     @Test void repeatedAndUnusableClaimsCannotEvictPublicationButARealConflictRemains() {
         var first=snapshot("one","himalayas-search-v1","{\"pubDate\":1795867200}","2026-11-29T12:00:00Z");
-        link(record(first)); String stored=fact("facts->>'firstStoredAt'");
+        link(persistObservation(first)); String stored=fact("facts->>'firstStoredAt'");
         String evidence=fact("facts->'publication'");
         for (int index=1; index<=60; index++) {
-            record(snapshot("one","himalayas-search-v1","{\"pubDate\":1795867200}",
+            persistObservation(snapshot("one","himalayas-search-v1","{\"pubDate\":1795867200}",
                     first.fetchedAt().plusSeconds(index).toString()));
         }
         assertEquals(61,jdbc.queryForObject("SELECT count(*) FROM source_observation_facts",Integer.class));
@@ -82,7 +83,7 @@ class SourceObservationIT {
         assertEquals("false",fact("facts->>'evidenceLimitReached'"));
         assertEquals(evidence,fact("facts->'publication'"));
         for (int index=1; index<=60; index++) {
-            long source=record(snapshot("weak-"+index,"linkedin-posting-content-v1","{\"postedDate\":\"malformed\"}",
+            long source=persistObservation(snapshot("weak-"+index,"linkedin-posting-content-v1","{\"postedDate\":\"malformed\"}",
                     first.fetchedAt().plusSeconds(100+index).toString()));
             jdbc.update("INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1,?)",source);
         }
@@ -92,19 +93,19 @@ class SourceObservationIT {
         assertEquals("false",fact("facts->>'evidenceLimitReached'"));
         String day=fact("facts->'publication'->>'day'");
         for (int index=1; index<=60; index++) {
-            long source=record(snapshot("weak-date","linkedin-posting-content-v1","{\"postedDate\":\""+day+"\"}",
+            long source=persistObservation(snapshot("weak-date","linkedin-posting-content-v1","{\"postedDate\":\""+day+"\"}",
                     first.fetchedAt().plusSeconds(200+index).toString()));
             jdbc.update("INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1,?) ON CONFLICT DO NOTHING",source);
         }
         assertEquals(evidence,fact("facts->'publication'"));
         assertEquals("false",fact("facts->>'evidenceLimitReached'"));
-        long changed=record(snapshot("conflict","himalayas-search-v1","{\"pubDate\":1795953600}","2026-12-01T12:00:00Z"));
+        long changed=persistObservation(snapshot("conflict","himalayas-search-v1","{\"pubDate\":1795953600}","2026-12-01T12:00:00Z"));
         jdbc.update("INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1,?)",changed);
         assertEquals("UNKNOWN",fact("facts->'publication'->>'kind'"));
         assertEquals("true",fact("facts->>'publicationDisagreement'"));
         assertEquals(stored,fact("facts->>'firstStoredAt'"));
         for (int index=1; index<=51; index++) {
-            long source=record(snapshot("distinct-"+index,"himalayas-search-v1","{\"pubDate\":"+(1795867200L+index*86400L)+"}",
+            long source=persistObservation(snapshot("distinct-"+index,"himalayas-search-v1","{\"pubDate\":"+(1795867200L+index*86400L)+"}",
                     first.fetchedAt().plusSeconds(400+index).toString()));
             jdbc.update("INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1,?)",source);
         }
@@ -114,7 +115,7 @@ class SourceObservationIT {
     }
 
     @Test void pairedProviderClaimsRetainApproximatePublicationUnlessTheyActuallyConflict() {
-        long source=record(snapshot("one","linkedin-posting-content-v1", """
+        long source=persistObservation(snapshot("one","linkedin-posting-content-v1", """
                 {"postedDate":"2026-11-27T12:00:00Z","postedRelative":"2 days ago",
                  "providerTimestamp":"2026-11-29T12:00:00Z"}
                 """, "2026-11-29T12:00:00Z"));
@@ -122,7 +123,7 @@ class SourceObservationIT {
         assertEquals("TIMESTAMP",fact("facts->'publication'->>'kind'"));
         assertEquals("PROVIDER_APPROXIMATE",fact("facts->'publication'->>'precision'"));
         assertEquals("COMPATIBLE",fact("facts->'publication'->>'comparisonStatus'"));
-        long conflict=record(snapshot("two","linkedin-posting-content-v1", """
+        long conflict=persistObservation(snapshot("two","linkedin-posting-content-v1", """
                 {"postedDate":"2026-11-27T12:00:00Z","postedRelative":"8 days ago",
                  "providerTimestamp":"2026-11-29T12:00:00Z"}
                 """, "2026-11-29T12:01:00Z"));
@@ -133,19 +134,21 @@ class SourceObservationIT {
 
     @Test void metadataRollsBackWithSourceAndRequiresTheIngestionTransaction() {
         var source=snapshot("one","lever-postings-v1","{}","2026-11-29T12:00:00Z");
-        assertThrows(IllegalStateException.class,()->observations.record(source));
-        assertThrows(IllegalArgumentException.class,()->new TransactionTemplate(manager).execute(status->{
-            sources.insertOrFindObservedSnapshot(source,null,"a".repeat(64)); observations.record(source);
+        assertThrows(IllegalStateException.class,()->observations.recordObservation(source));
+        var transaction = new TransactionTemplate(manager);
+        TransactionCallback<Void> failingWork = status -> {
+            sources.insertOrFindObservedSnapshot(source,null,"a".repeat(64)); observations.recordObservation(source);
             throw new IllegalArgumentException("synthetic rollback");
-        }));
+        };
+        assertThrows(IllegalArgumentException.class,()->transaction.execute(failingWork));
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM source_items",Integer.class));
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM source_observation_facts",Integer.class));
     }
 
     @Test void successfulRepeatAdvancesOnlyTheAvailabilityCheckNotFirstStorage() {
         var first=snapshot("one","lever-postings-v1","{}","2026-11-29T12:00:00Z");
-        link(record(first)); String stored=fact("facts->>'firstStoredAt'");
-        record(snapshot("one","lever-postings-v1","{}","2026-11-30T12:00:00Z"));
+        link(persistObservation(first)); String stored=fact("facts->>'firstStoredAt'");
+        persistObservation(snapshot("one","lever-postings-v1","{}","2026-11-30T12:00:00Z"));
         assertEquals(stored,fact("facts->>'firstStoredAt'"));
         assertEquals("OPEN",fact("facts->'availability'->>'status'"));
         assertEquals(Instant.parse("2026-11-30T12:00:00Z"),Instant.parse(fact("facts->'availability'->>'checkedAt'")));

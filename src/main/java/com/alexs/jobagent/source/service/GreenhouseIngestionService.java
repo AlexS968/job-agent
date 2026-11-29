@@ -83,11 +83,11 @@ public class GreenhouseIngestionService {
             if (!digest.equals(sources.liveDigest(namespace, versionId))) {
                 throw new IngestionConflictException("Source version has conflicting content");
             }
-            observations.record(snapshot);
+            observations.recordObservation(snapshot);
             runs.succeedLive(runId, RunResultDTO.UNCHANGED);
             return VacancyChangeDTO.UNCHANGED;
         }
-        observations.record(snapshot);
+        observations.recordObservation(snapshot);
         EmployerDTO employer = new EmployerDTO("greenhouse-board", board.token(), board.employerName());
         VacancyPersistenceService.LiveResult stored = vacancies.persistLive(
                 mapper.toVacancy(listing, namespace, employer), sourceId, listing.description(),

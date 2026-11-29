@@ -16,7 +16,7 @@ public class SourceObservationService {
         this.repository = repository; this.normalizer = normalizer; this.json = json;
     }
 
-    public void record(SourceItemEntity snapshot) {
+    public void recordObservation(SourceItemEntity snapshot) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Observation metadata requires the source transaction");
         }

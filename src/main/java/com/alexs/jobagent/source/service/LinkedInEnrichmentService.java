@@ -253,7 +253,7 @@ public class LinkedInEnrichmentService {
                 var snapshot=new SourceItemEntity("linkedin:brightdata",batch.snapshotId()+":"+p.jobId(),"linkedin",p.jobId(),
                         item.url(),acquiredAt,node.toString(),BrightDataLinkedInAdapter.INPUT_VERSION,"linkedin-content-normalization-v1",digest);
                 long sourceId=sources.insertOrFindObservedSnapshot(snapshot,p.applicationUrl(),digest);
-                observations.record(snapshot);
+                observations.recordObservation(snapshot);
                 vacancies.enrichLinkedIn(item.vacancyId(),p.jobId(),sourceId,p.title(),p.location(),p.description(),digest);
                 candidates.assessObservation(sourceId,item.vacancyId(),p.title(),p.description());
                 work.evidence(batch.id(),item.vacancyId(),sourceId,p,acquiredAt);
