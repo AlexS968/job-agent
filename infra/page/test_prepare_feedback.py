@@ -33,7 +33,7 @@ class FeedbackBootstrapTest(unittest.TestCase):
             elif "'public.vacancy_evaluation_inputs'::regclass" in sql:
                 value = "job_agent_migrator"
             elif "pg_get_userbyid(relowner)" in sql:
-                value = "job_agent_migrator:29"
+                value = "job_agent_migrator:32"
             else:
                 return {"records": []}
             return {"records": [[{"stringValue": value}]]}
@@ -62,7 +62,7 @@ class FeedbackBootstrapTest(unittest.TestCase):
             sql = kwargs["sql"]
             value = ("job_agent_migrator" if sql == "SELECT current_user::text" else
                      "job_agent_migrator" if "'public.vacancy_evaluation_inputs'::regclass" in sql else
-                     "job_agent_migrator:29" if "pg_get_userbyid(relowner)" in sql else
+                     "job_agent_migrator:32" if "pg_get_userbyid(relowner)" in sql else
                      "job_agent_feedback_writer")
             return {"records": [[{"stringValue": value}]]}
         self.rds.execute_statement.side_effect = existing_role
@@ -83,7 +83,7 @@ class FeedbackBootstrapTest(unittest.TestCase):
             if "'public.vacancy_evaluation_inputs'::regclass" in sql:
                 return {"records": [[{"stringValue": "job_agent_migrator"}]]}
             if "pg_get_userbyid(relowner)" in sql:
-                return {"records": [[{"stringValue": "job_agent_migrator:29"}]]}
+                return {"records": [[{"stringValue": "job_agent_migrator:32"}]]}
             if sql.startswith("GRANT SELECT"):
                 raise RuntimeError("synthetic grant failure")
             return {"records": []}
@@ -203,6 +203,29 @@ class FeedbackGrantUpgradeTest(unittest.TestCase):
                 self.run_upgrade()
         self.assertEqual(1, sum(c.kwargs["sql"] == feedback.FINGERPRINT_GRANT
                                 for c in self.rds.execute_statement.call_args_list))
+
+    def test_decision_upgrade_is_column_only_resumable_and_rejects_extra_privileges(self):
+        old = writer_state(feedback.LEGACY_EXPECTED_SELECT)
+        old["insertedColumns"] = [f"public.review_feedback.{c}" for c in feedback.LEGACY_WRITER_INSERT]
+        old["writeColumns"] = len(feedback.LEGACY_WRITER_INSERT)
+        complete = writer_state()
+        reader_columns = feedback.base.EXPECTED_COLUMNS | {f"review_feedback.{c}" for c in feedback.READ_COLUMNS}
+        before = {"selectedColumns": sorted(reader_columns - {f"review_feedback.{c}" for c in feedback.DECISION_READ_COLUMNS})}
+        after = {"selectedColumns": sorted(reader_columns)}
+        with patch.object(feedback,"inspect_writer",side_effect=[old,complete,complete,complete]),              patch.object(feedback.base,"inspect_role",side_effect=[before,after,after,after]),              patch.object(feedback.base,"validate_role"):
+            for _ in range(2):
+                feedback.upgrade_inputs(self.sts,self.clusters,self.rds,self.secrets,self.account,
+                    self.cluster,self.secret,self.writer,decisions=True)
+        grants=[c.kwargs["sql"] for c in self.rds.execute_statement.call_args_list if c.kwargs["sql"].startswith("GRANT")]
+        self.assertEqual(len(feedback.DECISION_SELECT)+2,len(grants))
+        self.assertFalse(any("raw_payload" in sql or "UPDATE" in sql or "DELETE" in sql for sql in grants))
+        bad=writer_state(feedback.EXPECTED_SELECT | {"source_items.raw_payload"})
+        with patch.object(feedback,"inspect_writer",return_value=bad):
+            with self.assertRaisesRegex(RuntimeError,"SELECT grants"):
+                feedback.upgrade_inputs(self.sts,self.clusters,self.rds,self.secrets,self.account,
+                    self.cluster,self.secret,self.writer,decisions=True)
+        self.secrets.get_secret_value.assert_not_called()
+        self.secrets.create_secret.assert_not_called()
 
     def test_wrong_account_or_secret_identity_stops_before_role_mutation(self):
         self.sts.get_caller_identity.return_value = {"Account": "000000000000"}

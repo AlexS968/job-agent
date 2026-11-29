@@ -214,6 +214,37 @@ class PageTest(unittest.TestCase):
         for bad in ("0", "21", "-1", "1e2"):
             self.assertEqual(400, page.read_page(event(limit=bad), db)["statusCode"])
 
+    def test_exact_vacancy_lookup_is_owner_profile_scoped_and_validated(self):
+        for profile in ("alex-de", "alex-at"):
+            request = event(profile=profile)
+            request["queryStringParameters"]["vacancyId"] = "10"
+            db = FakeDataApi([row()])
+            result = json.loads(page.read_page(request, db)["body"])
+            self.assertEqual(profile, result["profile"])
+            self.assertEqual([10], [item["vacancyId"] for item in result["items"]])
+            params = {p["name"]: p["value"] for p in db.calls[0]["parameters"]}
+            self.assertEqual({"longValue": 10}, params["vacancy_id"])
+            self.assertEqual({"stringValue": "synthetic-owner"}, params["owner"])
+            self.assertEqual({"longValue": 0}, params["offset"])
+            self.assertEqual(page.VACANCY_LOOKUP_SQL, db.calls[0]["sql"])
+        for value in ("0", "-1", "1 OR true", "9007199254740992", ""):
+            request = event(); request["queryStringParameters"]["vacancyId"] = value
+            db = FakeDataApi()
+            self.assertEqual(400, page.read_page(request, db)["statusCode"])
+            self.assertEqual([], db.calls)
+        for overrides in ({"profile":"invalid"}, {"source":"LINKEDIN"}, {"offset":"20"}, {"status":"SHORTLIST"}):
+            request = event(); request["queryStringParameters"].update({"vacancyId":"10", **overrides})
+            db = FakeDataApi()
+            self.assertEqual(400, page.read_page(request, db)["statusCode"])
+            self.assertEqual([], db.calls)
+        request = event(owner=False); request["queryStringParameters"]["vacancyId"] = "10"
+        db = FakeDataApi()
+        self.assertEqual(403, page.read_page(request, db)["statusCode"])
+        self.assertEqual([], db.calls)
+        request = event(); request["queryStringParameters"]["vacancyId"] = "10"
+        self.assertEqual([], json.loads(page.read_page(request, FakeDataApi())["body"])["items"])
+        self.assertEqual(503, page.read_page(request, FakeDataApi(fail=True))["statusCode"])
+
     def test_evidence_unknowns_and_unsafe_link(self):
         db = FakeDataApi([row(), row(url="javascript:alert(1)")])
         result = json.loads(page.read_page(event(), db)["body"])
@@ -344,7 +375,7 @@ class PageTest(unittest.TestCase):
 
     def feedback_event(self, **changes):
         values = {"requestId": str(uuid.uuid4()), "profile": "alex-de", "vacancyId": 10,
-                  "evaluationId": 1, "profileVersion": "v1", "revision": "a" * 64,
+                  "context": {"version": "review-v1", "hash": "a" * 64},
                   "decision": "INTERESTED", "reason": None}
         values.update(changes)
         return {**event(), "rawPath": "/feedback", "body": json.dumps(values),
@@ -363,14 +394,14 @@ class PageTest(unittest.TestCase):
                       self.feedback_event(decision="INTERESTED", reason="OTHER"),
                       self.feedback_event(profile="other"),
                       self.feedback_event(vacancyId=True),
-                      self.feedback_event(revision="wrong")):
+                      self.feedback_event(context={"version":"review-v1", "hash":"wrong"})):
             self.assertEqual(400, page.write_feedback(wrong, db)["statusCode"])
         self.assertEqual([], db.calls)
 
     def test_feedback_request_is_parameterized_and_retry_uses_same_identity(self):
         request = self.feedback_event(decision="NEED_MORE_INFO", reason="SALARY_UNKNOWN")
         payload = json.loads(request["body"])
-        values = [3, 10, 1, "alex-de", "v1", "a" * 64, "NEED_MORE_INFO", "SALARY_UNKNOWN"]
+        values = [3, 10, "alex-de", "a" * 64, "NEED_MORE_INFO", "SALARY_UNKNOWN", 1]
         record = [{"longValue": value} if isinstance(value, int) else {"stringValue": value}
                   for value in values]
         class FeedbackDb:
@@ -394,6 +425,30 @@ class PageTest(unittest.TestCase):
         changed = {**request, "body": json.dumps({**payload, "decision": "INTERESTED", "reason": None})}
         with patch.dict(os.environ, {"DB_FEEDBACK_SECRET_ARN": "writer-secret-test"}):
             self.assertEqual(409, page.write_feedback(changed, db)["statusCode"])
+
+    def test_committed_save_with_lost_response_retries_exactly_and_does_not_leak_another_owner(self):
+        request = self.feedback_event()
+        class LostResponseDb:
+            saved = False
+            def execute_statement(self, **kwargs):
+                if "INSERT INTO" in kwargs["sql"]:
+                    if not self.saved:
+                        self.saved = True
+                        raise RuntimeError("Lost response after commit")
+                    return {"numberOfRecordsUpdated": 0}
+                return {"records": [[{"longValue": 7},{"longValue": 10},{"stringValue": "alex-de"},
+                    {"stringValue": "a"*64},{"stringValue": "INTERESTED"},{"isNull": True},{"isNull": True}]]}
+        db = LostResponseDb()
+        with patch.dict(os.environ, {"DB_FEEDBACK_SECRET_ARN": "writer-secret-test"}):
+            self.assertEqual(503, page.write_feedback(request, db)["statusCode"])
+            saved = page.write_feedback(request, db)
+            self.assertEqual(200, saved["statusCode"])
+            self.assertTrue(json.loads(saved["body"])["reviewed"])
+            altered = {**request, "body": json.dumps({**json.loads(request["body"]), "context": {"version":"review-v1","hash":"b"*64}})}
+            self.assertEqual(409, page.write_feedback(altered, db)["statusCode"])
+        forged = self.feedback_event(ownerSubject="other-owner")
+        self.assertEqual(400,page.write_feedback(forged, FakeDataApi())["statusCode"])
+        self.assertIn("owner_subject=:owner", page.READ_FEEDBACK_SQL)
 
     def test_feedback_stale_or_failed_write_never_claims_success(self):
         request = self.feedback_event()

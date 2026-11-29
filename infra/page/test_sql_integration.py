@@ -145,6 +145,8 @@ class SqlIntegrationTest(unittest.TestCase):
 
     @classmethod
     def sql(cls, statement):
+        # Existing fixtures explicitly represent the original owner and reviewed legacy binding.
+        statement = statement.replace(":legacy_owner", "'synthetic-owner'").replace(":owner", "'synthetic-owner'")
         result = subprocess.run(["docker", "exec", "-i", cls.container, "psql", "-X", "-q", "-A", "-t",
                                  "-F", "|", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "job_agent"],
                                 input=statement, text=True, capture_output=True)
@@ -223,6 +225,54 @@ VALUES (701,701,repeat('b',64),'alex-de','v1',repeat('e',64),'rules-linkedin-loc
         self.assertEqual("", rows[8][5])
         self.assertEqual(["f", "f"], rows[9])
 
+    def test_exact_vacancy_recovery_beyond_first_100_under_reader(self):
+        fixture = """
+BEGIN;
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader LOGIN; END IF;
+END $$;
+TRUNCATE vacancies,source_items,employers,evaluation_profiles,gmail_alert_messages RESTART IDENTITY CASCADE;
+INSERT INTO employers(source_namespace,external_id,name) VALUES('synthetic','exact-recovery','Synthetic employer');
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT n,1,'himalayas',n::text,'Current title '||n,'Vienna, Austria',repeat('a',64)
+ FROM generate_series(10001,10121) n;
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT id,'himalayas',id::text,'himalayas',id::text,'https://example.test/job/'||id,
+ now(),'{}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64) FROM vacancies;
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) SELECT id,id FROM vacancies;
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ SELECT id,id,repeat('b',64),'https://example.test/job/'||id FROM vacancies;
+INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash)
+ VALUES('alex-de','v1',repeat('d',64)),('alex-at','v1',repeat('e',64));
+"""
+        grants = ";".join(reader.GRANTS) + ";GRANT SELECT (" + ",".join(feedback.READ_COLUMNS) + ") ON review_feedback TO job_agent_page_reader;"
+        def query(statement, profile="alex-de", vacancy_id=10001):
+            for key, value in {"profile":profile,"source":"ALL","status":"ALL","limit":100,
+                               "offset":0,"vacancy_id":vacancy_id}.items():
+                statement = statement.replace(":"+key, str(value) if type(value) is int else "'"+value+"'")
+            return "SET ROLE job_agent_page_reader; " + statement + "; RESET ROLE;"
+        self.sql(fixture.replace("BEGIN;", "") + grants)
+        try:
+            listed = self.sql(query(page.SQL))
+            self.assertEqual(100,len(listed))
+            self.assertNotIn("10001", [r.split("|")[1] for r in listed])
+            de = self.sql(query(page.VACANCY_LOOKUP_SQL))[0].split("|")
+            at = self.sql(query(page.VACANCY_LOOKUP_SQL,profile="alex-at"))[0].split("|")
+            self.assertEqual(("10001","Current title 10001","Vienna, Austria","1"),(de[1],de[2],de[21],de[24]))
+            self.assertEqual(64,len(de[38]))
+            self.assertNotEqual(de[38],at[38])  # Selected-profile context cannot be reused for the other country.
+            missing = self.sql(query(page.VACANCY_LOOKUP_SQL,vacancy_id=99999))[0].split("|")
+            self.assertEqual("",missing[1]); self.assertEqual("0",missing[24])
+            self.sql("UPDATE vacancy_evaluation_inputs SET expires_at=now()-interval '1 day' WHERE vacancy_id=10001;")
+            expired = self.sql(query(page.VACANCY_LOOKUP_SQL))[0].split("|")
+            self.assertEqual("10001",expired[1]); self.assertEqual("f",expired[19])
+            self.assertEqual(["f|f"], self.sql("SET ROLE job_agent_page_reader; SELECT "
+                "has_table_privilege(current_user,'vacancies','UPDATE'), "
+                "has_column_privilege(current_user,'source_items','raw_payload','SELECT'); RESET ROLE;"))
+        finally:
+            self.sql("TRUNCATE vacancies,source_items,employers,evaluation_profiles RESTART IDENTITY CASCADE;")
+
     def test_current_profiles_sources_pagination_and_reader_permissions(self):
         self.sql("""
 INSERT INTO employers(source_namespace,external_id,name) VALUES
@@ -283,6 +333,9 @@ CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         self.assertEqual(set(reader.TABLE_COLUMNS), set(json.loads(self.sql(reader.OWNER_SQL + ";")[0])))
         self.sql("SET ROLE job_agent_migrator; GRANT SELECT "
                  "(id, vacancy_id, profile_id, evaluation_id, owner_decision, owner_reason, recorded_at) "
+                 "ON public.review_feedback TO job_agent_page_reader;")
+        self.sql("SET ROLE job_agent_migrator; GRANT SELECT "
+                 "(owner_subject, context_version, context_hash) "
                  "ON public.review_feedback TO job_agent_page_reader;")
         self.sql(FIXTURE_INPUTS)
         def query(profile, limit, offset):
@@ -403,12 +456,17 @@ UPDATE gmail_alert_cards SET advertised_title='Backend Developer', advertised_em
         self.sql("SET ROLE job_agent_feedback_writer; SELECT vacancy_id, source_item_id, input_fingerprint, "
                  "expires_at FROM public.vacancy_evaluation_inputs WHERE false;")
 
+        contexts = {}
         def submit(evaluation, vacancy, profile, decision, reason, request_id=None, version="v1"):
             identity = request_id or str(uuid.uuid4())
+            if (evaluation, vacancy) not in contexts:
+                actual_profile = self.sql(f"SELECT profile_id FROM vacancy_evaluations WHERE id={evaluation};")[0]
+                context_query = page.review_context_sql(str(vacancy)).replace(":profile", "'"+actual_profile+"'")
+                found = self.sql("SET ROLE job_agent_feedback_writer; SELECT context_hash,evaluation_id FROM ("+context_query+") ctx;")[0].split("|")
+                contexts[(evaluation,vacancy)] = found[0] if found[1] == str(evaluation) else "0"*64
             statement = page.INSERT_FEEDBACK_SQL
-            for name, value in {"request": f"'{identity}'", "profile": f"'{profile}'",
-                                "vacancy": str(vacancy), "evaluation": str(evaluation),
-                                "version": f"'{version}'", "revision": f"'{('a' if vacancy == 1 else 'b') * 64}'",
+            for name, value in {"request": f"'{identity}'", "profile": f"'{profile}'", "vacancy": str(vacancy),
+                                "context_hash": "'"+contexts[(evaluation,vacancy)]+"'",
                                 "decision": f"'{decision}'", "reason": "NULL" if reason is None else f"'{reason}'"}.items():
                 statement = statement.replace(":" + name, value)
             self.sql("SET ROLE job_agent_feedback_writer; " + statement + ";")
@@ -598,6 +656,128 @@ WHERE v.listing_id LIKE 'cmp-%';
             self.sql("SET ROLE job_agent_page_reader; DELETE FROM vacancies;")
 
 
+    def test_owner_decisions_cover_all_assessment_states_and_exact_retries(self):
+        fixture = """
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader LOGIN; END IF;
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_feedback_writer') THEN CREATE ROLE job_agent_feedback_writer LOGIN; END IF;
+END $$;
+TRUNCATE vacancies,source_items,employers,evaluation_profiles,gmail_alert_messages RESTART IDENTITY CASCADE;
+INSERT INTO employers(source_namespace,external_id,name) VALUES('synthetic','decisions','Synthetic employer');
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT id,1,namespace,id::text,'Java Engineer',repeat('a',64)
+ FROM (VALUES(1101,'linkedin'),(1102,'linkedin'),(1103,'greenhouse:synthetic'),(1104,'himalayas'),(1105,'linkedin'),(1106,'linkedin')) v(id,namespace);
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,
+ raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT id,source_namespace,id::text,source_namespace,id::text,'https://example.test/job/'||id,now(),'{}',
+ CASE WHEN source_namespace='linkedin' THEN 'linkedin-alert-v1' WHEN source_namespace='himalayas' THEN 'himalayas-search-v1'
+ ELSE 'greenhouse-board-v1' END,'v1',repeat('a',64),repeat('a',64) FROM vacancies;
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) SELECT id,id FROM vacancies;
+INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES('alex-de','v1',repeat('d',64)),('alex-at','v1',repeat('e',64));
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ SELECT id,id,repeat('b',64),'https://example.test/job/'||id FROM vacancies WHERE id<>1106;
+INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,
+ policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_evidence_policy,country_eligibility)
+ SELECT id,id,repeat(CASE WHEN id=1105 THEN 'a' ELSE 'b' END,64),'alex-de','v1',repeat('d',64),
+ CASE WHEN source_namespace='linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END,
+ CASE WHEN id=1103 THEN 'EXCLUDED' ELSE 'NEEDS_REVIEW' END,9,'PREFERRED','[]','["SALARY_UNKNOWN"]','[]','https://example.test/job',
+ CASE WHEN source_namespace='linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END,
+ CASE WHEN id=1102 THEN 'CONFIRMED' ELSE 'UNKNOWN' END FROM vacancies WHERE id NOT IN(1104,1106);
+"""
+        self.sql(fixture)
+        self.sql("GRANT USAGE ON SCHEMA public TO job_agent_page_reader,job_agent_feedback_writer;" + ";".join(reader.GRANTS)
+                 + ";GRANT SELECT ("+",".join(feedback.READ_COLUMNS)+") ON review_feedback TO job_agent_page_reader;")
+        for table, columns in feedback.WRITER_SELECT.items():
+            self.sql("GRANT SELECT ("+",".join(columns)+") ON "+table+" TO job_agent_feedback_writer;")
+        self.sql("GRANT INSERT ("+",".join(feedback.WRITER_INSERT)+") ON review_feedback TO job_agent_feedback_writer;"
+                 "GRANT USAGE ON SEQUENCE review_feedback_id_seq TO job_agent_feedback_writer;")
+
+        def bind(statement, **values):
+            for key, value in values.items():
+                statement = statement.replace(":"+key, "NULL" if value is None else str(value) if type(value) is int else "'"+value+"'")
+            return statement
+        def context(vacancy, profile="alex-de", owner="synthetic-owner"):
+            query = bind(page.review_context_sql(":vacancy"),vacancy=vacancy,profile=profile,owner=owner)
+            row = self.sql("SET ROLE job_agent_feedback_writer; SELECT context_hash,review_context::text FROM ("+query+") c;")[0]
+            token, snapshot = row.split("|",1)
+            return token,json.loads(snapshot)
+        def submit(vacancy, token, decision="INTERESTED", reason=None, profile="alex-de", owner="synthetic-owner", request=None):
+            request = request or str(uuid.uuid4())
+            statement = bind(page.INSERT_FEEDBACK_SQL,request=request,vacancy=vacancy,context_hash=token,
+                             decision=decision,reason=reason,profile=profile,owner=owner)
+            self.sql("SET ROLE job_agent_feedback_writer;"+statement+";")
+            return request
+        def cards(profile="alex-de", owner="synthetic-owner", legacy=""):
+            query = bind(page.SQL,profile=profile,owner=owner,legacy_owner=legacy,source="ALL",status="ALL",limit=20,offset=0)
+            rows = self.sql("SET ROLE job_agent_page_reader;"+query+";")
+            return {r[1]: r for r in (row.split("|") for row in rows)}
+        original_country = self.sql("SELECT id,country_eligibility,decision FROM vacancy_evaluations ORDER BY id;")
+        for vacancy,state in ((1101,"CURRENT"),(1102,"CURRENT"),(1103,"CURRENT"),(1104,"NOT_EVALUATED"),
+                              (1105,"STALE"),(1106,"INPUT_REFRESH_REQUIRED")):
+            token,snapshot = context(vacancy)
+            self.assertEqual(state,snapshot["evaluationState"])
+            self.assertEqual(state=="CURRENT",snapshot["evaluation"] is not None)
+            submit(vacancy,token)
+        self.assertEqual(["6"],self.sql("SELECT count(*) FROM review_feedback;"))
+        self.assertEqual(original_country,self.sql("SELECT id,country_eligibility,decision FROM vacancy_evaluations ORDER BY id;"))
+        self.assertTrue(all(row[11] for row in cards().values()))
+        self.assertTrue(all(not row[11] for row in cards(owner="other-owner").values()))
+        self.assertTrue(all(not row[11] for row in cards(profile="alex-at").values()))
+        token,_ = context(1101)
+        submit(1101,token,"NOT_INTERESTED","ROLE_MISMATCH")
+        submit(1101,token,"NEED_MORE_INFO","SALARY_UNKNOWN")
+        self.assertEqual("NEED_MORE_INFO",cards()["1101"][12])
+        request=submit(1101,token)
+        # Exact concurrent duplicate requests append exactly one history row.
+        concurrent_id=str(uuid.uuid4())
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures=[pool.submit(submit,1101,token,request=concurrent_id) for _ in range(2)]
+            for future in futures: future.result()
+        self.assertEqual(["1"],self.sql(f"SELECT count(*) FROM review_feedback WHERE request_id='{concurrent_id}';"))
+        before=self.sql("SELECT count(*) FROM review_feedback;")
+        submit(1101,token,request=request)
+        self.assertEqual(before,self.sql("SELECT count(*) FROM review_feedback;"))
+        # Stale context is rejected, while an exact retry still finds the committed original result.
+        self.sql("UPDATE vacancies SET title='Updated Java Engineer' WHERE id=1101;")
+        submit(1101,token)
+        self.assertEqual(before,self.sql("SELECT count(*) FROM review_feedback;"))
+        lookup=bind(page.READ_FEEDBACK_SQL,request=request,owner="synthetic-owner")
+        self.assertEqual(token,self.sql("SET ROLE job_agent_feedback_writer;"+lookup+";")[0].split("|")[3])
+        self.assertEqual([],self.sql("SET ROLE job_agent_feedback_writer;"+bind(page.READ_FEEDBACK_SQL,request=request,owner="other-owner")+";"))
+        self.assertEqual("INTERESTED",cards()["1101"][12]) # Reevaluation/source edits never erase owner judgment.
+        token_other,_=context(1101,owner="other-owner")
+        submit(1101,token_other,owner="other-owner",request=request)
+        self.assertEqual(before,self.sql("SELECT count(*) FROM review_feedback;"))
+        submit(1102,context(1102)[0],profile="alex-at") # Token forged across profiles.
+        self.assertEqual(before,self.sql("SELECT count(*) FROM review_feedback;"))
+        submit(1103,context(1102)[0]) # Token forged across vacancy/source identities.
+        self.assertEqual(before,self.sql("SELECT count(*) FROM review_feedback;"))
+        old_profile_token=context(1102)[0]
+        self.sql("INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash,first_seen_at) "
+                 "VALUES('alex-de','v2',repeat('f',64),now()+interval '1 second');")
+        submit(1102,old_profile_token)
+        self.assertEqual(before,self.sql("SELECT count(*) FROM review_feedback;"))
+        # A private profile not yet registered does not block a stored-card decision.
+        self.sql("DELETE FROM evaluation_profiles WHERE profile_id='alex-at';")
+        token_at,snapshot=context(1104,profile="alex-at")
+        self.assertIsNone(snapshot["profileVersion"])
+        submit(1104,token_at,profile="alex-at")
+        self.assertTrue(cards(profile="alex-at")["1104"][11])
+        # Explicit legacy visibility never assigns a new subject to existing history.
+        self.sql("INSERT INTO review_feedback(request_id,vacancy_id,evaluation_id,profile_id,profile_version,vacancy_revision,owner_decision) "
+                 f"VALUES('{uuid.uuid4()}',1102,2,'alex-de','v1',repeat('b',64),'INTERESTED');")
+        self.assertEqual("",cards(owner="legacy-owner")["1102"][11])
+        self.assertTrue(cards(owner="legacy-owner",legacy="legacy-owner")["1102"][11])
+        self.assertEqual(["1"],self.sql("SELECT count(*) FROM review_feedback WHERE context_version IS NULL AND owner_subject IS NULL;"))
+        with self.assertRaisesRegex(AssertionError,"review_feedback_context"):
+            self.sql("INSERT INTO review_feedback(request_id,vacancy_id,profile_id,owner_decision,context_version) "
+                     f"VALUES('{uuid.uuid4()}',1104,'alex-de','INTERESTED','review-v1');")
+        self.assertEqual(["f|f|f|f"],self.sql("SELECT has_table_privilege('job_agent_page_reader','review_feedback','INSERT'),"
+            "has_table_privilege('job_agent_feedback_writer','review_feedback','UPDATE,DELETE'),"
+            "has_column_privilege('job_agent_feedback_writer','source_items','raw_payload','SELECT'),"
+            "has_column_privilege('job_agent_page_reader','review_feedback','review_context','SELECT');"))
+
     def test_linkedin_acquired_geography_matches_display_and_source_report_filters(self):
         fixture = """
 BEGIN;
@@ -723,14 +903,14 @@ INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profi
         channels = {row["channel"]: row for row in json.loads(result[3])["channels"]}
         self.assertEqual(1, channels["LINKEDIN"]["shortlistDe"])
         self.assertEqual(0, channels["LINKEDIN"]["shortlistAt"])
-        # The feedback validation selects the correct pair but LinkedIn feedback stays disabled.
+        # The current LinkedIn context can now carry an independent owner decision.
+        context_query = page.review_context_sql("910").replace(":profile", "'alex-de'")
         validation = page.INSERT_FEEDBACK_SQL
-        params = {"profile": "alex-de", "request": "00000000-0000-0000-0000-000000000910",
-                  "decision": "INTERESTED", "reason": None, "evaluation": 2, "vacancy": 910,
-                  "version": "v1", "revision": "b"*64}
-        for name, value in params.items():
-            validation = validation.replace(":"+name, "NULL" if value is None else str(value) if isinstance(value, int) else "'"+value+"'")
-        self.assertEqual(["0"], self.sql(fixture + validation + ";SELECT count(*) FROM review_feedback;ROLLBACK;"))
+        params = {"profile": "'alex-de'", "request": "'00000000-0000-0000-0000-000000000910'",
+                  "decision": "'INTERESTED'", "reason": "NULL", "vacancy": "910",
+                  "context_hash": "(SELECT context_hash FROM ("+context_query+") ctx)"}
+        for name, value in params.items(): validation = validation.replace(":"+name,value)
+        self.assertEqual(["1"], self.sql(fixture + validation + ";SELECT count(*) FROM review_feedback;ROLLBACK;"))
 
     def test_enriched_linkedin_evidence_is_current_plain_projection_under_reader(self):
         fixture = """

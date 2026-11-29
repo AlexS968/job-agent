@@ -320,3 +320,10 @@ Evaluation performs no extraction or live fetch. A current compatible result sup
 Local verification on 2026-10-30: `./mvnw -B clean verify` passed 263 tests with no failures or skips. `RuleEvaluationIT` used isolated PostgreSQL to persist a synthetic vacancy and a locally validated `SENIORITY` claim, produce one current suitable shortlist entry, and confirm a repeated evaluation created zero additional rows. `BatchStartupIT` ran the packaged JAR in both new modes against isolated PostgreSQL and observed a needs-review result with `EXTRACTION_EVIDENCE_UNAVAILABLE` when no compatible extraction existed. These checks made no provider request and did not change the canonical database.
 
 The [vacancy presentation correction](docs/PHASE_6A_PAGE.md#vacancy-presentation-and-evaluation-identity-correction) is locally prepared and unverified in AWS. A unified source/status-filtered list separates observations, role candidates and country-confirmed recommendations. Java-produced input fingerprints distinguish current, stale and unassessed records; cards explain source evidence, unresolved questions and the owner's separate decision. V29, the narrow reader projection grant and an explicitly approved bounded refresh are required before page rollout. See the guide for release, repair and recovery limits.
+
+Phase 9C Step 2 locally prepares independent owner decisions on supported stored
+vacancies, including LinkedIn, unknown-country, stale and unassessed cards. It keeps
+human decisions separate from automatic suitability and uses bounded, owner-scoped
+source contexts and append-only history. V32, narrow grant upgrades and the shared
+Phase 9C release are required; no cloud acceptance is claimed. See the
+[page deployment guide](docs/PHASE_6A_PAGE.md#phase-9c-step-2--independent-owner-decisions-local-preparation).

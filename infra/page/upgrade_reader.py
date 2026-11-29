@@ -6,7 +6,7 @@ from pathlib import Path
 import runpy
 import sys
 
-from prepare_feedback import READ_COLUMNS
+from prepare_feedback import READ_COLUMNS, LEGACY_READ_COLUMNS, DECISION_READ_COLUMNS
 import prepare_reader as reader
 
 LEGACY_EXPECTED = reader.EXPECTED_COLUMNS - reader.COUNTRY_EVIDENCE_COLUMNS
@@ -104,8 +104,12 @@ def upgrade(sts, clusters, rds, secrets, account, cluster, migrator, report_read
         baseline |= reader.COUNTRY_EVIDENCE_COLUMNS
         expected |= reader.COUNTRY_EVIDENCE_COLUMNS
     if columns & approved_feedback:
-        baseline = baseline | approved_feedback
-        expected = expected | approved_feedback
+        present_feedback = columns & approved_feedback
+        legacy_feedback = {f"review_feedback.{column}" for column in LEGACY_READ_COLUMNS}
+        if present_feedback not in (legacy_feedback, approved_feedback):
+            raise RuntimeError("Reader feedback projection differs from reviewed baseline")
+        baseline |= present_feedback
+        expected |= present_feedback
     if not baseline <= columns <= expected:
         raise RuntimeError("Reader grants differ from reviewed baseline")
     if columns != expected:
@@ -136,10 +140,17 @@ def upgrade(sts, clusters, rds, secrets, account, cluster, migrator, report_read
             rds.execute_statement(resourceArn=cluster, secretArn=input_reader, database=reader.DATABASE,
                 sql="SELECT country_evidence FROM public.vacancy_evaluations LIMIT 0")
             return
+        # Earlier staged reader upgrades cannot query new feedback columns yet.
+        # Validate their source context only; the decisions upgrade supplies the
+        # additional feedback projection before the full page package is deployed.
+        decision_projection = {f"review_feedback.{c}" for c in DECISION_READ_COLUMNS} <= expected
+        probe_sql = handler["SQL"] if decision_projection else (
+            "SELECT context_hash FROM (" + handler["review_context_sql"]("NULL") + ") ctx")
         for profile in ("alex-de", "alex-at"):
             rds.execute_statement(resourceArn=cluster, secretArn=input_reader, database=reader.DATABASE,
-                sql=handler["SQL"], parameters=[handler["parameter"](name, value) for name, value in
-                {"profile": profile, "source": "ALL", "status": "ALL", "limit": 1, "offset": 0}.items()])
+                sql=probe_sql, parameters=[handler["parameter"](name, value) for name, value in
+                {"profile": profile, "source": "ALL", "status": "ALL", "limit": 1, "offset": 0,
+                 "owner": "permission-probe", "legacy_owner": ""}.items()])
 
 
 def verify_source_report(rds, cluster, secret):
