@@ -94,6 +94,63 @@ class LinkedInCountryEvidenceTest {
         assertTrue(result.evidence().contains("source role-location arrangement: HYBRID"));
     }
 
+    @Test
+    void namedPatternsRetainSupportedWordingAndStatementBoundaries() {
+        for (String statement : java.util.List.of("Work location: Germany", "Work locations= Germany",
+                "Remote work is limited to Germany", "Work restricted to Germany",
+                "Remote work only allowed from Germany", "Work is only permitted in Germany",
+                "This role is based in Germany", "The role is located only in Germany",
+                "This position is based only in Germany", "You may work from Germany",
+                "You can work from Germany", "Employees may work from Germany",
+                "Only candidates based in Germany", "Only candidates located in Germany")) {
+            var result = linkedin("Remote Europe", statement + ".", null, "DE");
+            assertEquals("CONFIRMED", result.status(), statement);
+            assertTrue(result.evidence().endsWith(statement), result.evidence());
+        }
+        assertEquals("UNKNOWN", linkedin("Remote Europe", "Work location: Germany\nAustria", null, "AT").status());
+        assertEquals("CONFIRMED", linkedin("Remote Europe", "Work location: Germany! Austria", null, "DE").status());
+    }
+
+    @Test
+    void multiplePatternsUseTextOrderAndKeepRestrictionPrecedence() {
+        String first = "You may work from Germany";
+        String second = "Work location: Germany";
+        assertTrue(linkedin("Remote Europe", first + ". " + second + ".", null, "DE").evidence().endsWith(second));
+        assertTrue(linkedin("Remote Europe", second + ". " + first + ".", null, "DE").evidence().endsWith(first));
+        var conflict = linkedin("Remote Europe", "You may work from Germany. This role is based in Austria.", null, "DE");
+        assertEquals("UNKNOWN", conflict.status());
+        assertTrue(conflict.evidence().contains("Conflicting explicit work-location statements"));
+        var prohibited = linkedin("Germany", "Work location: flexible. You may not work from Germany.", null, "DE");
+        assertEquals("UNKNOWN", prohibited.status());
+        assertTrue(prohibited.evidence().contains("Explicit work-location restriction: may not work from Germany"));
+        assertEquals("CONFIRMED", linkedin("Germany", "You may work from home.", null, "DE").status());
+        var unsupported = linkedin("Germany", "Only candidates based in Spain. Work location: Germany.", null, "DE");
+        assertEquals("UNKNOWN", unsupported.status());
+        assertTrue(unsupported.evidence().contains("Only candidates based in Spain"));
+    }
+
+    @Test
+    void overlappingAndRepeatedStatementsDoNotLoseLaterEvidence() {
+        // A bounded first match consumes the start of another prefix. Searching that
+        // pattern again from the consumed boundary must still find the later statement.
+        String description = "You may work from " + "x".repeat(180)
+                + " Work location: Germany. Work location: Austria.";
+        var result = linkedin("Remote Europe", description, null, "AT");
+        assertEquals("CONFIRMED", result.status());
+        assertTrue(result.evidence().endsWith("Work location: Austria"));
+        String repeated = "You may work from home. ".repeat(100) + "Work location: Germany.";
+        assertEquals("CONFIRMED", linkedin("Remote Europe", repeated, null, "DE").status());
+    }
+
+    @Test
+    void canonicalLocationMatchingRetainsTheOriginalSourceExcerpt() {
+        for (var example : Map.of("Mu\u0308nchen, Germany", "DE", "O\u0308sterreich (Hybrid)", "AT").entrySet()) {
+            var result = linkedin(example.getKey(), null, null, example.getValue());
+            assertEquals("CONFIRMED", result.status());
+            assertTrue(result.evidence().contains(example.getKey()));
+        }
+    }
+
     private CountryEvidencePolicy.CountryEvidence linkedin(String location, String description, String card, String country) {
         var raw = new java.util.HashMap<String, String>();
         if (location != null) raw.put("location", location);

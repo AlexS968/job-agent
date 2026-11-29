@@ -650,7 +650,8 @@ INSERT INTO gmail_alert_cards(message_id,linkedin_job_id,source_item_id,vacancy_
         mappings = page.advertised_location_sql("location")
         mapping_query = "SELECT location, " + mappings + " FROM (VALUES " + ",".join(
             "('"+location+"')" for location in ("Munich", "München, Germany", "Hamburg", "Graz", "Wien",
-            "Germany and Austria", "Berlin, France", "Headquarters: Germany")) + ") inputs(location);"
+            "Germany and Austria", "Berlin, France", "Headquarters: Germany", "Mu\u0308nchen, Germany",
+            "Österreich (Hybrid)", "O\u0308sterreich (Hybrid)")) + ") inputs(location);"
         result = self.sql(fixture + grants + "SET LOCAL ROLE job_agent_page_reader;"
                           + page_query("alex-de") + page_query("alex-at")
                           + "".join(report(geography) for geography in geographies) + mapping_query + "ROLLBACK;")
@@ -667,7 +668,8 @@ INSERT INTO gmail_alert_cards(message_id,linkedin_job_id,source_item_id,vacancy_
             report_result = json.loads(raw)
             self.assertEqual(expected_count, report_result["total"])
             self.assertEqual(expected_count, report_result["channels"][0]["vacancies"])
-        self.assertEqual(["GERMANY", "GERMANY", "GERMANY", "AUSTRIA", "AUSTRIA", "UNKNOWN", "UNKNOWN", "UNKNOWN"],
+        self.assertEqual(["GERMANY", "GERMANY", "GERMANY", "AUSTRIA", "AUSTRIA", "UNKNOWN", "UNKNOWN", "UNKNOWN",
+                          "GERMANY", "AUSTRIA", "AUSTRIA"],
                          [row.split("|")[1] for row in result[18:]])
 
     def test_source_scoped_country_policy_is_current_across_page_report_and_feedback_boundary(self):

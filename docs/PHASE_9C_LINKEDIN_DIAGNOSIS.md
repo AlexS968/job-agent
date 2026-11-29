@@ -297,3 +297,21 @@ error capture was enabled outside the repository; no further failure occurred.
 `git diff --check` passed. Java, V31 and grants
 are unchanged, so the successful Java and permission evidence is retained. The
 previous 60-test Python result describes the pre-follow-up revision.
+
+### PR #79 Sonar correction (locally verified; remote analysis pending)
+
+The saved analysis reports one reliability BUG and twelve maintainability findings,
+not thirteen vulnerabilities. The correction replaces the trimming regex with a
+bounded linear scan, normalizes only location-matching inputs to NFC and maps the
+existing German aliases without expensive canonical-equivalence regex matching.
+The shared SQL geography helper also normalizes to NFC; original evidence and
+fingerprints remain unchanged. Small named role-statement patterns retain the
+original text order, extraction bounds and non-overlap semantics through cached
+matchers. Cohesive helpers retain restriction/prohibition precedence, temporary
+allowances and conflicts. Policy identities, history, grants and transactions are
+unchanged. The approved focused verification passed 30 unit and 35 isolated
+PostgreSQL integration tests (no failures/errors/skips; 13.659 seconds). The single
+affected SQL Unicode/geography regression passed under the reader role (2.236
+seconds), and `git diff --check` passed. No other suites ran for this correction.
+Remote PR CI/Sonar must still confirm actual rule/complexity closure and the Gate;
+local tests do not establish a green remote analysis.

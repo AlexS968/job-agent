@@ -17,14 +17,15 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class RuleEvaluationPolicy {
+    private static final String LINKEDIN_NAMESPACE = "linkedin";
     public static final String VERSION = "rules-v3";
     public static final String LINKEDIN_VERSION = "rules-linkedin-location-v1";
 
     public static String versionFor(String requested, String namespace) {
-        if (LINKEDIN_VERSION.equals(requested) && !"linkedin".equals(namespace)) {
+        if (LINKEDIN_VERSION.equals(requested) && !LINKEDIN_NAMESPACE.equals(namespace)) {
             throw new IllegalArgumentException("LinkedIn policy requires LinkedIn evidence");
         }
-        return VERSION.equals(requested) && "linkedin".equals(namespace) ? LINKEDIN_VERSION : requested;
+        return VERSION.equals(requested) && LINKEDIN_NAMESPACE.equals(namespace) ? LINKEDIN_VERSION : requested;
     }
     public static final String LEGACY_VERSION = "rules-v1";
     private static final String REMOTE = "REMOTE";
@@ -68,7 +69,7 @@ public class RuleEvaluationPolicy {
                 ? assessRole(profile, vacancy.title(), reasons, unknowns, evidence)
                 : assessCandidateRole(profile, vacancy.title(), assessment, reasons, unknowns, evidence);
         String arrangement = arrangement(asserted, raw, evidence);
-        if (arrangement == null && "linkedin".equals(vacancy.sourceNamespace())) {
+        if (arrangement == null && LINKEDIN_NAMESPACE.equals(vacancy.sourceNamespace())) {
             arrangement = com.alexs.jobagent.source.service.LinkedInRoleLocation.arrangement(
                     vacancy.location() == null ? source.cardLocation() : vacancy.location());
             if (arrangement != null) evidence.add("source role-location arrangement: " + arrangement);
@@ -230,7 +231,7 @@ public class RuleEvaluationPolicy {
         List<Object> fields = new ArrayList<>(Arrays.asList(source.sourceItemId(), vacancy.title(), vacancy.location(),
                 vacancy.description(), vacancy.contentDigest() == null ? source.rawPayload()
                         : vacancy.contentDigest(), source.originalUrl()));
-        if ("linkedin".equals(vacancy.sourceNamespace())) {
+        if (LINKEDIN_NAMESPACE.equals(vacancy.sourceNamespace())) {
             fields.add(source.cardSourceItemId());
             fields.add(source.cardLocation());
         }

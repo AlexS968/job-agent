@@ -21,7 +21,7 @@ def advertised_location_sql(column):
     german = r"value ~ '\m(germany|deutschland|berlin|munich|münchen|hamburg)\M'"
     austrian = r"value ~ '\m(austria|österreich|vienna|wien|graz)\M'"
     french = r"value ~ '\m(france|paris)\M'"
-    label = rf"""btrim(regexp_replace(replace(replace(regexp_replace(lower(btrim({column})),
+    label = rf"""btrim(regexp_replace(replace(replace(regexp_replace(lower(btrim(normalize({column}, NFC))),
         '\m(remote|hybrid|on-site|onsite|only)\M', '', 'g'), '(', ' '), ')', ' '),
         '^[-, ]+|[-, ]+$', '', 'g'))"""
     valid = rf"""length(value) <= 255 AND
@@ -33,7 +33,7 @@ def advertised_location_sql(column):
       WHEN value ~ '^(remote[- ]*europe|europe(an)?( union)?[ ,()-]+remote[)]?|remote[ ,()-]+(europe|european union)[)]?)$' THEN 'REMOTE_EUROPE'
       WHEN value IN ('remote worldwide','worldwide','remote anywhere') THEN 'REMOTE_WORLDWIDE'
       ELSE 'UNKNOWN' END
-      FROM (SELECT lower(btrim({column})) AS value, {label} AS label) role_location)"""
+      FROM (SELECT lower(btrim(normalize({column}, NFC))) AS value, {label} AS label) role_location)"""
 
 
 LINKEDIN_SQL = """

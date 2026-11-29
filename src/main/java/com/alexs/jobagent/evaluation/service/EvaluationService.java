@@ -26,6 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class EvaluationService {
+    private static final String LINKEDIN_NAMESPACE = "linkedin";
     private static final int PAGE_SIZE = 100;
     private static final int MAX_BATCH = 500;
     private static final int MAX_REPORT = 50;
@@ -242,7 +243,7 @@ public class EvaluationService {
             }
             created = evaluations.insert(result, profile, policyVersion, selected);
         }
-        boolean legacyLinkedIn = "linkedin".equals(vacancy.sourceNamespace())
+        boolean legacyLinkedIn = LINKEDIN_NAMESPACE.equals(vacancy.sourceNamespace())
                 && !RuleEvaluationPolicy.LINKEDIN_VERSION.equals(policyVersion);
         var country = legacyLinkedIn ? new CountryEvidencePolicy.CountryEvidence("UNKNOWN", null)
                 : countryEvidence.assess(vacancy, source, profile.profile().workCountry());
@@ -330,13 +331,13 @@ public class EvaluationService {
 
     private static boolean trustedLiveSource(String namespace) {
         return namespace != null && (namespace.startsWith("greenhouse:") || namespace.startsWith("lever:")
-                || namespace.equals("linkedin"));
+                || namespace.equals(LINKEDIN_NAMESPACE));
     }
 
     private static boolean trustedLiveEvidence(String namespace, String version) {
         return namespace.startsWith("greenhouse:") && "greenhouse-board-v1".equals(version)
                 || namespace.startsWith("lever:") && "lever-postings-v1".equals(version)
-                || namespace.equals("linkedin") && ("linkedin-alert-v1".equals(version)
+                || namespace.equals(LINKEDIN_NAMESPACE) && ("linkedin-alert-v1".equals(version)
                     || "linkedin-posting-content-v1".equals(version));
     }
 
