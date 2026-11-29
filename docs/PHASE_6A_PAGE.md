@@ -143,3 +143,186 @@ Phase 9C's locally prepared, source-scoped LinkedIn geography and work-location
 interpretation, V31 invalidation, one-column reader upgrade and pending rollout
 are documented in the [LinkedIn diagnosis](PHASE_9C_LINKEDIN_DIAGNOSIS.md#step-1-source-backed-linkedin-location-assessment-local-preparation).
 It does not enable LinkedIn feedback or establish the owner's personal work authorization.
+
+## Phase 9C Step 2 — independent owner decisions (local preparation)
+
+Prepared on `codex/9c-vacancy-decisions`, not deployed or cloud accepted. The page
+reuses Interested, Not a fit and Needs clarification with the existing fixed reasons.
+A supported stored card can receive a decision regardless of LinkedIn/source,
+country confirmation, automatic rejection or shortlist membership. Saving a human
+preference does not change evaluation, country evidence, acquisition or processing.
+Only a confirmed save marks the vacancy/profile reviewed; opening/rendering does not.
+A later evaluation keeps the latest owner decision and labels an earlier context.
+No feedback filter, date work, account redesign or Telegram behavior is added.
+
+### Review identity and storage
+
+The server supplies a `review-v1` hash for the authenticated owner, selected DE/AT
+profile, vacancy, actual source observation and displayed identity. A shared SQL
+projection builds it for both reads and writes. It includes available profile/hash,
+Java input fingerprint, current evaluation/policy identities, assessment state and
+a hash of the displayed title/location/compatible card identity. It never reconstructs
+Java's revision. Original evidence is untouched. The persisted JSON contains only
+these metadata fields/hashes and is bounded to 2,048 bytes; no full description,
+raw payload, mail, token or private profile is stored in it. The hash is a concurrency
+token, not authorization; JWT/owner-group checks and database validation still apply.
+
+| Card state | Saved assessment context |
+| --- | --- |
+| CURRENT, including UNKNOWN country or EXCLUDED | Exact current evaluation, revision and available profile version |
+| STALE | Source context and available profile version; no historical assessment presented as current |
+| INPUT_REFRESH_REQUIRED | Source/display context without a fabricated revision or evaluation |
+| NOT_EVALUATED | Source context; unavailable profile version/criteria stay null |
+
+V32 keeps existing foreign keys, reason constraints, request uniqueness and old rows.
+It permits genuinely missing assessment fields and adds coherent new-format owner,
+source FK, version/hash and bounded context. Old feedback stays explicitly legacy,
+with no owner/source assignment or history rewrite. Assessment-free rows do not join
+evaluation-version comparisons. General latest-decision summaries remain distinct
+from automatic assessment and use the same authenticated-owner scope.
+
+Legacy feedback is visible/counts as reviewed only when the private Terraform
+`legacy_feedback_owner_sub` explicitly binds it to the reviewed existing Cognito
+owner subject. Empty/default means no legacy attribution. Do not bind it automatically
+to the first login or a newly encountered subject. New rows always use the trusted
+JWT subject; lookup, latest selection and reviewed state never return another
+subject's decisions. This is not multi-user account provisioning.
+
+### Saves and recovery
+
+The atomic parameterized INSERT validates the submitted version/hash against the
+current database statement snapshot and appends the server-derived context. Source,
+profile or displayed-context changes require reload (409). Changes committed after
+that statement do not rewrite the recorded decision. A request UUID binds the full
+logical owner/profile/vacancy/context/decision/reason. Exact retries return the original
+result even after context changes; conflicting UUID reuse returns 409. The global
+unique constraint fences concurrent duplicates.
+
+SNS/Gmail/outbox actions are not produced. On an uncertain response, the browser
+retains the exact payload/UUID in same-tab session storage and locks selection changes.
+Retry resends that request; after reload and sign-in the original request is restored
+before a replacement can be selected. Records are namespaced by the token response's
+issuer/subject for local isolation only; the existing endpoint still validates the
+JWT and owner for every replay. No access token, description, mail or profile contents
+are stored. Each record is at most 1,024 characters and the tab holds at most 20
+pending records across owner/profile/vacancy keys. Storage failure, malformed state
+or a full store blocks a new POST rather than losing or evicting an unresolved request.
+Only a matching confirmed success or explicit retirement after 409/context refresh removes its own record. Sign-out removes in-memory
+authentication and displayed cards, not other pending records. Other owners cannot
+load/replay the record through this UI. Browser storage is not an authorization or
+encrypted account boundary: do not use a shared/untrusted browser session.
+A failed/unconfirmed save never changes the displayed reviewed flag. Pre-upgrade
+pending requests use the old contract: reload and inspect legacy history before
+starting a new-format decision; no automatic request conversion is performed.
+
+### Exact additive permissions and staged release
+
+The existing reader remains read-only. Additional reader SELECT on `review_feedback`:
+`owner_subject, context_version, context_hash`.
+
+Additional writer SELECT:
+
+| Table | Additional columns |
+| --- | --- |
+| vacancies | title, location |
+| source_items | listing_id, fetched_at |
+| gmail_alert_cards | source_item_id, advertised_title, advertised_employer, advertised_location, direction_evidence, parsed_direction, advertised_direction |
+| review_feedback | owner_subject, context_version, context_hash |
+
+Additional writer INSERT on `review_feedback`: `owner_subject, source_item_id,
+context_version, context_hash, review_context`. Existing INSERT/SELECT and sequence
+USAGE are retained; no UPDATE/DELETE, table-wide SELECT, raw content access or reader
+write grant is added. The reader cannot SELECT the stored context snapshot.
+
+After review/CI, use the shared Phase 9C image publication and exact-image security
+scan, then the reviewed migrator task to apply V30–V32 as required, before switching
+the page/API. Do not rebuild/publish separately for each local increment. Never rerun
+bootstrap, reset history or run a business batch to enable feedback.
+
+First complete the previously reviewed enrichment and country-evidence reader
+upgrades if absent; this step requires that exact preceding reader baseline.
+With the existing reviewed account/cluster/migrator/writer ARN environment set,
+upgrade the existing reader/writer grants using:
+
+```sh
+python3 infra/page/prepare_feedback.py --decisions
+```
+
+This owner-executed mutation requires V32 and table ownership, validates exact role
+privileges before/after, supports interrupted additive upgrades and performs a zero-row
+context read as the existing writer. It does not retrieve secret values, rotate
+credentials or create a replacement role. Fresh installations use the existing
+bootstrap only when role/secret absence is independently established; that path now
+requires V32. Other reader upgrades accept both exact legacy and expanded projections.
+
+Privately supply the reviewed legacy owner subject (a non-token identifier) through
+ignored Terraform configuration if retaining legacy visibility is intended. Review
+one fresh final plan for the existing page/feedback package and this one environment
+binding; no new service, IAM action, schedule or secret is required. Apply only after
+grants succeed. Do not put the subject value in Git or logs.
+
+Authenticated acceptance: save/reload each decision on LinkedIn UNKNOWN country,
+automatically excluded, stale and unassessed examples; verify DE/AT isolation,
+unchanged automatic facts, retained history, duplicate/uncertain-response recovery,
+legacy visibility only for the explicit owner, and unauthenticated denial. Check
+stopped tasks/Aurora as appropriate for the shared release. No AWS acceptance is
+claimed here. Database reads/writes may wake Aurora; no measured cost is claimed.
+
+Rollback: disable feedback writes before reverting the page/API package. Retain V32,
+all history and grants pending review; do not restore NOT NULL over valid assessment-free
+rows or erase new contexts. Older APIs do not enforce the new subject/context contract
+and must not serve feedback writes or owner history without reviewed compatibility.
+Keep the new read API available or pause feedback access rather than exposing history
+through an incompatible rollback. Collection/evaluation and the protected site remain
+separate from owner-decision writes.
+
+Local verification: the first approved Python/SQL/grant run executed 64 tests with
+one failure: an existing fixture omitted the three new reader columns. Only that
+fixture grant was corrected; the affected test then passed (1 test, 6.152 seconds).
+The other 63 passing Python results were not repeated. Node presentation/save
+behavior passed all 9 tests (no failures/skips). `git diff --check` passed. This is
+focused evidence across runs, not one clean full-suite run. The later approved P2 Node run passed all 15 tests. Scoped Terraform formatting,
+isolated backend-disabled initialization with cached providers, and validation also
+passed for the existing configuration containing the two changed HCL files. Full application verification remains PR CI; AWS acceptance is pending.
+
+### Pending-request review follow-up (locally prepared)
+
+The P2 correction covers list/editor recreation, profile switching and same-tab page
+reload. A retry uses the original UUID, payload and context even if the currently
+rendered context changed. A 409 remains retained until an explicit recovery: refresh current context and the
+latest saved decision, then deliberately retire only that exact rejected local
+request before entering a new decision. Refresh uses one exact `vacancyId` lookup
+on the existing owner-authorized `/vacancies` read projection for the selected
+profile, independent of list position. It returns at most one supported observation
+(including an expired observation, never reclassifying it as recommended); missing
+context or read failure keeps the request retained for review. After explicit
+retirement, the full refreshed card replaces the previous title, location, excerpt,
+links, assessment and latest owner decision before the new editor is enabled. Reload restores exact replay; if it still
+returns 409, recovery is offered again. Retirement does not cancel an earlier
+in-flight request or erase server history. Transport errors, 503 and uncertain
+responses never enable retirement. No silent reset or automatic expiry is provided. Closing the tab/browser session or
+manually clearing storage loses the local recovery record; server feedback/history
+is retained. Cross-tab/browser recovery is not promised by this increment. Returning
+to the affected profile/vacancy restores its retry control; no new pending-work view
+or endpoint is introduced. Earlier Node results describe the pre-P2 revision. The approved focused Node check passed all 15 tests (no failures/cancelled/skips;
+206.502625 ms). Scoped HCL formatting and isolated `init -backend=false`/`validate`
+passed using the existing local provider directory and a read-only lockfile. No
+provider download, account/provider API, credentials, plan/apply or remote state was
+used. Python, migration and grant code are unchanged by this correction; their
+successful affected results were not repeated. `git diff --check` passed. Actual
+Cognito/reload recovery and deployment acceptance remain pending AWS verification.
+
+The stale-context recovery follow-up changes only browser behavior, its Node
+regressions and this guide. Its affected Node verification is awaiting owner
+approval; the preceding 15-test result describes the prior revision. Existing
+Python and Terraform results are retained because their code/contracts are unchanged.
+
+The exact-lookup/full-card correction changes the browser and existing read API/SQL
+projection, with no new route, service, migration, infrastructure or reader grants.
+The owner-approved affected checks passed once each: Node presentation/recovery,
+18 tests (0 failures/cancelled/skipped; 200.7545 ms), and five Python API/isolated
+PostgreSQL checks (3.969 s). Both exited 0. The SQL regression executed under the
+existing page reader and recovered a vacancy beyond the first 100, with distinct
+profile contexts and preserved read-only/raw-payload restrictions. Earlier results
+refer to their preceding revisions. Java and Terraform are unchanged and were not
+repeated. AWS acceptance remains pending.

@@ -131,6 +131,70 @@ def current_shortlist_ctes(profile_filter, for_source_report=False):
 """
 
 
+def feedback_owner_sql(alias):
+    # Static SQL alias only. Legacy ownership is an explicit private deployment binding.
+    return f"({alias}.owner_subject = :owner OR ({alias}.context_version IS NULL AND :legacy_owner <> '' AND :owner = :legacy_owner))"
+
+
+def review_context_sql(vacancy):
+    # Static call-site expression, never interpolated request input. This token
+    # describes the visible source state, not Java's evaluation revision or authorization.
+    return f"""
+SELECT state.*, snapshot.context AS review_context,
+       encode(sha256(convert_to(snapshot.context::text,'UTF8')),'hex') AS context_hash
+FROM (
+ SELECT v.id AS vacancy_id, si.id AS source_item_id, cp.profile_version, cp.criteria_hash,
+        e.id AS evaluation_id, e.vacancy_revision, e.policy_version, e.country_evidence_policy,
+        i.input_fingerprint,
+        CASE WHEN i.vacancy_id IS NULL THEN 'INPUT_REFRESH_REQUIRED'
+             WHEN e.id IS NOT NULL THEN 'CURRENT'
+             WHEN EXISTS(SELECT FROM vacancy_evaluations h WHERE h.vacancy_id=v.id AND h.profile_id=:profile)
+                 THEN 'STALE' ELSE 'NOT_EVALUATED' END AS evaluation_state,
+        v.source_namespace, si.input_version, v.content_digest,
+        encode(sha256(convert_to(jsonb_build_array(v.title,v.location,card.source_item_id,
+            card.advertised_title,card.advertised_employer,card.advertised_location,
+            card.direction_evidence,card.parsed_direction,card.advertised_direction)::text,'UTF8')),'hex') AS display_hash
+ FROM vacancies v
+ JOIN LATERAL (
+   SELECT si.id,si.input_version,si.listing_id,si.fetched_at FROM vacancy_sources vs
+   JOIN source_items si ON si.id=vs.source_item_id
+   WHERE vs.vacancy_id=v.id AND si.content_digest IS NOT DISTINCT FROM v.content_digest
+   ORDER BY si.id DESC LIMIT 1
+ ) si ON TRUE
+ LEFT JOIN LATERAL (SELECT profile_version,criteria_hash FROM evaluation_profiles WHERE profile_id=:profile
+   ORDER BY first_seen_at DESC,profile_version DESC LIMIT 1) cp ON TRUE
+ LEFT JOIN vacancy_evaluation_inputs i ON i.vacancy_id=v.id AND i.source_item_id=si.id
+ LEFT JOIN LATERAL (
+   SELECT e.id,e.vacancy_revision,e.policy_version,e.country_evidence_policy FROM vacancy_evaluations e
+   WHERE e.vacancy_id=v.id AND e.source_item_id=si.id AND e.vacancy_revision=i.input_fingerprint
+     AND e.profile_id=:profile AND e.profile_version=cp.profile_version AND e.criteria_hash=cp.criteria_hash
+     AND e.policy_version=CASE WHEN v.source_namespace='linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+     AND e.country_evidence_policy=CASE WHEN v.source_namespace='linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
+   ORDER BY e.evaluated_at DESC,e.id DESC LIMIT 1
+ ) e ON TRUE
+ LEFT JOIN LATERAL (
+   SELECT card.source_item_id,card.advertised_title,card.advertised_employer,card.advertised_location,
+          card.direction_evidence,card.parsed_direction,card.advertised_direction FROM vacancy_sources vs JOIN source_items observation ON observation.id=vs.source_item_id
+   JOIN gmail_alert_cards card ON card.source_item_id=observation.id
+   WHERE vs.vacancy_id=v.id AND observation.listing_id=si.listing_id
+     AND ((si.input_version='linkedin-alert-v1' AND observation.id=si.id)
+       OR(si.input_version='linkedin-posting-content-v1' AND observation.fetched_at<=si.fetched_at))
+   ORDER BY observation.fetched_at DESC,observation.id DESC LIMIT 1
+ ) card ON TRUE
+ WHERE v.id={vacancy} AND ((v.source_namespace='linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
+   OR(v.source_namespace='himalayas' AND si.input_version='himalayas-search-v1')
+   OR(v.source_namespace LIKE 'greenhouse:%' AND si.input_version='greenhouse-board-v1')
+   OR(v.source_namespace LIKE 'lever:%' AND si.input_version='lever-postings-v1'))
+) state
+CROSS JOIN LATERAL (SELECT jsonb_build_object('version','review-v1','owner',CAST(:owner AS text),'profile',CAST(:profile AS text),
+ 'vacancy',state.vacancy_id,'source',state.source_item_id,'namespace',state.source_namespace,
+ 'inputVersion',state.input_version,'contentDigest',state.content_digest,'profileVersion',state.profile_version,
+ 'criteriaHash',state.criteria_hash,'evaluation',state.evaluation_id,'revision',state.vacancy_revision,
+ 'evaluationState',state.evaluation_state,'inputFingerprint',state.input_fingerprint,'displayHash',state.display_hash,
+ 'policyVersion',state.policy_version,'countryPolicy',state.country_evidence_policy) AS context) snapshot
+"""
+
+
 # Source/status filters apply before pagination and the total is computed from the same rows.
 # Historical evaluations supply existence only; their assessment is never presented as current.
 SQL = f"""
@@ -156,6 +220,7 @@ WITH profile AS (
               WHEN v.source_namespace = 'linkedin' THEN coalesce(card.parsed_direction, card.advertised_direction, 'UNKNOWN')
               ELSE {advertised_location_sql('v.location')} END AS advertised_direction,
          f.id AS feedback_id, f.owner_decision, f.owner_reason, f.evaluation_id AS feedback_evaluation_id,
+         f.context_hash AS feedback_context_hash, f.context_version AS feedback_context_version,
          CASE WHEN i.vacancy_id IS NULL THEN 'INPUT_REFRESH_REQUIRED'
               WHEN e.id IS NOT NULL THEN 'CURRENT'
               WHEN EXISTS (SELECT 1 FROM vacancy_evaluations history
@@ -192,8 +257,8 @@ WITH profile AS (
     ORDER BY observation.fetched_at DESC, observation.id DESC LIMIT 1
   ) card ON TRUE
   LEFT JOIN LATERAL (
-    SELECT id, owner_decision, owner_reason, evaluation_id FROM review_feedback
-    WHERE vacancy_id = v.id AND profile_id = :profile ORDER BY id DESC LIMIT 1
+    SELECT id, owner_decision, owner_reason, evaluation_id, context_hash, context_version FROM review_feedback f
+    WHERE vacancy_id = v.id AND profile_id = :profile AND {feedback_owner_sql('f')} ORDER BY id DESC LIMIT 1
   ) f ON TRUE
   WHERE ((v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
      OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1')
@@ -226,64 +291,31 @@ SELECT entries.id, entries.vacancy_id,
        entries.advertised_location, totals.total, entries.acquisition_status, entries.acquisition_reason,
        entries.description_excerpt, entries.description_truncated, entries.posted_date_reported, entries.posted_relative,
        entries.date_precision, entries.working_arrangement, entries.availability_status, entries.acquired_at::text, entries.description_source,
-       (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget, entries.country_evidence
+       (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget, entries.country_evidence,
+       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version
 FROM (SELECT count(*) AS total FROM filtered) totals
 LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY vacancy_id DESC LIMIT :limit OFFSET :offset) entries ON TRUE
+LEFT JOIN LATERAL ({review_context_sql('entries.vacancy_id')}) rc ON TRUE
 """
 
-FEEDBACK_CTE = """
-WITH current_profile AS (
-  SELECT profile_id, profile_version, criteria_hash,
-         row_number() OVER (PARTITION BY profile_id ORDER BY first_seen_at DESC,
-                            profile_version DESC) AS profile_rank
-  FROM evaluation_profiles WHERE profile_id = :profile
-), current_source AS (
-  SELECT vs.vacancy_id, si.id AS source_item_id,
-         row_number() OVER (PARTITION BY vs.vacancy_id ORDER BY si.id DESC) AS source_rank
-  FROM vacancy_sources vs JOIN source_items si ON si.id = vs.source_item_id
-  JOIN vacancies v ON v.id = vs.vacancy_id
-  WHERE si.content_digest IS NOT DISTINCT FROM v.content_digest
-), current_evaluation AS (
-  SELECT e.id, e.vacancy_id, e.profile_version, e.vacancy_revision,
-         row_number() OVER (PARTITION BY e.vacancy_id ORDER BY e.evaluated_at DESC,
-                           e.id DESC) AS evaluation_rank
-  FROM vacancy_evaluations e
-  JOIN current_profile cp ON cp.profile_id = e.profile_id AND cp.profile_version = e.profile_version
-      AND cp.criteria_hash = e.criteria_hash AND cp.profile_rank = 1
-  JOIN current_source cs ON cs.vacancy_id = e.vacancy_id
-      AND cs.source_item_id = e.source_item_id AND cs.source_rank = 1
-  JOIN vacancies v ON v.id = e.vacancy_id
-  JOIN source_items si ON si.id = e.source_item_id
-  WHERE v.source_namespace <> 'linkedin' AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
-    AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
-      WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
-        AND fingerprint.input_fingerprint = e.vacancy_revision
-        AND (fingerprint.expires_at IS NULL OR fingerprint.expires_at > now()))
-    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
-    AND e.country_eligibility = 'CONFIRMED'
-    AND e.decision IN ('SUITABLE', 'NEEDS_REVIEW')
-    AND e.role_classification IN ('PREFERRED', 'RESERVE')
-    AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
-      OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
-      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
-      OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1'))
-)
-"""
+# Exact owner/profile recovery uses the same projection, including supported expired
+# observations. It never makes an expired observation a recommendation.
+VACANCY_LOOKUP_SQL = SQL.replace(
+    "WHERE ((v.source_namespace", "WHERE v.id = :vacancy_id AND ((v.source_namespace", 1
+).replace("    AND (expires_at IS NULL OR expires_at > now())\n", "", 1)
 
-INSERT_FEEDBACK_SQL = FEEDBACK_CTE + """
-INSERT INTO review_feedback(request_id, vacancy_id, evaluation_id, profile_id,
-                            profile_version, vacancy_revision, owner_decision, owner_reason)
-SELECT CAST(:request AS uuid), ce.vacancy_id, ce.id, :profile,
-       ce.profile_version, ce.vacancy_revision, :decision, :reason
-FROM current_evaluation ce
-WHERE ce.evaluation_rank = 1 AND ce.id = :evaluation AND ce.vacancy_id = :vacancy
-  AND ce.profile_version = :version AND ce.vacancy_revision = :revision
-ON CONFLICT (request_id) DO NOTHING
-"""
 
+INSERT_FEEDBACK_SQL = """
+INSERT INTO review_feedback(request_id,vacancy_id,evaluation_id,profile_id,profile_version,vacancy_revision,
+ owner_decision,owner_reason,owner_subject,source_item_id,context_version,context_hash,review_context)
+SELECT CAST(:request AS uuid),ctx.vacancy_id,ctx.evaluation_id,:profile,ctx.profile_version,ctx.vacancy_revision,
+ :decision,:reason,:owner,ctx.source_item_id,'review-v1',ctx.context_hash,ctx.review_context
+FROM (""" + review_context_sql(":vacancy") + """) ctx WHERE ctx.context_hash=:context_hash
+ON CONFLICT(request_id) DO NOTHING
+"""
 READ_FEEDBACK_SQL = """
-SELECT id, vacancy_id, evaluation_id, profile_id, profile_version, vacancy_revision,
-       owner_decision, owner_reason FROM review_feedback WHERE request_id = CAST(:request AS uuid)
+SELECT id,vacancy_id,profile_id,context_hash::text,owner_decision,owner_reason,evaluation_id
+FROM review_feedback WHERE request_id=CAST(:request AS uuid) AND owner_subject=:owner
 """
 
 REASONS = {
@@ -434,7 +466,7 @@ WITH active_sources AS (
 ), latest_feedback AS (
   SELECT DISTINCT ON (f.vacancy_id) f.vacancy_id, f.owner_decision, f.owner_reason
   FROM review_feedback f JOIN stored s ON s.vacancy_id = f.vacancy_id
-  WHERE f.profile_id = :profile ORDER BY f.vacancy_id, f.id DESC
+  WHERE f.profile_id = :profile AND @FEEDBACK_OWNER@ ORDER BY f.vacancy_id, f.id DESC
 ), feedback_counts AS (
   SELECT owner_decision, owner_reason, count(*) AS n FROM latest_feedback
   GROUP BY owner_decision, owner_reason
@@ -485,10 +517,10 @@ WITH active_sources AS (
 ), paired_decisions AS (
   SELECT m.*,
          (SELECT f.owner_decision FROM review_feedback f
-          WHERE f.evaluation_id = m.newer_id AND f.profile_id = :profile
+          WHERE f.evaluation_id = m.newer_id AND f.profile_id = :profile AND @FEEDBACK_OWNER@
           ORDER BY f.id DESC LIMIT 1) AS newer_feedback,
          (SELECT f.owner_decision FROM review_feedback f
-          WHERE f.evaluation_id = m.older_id AND f.profile_id = :profile
+          WHERE f.evaluation_id = m.older_id AND f.profile_id = :profile AND @FEEDBACK_OWNER@
           ORDER BY f.id DESC LIMIT 1) AS older_feedback
   FROM matched_versions m
 ), comparison_metrics AS (
@@ -559,6 +591,7 @@ SELECT (SELECT count(*) FROM stored),
        (SELECT older_interested FROM comparison_metrics),
        (SELECT versions FROM processing_versions)
 """
+QUALITY_SQL = QUALITY_SQL.replace('@FEEDBACK_OWNER@', feedback_owner_sql('f'))
 
 
 SOURCE_REPORT_CHANNELS = {
@@ -835,7 +868,24 @@ def authorized(event):
     groups = claims.get("cognito:groups", "")
     if isinstance(groups, str):
         groups = groups.strip("[]").replace('"', "").split(",")
-    return claims.get("sub") and "job-agent-owner" in {g.strip() for g in groups}
+    try:
+        owner_subject(event)
+    except ValueError:
+        return False
+    return "job-agent-owner" in {g.strip() for g in groups}
+
+
+def owner_subject(event):
+    subject = event.get("requestContext", {}).get("authorizer", {}).get("jwt", {}).get("claims", {}).get("sub")
+    if not isinstance(subject, str) or not 1 <= len(subject) <= 128 or not all(
+            c.isascii() and (c.isalnum() or c in "_-") for c in subject):
+        raise ValueError("Invalid authenticated owner")
+    return subject
+
+
+def owner_parameters(event):
+    return [parameter("owner", owner_subject(event)),
+            parameter("legacy_owner", os.environ.get("LEGACY_FEEDBACK_OWNER_SUB", ""))]
 
 
 def integer(value, low, high):
@@ -863,6 +913,9 @@ def decode_row(row):
               "datePrecision", "workingArrangement", "availabilityStatus", "acquiredAt", "descriptionSource")
     item.update(zip(extras, values[15:]))
     item["countryEvidence"] = values[37] if len(values) > 37 else None
+    item["reviewed"] = item.get("feedbackId") is not None
+    item["reviewContext"] = {"version": "review-v1", "hash": values[38]} if len(values)>38 and values[38] else None
+    item["earlierDecisionContext"] = bool(item["reviewed"] and (len(values)<41 or values[39]!=values[38] or values[40] is None))
     item["applicationUrl"] = safe_link(item.get("applicationUrl"))
     item["explanation"] = explain_vacancy(item)
     for key in ("reasons", "unknowns"):
@@ -945,9 +998,7 @@ def explain_vacancy(item):
             "relevance": relevance, "questions": list(dict.fromkeys(unresolved)),
             "exclusions": list(dict.fromkeys(exclusions)),
             "countryEvidence": country_evidence,
-            "nextAction": ("Open the original posting and verify the unresolved facts. LinkedIn feedback is not enabled in this increment."
-                           if item.get("source") == "LINKEDIN" else
-                           "Open the original posting, verify the unresolved facts and record your own decision where a current shortlist assessment is available."),
+            "nextAction": "Inspect the posting and record your decision separately from the application's assessment. Unknown facts still need verification.",
             "failureEvidence": "Per-vacancy failure history is unavailable; absence of an assessment does not establish a failed or queued run."}
 
 
@@ -1020,23 +1071,29 @@ def read_page(event, client):
     if profile not in ("alex-de", "alex-at"):
         return response(400, {"error": "Choose Germany or Austria"})
     source = query.get("source", "ALL")
-    status = query.get("status", "CANDIDATES")
+    status = query.get("status", "ALL" if "vacancyId" in query else "CANDIDATES")
     if source not in ("ALL", "LINKEDIN", "HIMALAYAS", "CAREER_BOARDS") or status not in (
             "CANDIDATES", "SHORTLIST", "ALL", "EXCLUDED", "UNASSESSED"):
         return response(400, {"error": "Choose a supported source and list scope"})
     try:
         limit = integer(query.get("limit", "20"), 1, MAX_PAGE)
         offset = integer(query.get("offset", "0"), 0, MAX_OFFSET)
+        vacancy_id = integer(query["vacancyId"], 1, 9007199254740991) if "vacancyId" in query else None
+        if vacancy_id is not None:
+            if source != "ALL" or status != "ALL" or offset != 0:
+                raise ValueError("Exact lookup requires the full observation scope")
+            limit = 1
     except ValueError:
-        return response(400, {"error": "Invalid pagination"})
+        return response(400, {"error": "Invalid pagination or vacancy lookup"})
     try:
         result = client.execute_statement(
             resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
-            database="job_agent", sql=SQL,
+            database="job_agent", sql=VACANCY_LOOKUP_SQL if vacancy_id is not None else SQL,
             parameters=[{"name": "profile", "value": {"stringValue": profile}},
                         parameter("source", source), parameter("status", status),
                         {"name": "limit", "value": {"longValue": limit + 1}},
-                        {"name": "offset", "value": {"longValue": offset}}])
+                        {"name": "offset", "value": {"longValue": offset}}] + owner_parameters(event)
+                       + ([parameter("vacancy_id", vacancy_id)] if vacancy_id is not None else []))
         records = result.get("records", [])
         items = [item for row in records if (item := decode_row(row))]
         total = cell_value(records[0][24]) if records and len(records[0]) >= 25 else len(items)
@@ -1151,7 +1208,7 @@ def read_quality(event, client):
         result = client.execute_statement(
             resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
             database="job_agent", sql=QUALITY_SQL,
-            parameters=[{"name": "profile", "value": {"stringValue": profile}}])
+            parameters=[{"name": "profile", "value": {"stringValue": profile}}] + owner_parameters(event))
         values = [cell_value(cell) for cell in result["records"][0]]
         keys = ("stored", "roleRelevant", "shortlisted", "stages", "exclusions", "unknowns",
                 "feedbackVacancies", "feedback", "examples", "crossSourceOverlap", "profileVersion",
@@ -1217,26 +1274,22 @@ def feedback_input(event):
 
     data = json.loads(body, object_pairs_hook=unique_pairs)
     if not isinstance(data, dict) or set(data) != {
-            "requestId", "profile", "vacancyId", "evaluationId", "profileVersion",
-            "revision", "decision", "reason"}:
+            "requestId", "profile", "vacancyId", "context", "decision", "reason"}:
         raise ValueError("Invalid feedback fields")
     try:
         request_id = str(uuid.UUID(data["requestId"], version=4))
     except (ValueError, TypeError, AttributeError) as error:
         raise ValueError("Invalid feedback request identity") from error
-    if data["requestId"] != request_id or data["profile"] not in ("alex-de", "alex-at"):
-        raise ValueError("Invalid feedback identity")
-    if (type(data["vacancyId"]) is not int or data["vacancyId"] < 1
-            or type(data["evaluationId"]) is not int or data["evaluationId"] < 1
-            or not isinstance(data["profileVersion"], str)
-            or not 1 <= len(data["profileVersion"]) <= 40
-            or not all(char.isalnum() or char in "._-" for char in data["profileVersion"])
-            or not isinstance(data["revision"], str)
-            or len(data["revision"]) != 64
-            or any(char not in "0123456789abcdef" for char in data["revision"])
-            or data["decision"] not in REASONS
+    context = data["context"]
+    if (data["requestId"] != request_id or data["profile"] not in ("alex-de", "alex-at")
+            or type(data["vacancyId"]) is not int or data["vacancyId"] < 1
+            or not isinstance(context, dict) or set(context) != {"version", "hash"}
+            or context["version"] != "review-v1" or not isinstance(context["hash"], str)
+            or len(context["hash"]) != 64 or any(c not in "0123456789abcdef" for c in context["hash"])
+            or not isinstance(data["decision"], str) or data["decision"] not in REASONS
+            or (data["reason"] is not None and not isinstance(data["reason"], str))
             or data["reason"] not in REASONS[data["decision"]]):
-        raise ValueError("Invalid feedback decision or evaluation identity")
+        raise ValueError("Invalid feedback decision or context")
     return data
 
 
@@ -1256,28 +1309,27 @@ def write_feedback(event, client):
     try:
         data = feedback_input(event)
     except (ValueError, TypeError, UnicodeError):
-        return response(400, {"error": "Choose a valid decision and reason for this evaluation"})
+        return response(400, {"error": "Choose a valid decision and reason for this vacancy context"})
     request = parameter("request", data["requestId"])
     try:
         connection = {"resourceArn": os.environ["DB_CLUSTER_ARN"],
                       "secretArn": os.environ["DB_FEEDBACK_SECRET_ARN"], "database": "job_agent"}
         inserted = client.execute_statement(**connection, sql=INSERT_FEEDBACK_SQL, parameters=[
             request, parameter("profile", data["profile"]),
-            parameter("vacancy", data["vacancyId"]), parameter("evaluation", data["evaluationId"]),
-            parameter("version", data["profileVersion"]), parameter("revision", data["revision"]),
+            parameter("vacancy", data["vacancyId"]), parameter("context_hash", data["context"]["hash"]),
+            parameter("owner", owner_subject(event)),
             parameter("decision", data["decision"]), parameter("reason", data["reason"])])
-        found = client.execute_statement(**connection, sql=READ_FEEDBACK_SQL, parameters=[request])
+        found = client.execute_statement(**connection, sql=READ_FEEDBACK_SQL, parameters=[request, parameter("owner", owner_subject(event))])
         records = found.get("records", [])
         if len(records) != 1:
-            return response(409, {"error": "Evaluation is no longer current; reload the page"})
+            return response(409, {"error": "The displayed vacancy or profile context changed, or the request is unavailable; reload before a new decision"})
         values = [cell_value(cell) for cell in records[0]]
-        expected = [data[key] for key in ("vacancyId", "evaluationId", "profile", "profileVersion",
-                                           "revision", "decision", "reason")]
-        if values[1:] != expected:
+        expected = [data["vacancyId"], data["profile"], data["context"]["hash"], data["decision"], data["reason"]]
+        if values[1:6] != expected:
             return response(409, {"error": "Request identity was already used for another decision"})
         return response(201 if inserted.get("numberOfRecordsUpdated") == 1 else 200,
-                        {"feedbackId": values[0], "decision": values[6], "reason": values[7],
-                         "evaluationId": values[2]})
+                        {"feedbackId": values[0], "decision": values[4], "reason": values[5],
+                         "evaluationId": values[6], "reviewed": True, "context": data["context"]})
     except Exception:  # Do not log tokens, SQL, vacancy data or database diagnostics.
         return response(503, {"error": "Decision could not be confirmed; retry the same request"})
 

@@ -10,8 +10,10 @@ from botocore.exceptions import ClientError
 
 ROLE = "job_agent_feedback_writer"
 SECRET_NAME = "job-agent-p5a-feedback-writer"
-READ_COLUMNS = ("id", "vacancy_id", "profile_id", "evaluation_id", "owner_decision",
-                "owner_reason", "recorded_at")
+LEGACY_READ_COLUMNS = ("id", "vacancy_id", "profile_id", "evaluation_id", "owner_decision",
+                       "owner_reason", "recorded_at")
+DECISION_READ_COLUMNS = ("owner_subject", "context_version", "context_hash")
+READ_COLUMNS = LEGACY_READ_COLUMNS + DECISION_READ_COLUMNS
 FINGERPRINT_COLUMNS = ("vacancy_id", "source_item_id", "input_fingerprint", "expires_at")
 WRITER_SELECT = {
     "vacancy_evaluation_inputs": FINGERPRINT_COLUMNS,
@@ -27,6 +29,21 @@ WRITER_SELECT = {
 }
 WRITER_INSERT = ("request_id", "vacancy_id", "evaluation_id", "profile_id", "profile_version",
                  "vacancy_revision", "owner_decision", "owner_reason")
+LEGACY_WRITER_SELECT = dict(WRITER_SELECT)
+LEGACY_WRITER_INSERT = WRITER_INSERT
+DECISION_SELECT = {
+    "vacancies": ("title", "location"),
+    "source_items": ("listing_id", "fetched_at"),
+    "gmail_alert_cards": ("source_item_id", "advertised_title", "advertised_employer", "advertised_location",
+                         "direction_evidence", "parsed_direction", "advertised_direction"),
+    "review_feedback": DECISION_READ_COLUMNS,
+}
+DECISION_INSERT = ("owner_subject", "source_item_id", "context_version", "context_hash", "review_context")
+for table, columns in DECISION_SELECT.items():
+    WRITER_SELECT[table] = WRITER_SELECT.get(table, ()) + columns
+WRITER_INSERT += DECISION_INSERT
+LEGACY_EXPECTED_SELECT = {f"{table}.{column}" for table, columns in LEGACY_WRITER_SELECT.items() for column in columns}
+DECISION_SELECT_COLUMNS = {f"{table}.{column}" for table, columns in DECISION_SELECT.items() for column in columns}
 EXPECTED_SELECT = {f"{table}.{column}" for table, columns in WRITER_SELECT.items() for column in columns}
 FINGERPRINT_SELECT = {f"vacancy_evaluation_inputs.{column}" for column in FINGERPRINT_COLUMNS}
 FINGERPRINT_GRANT = (f"GRANT SELECT ({', '.join(FINGERPRINT_COLUMNS)}) "
@@ -58,32 +75,41 @@ def inspect_writer(rds, cluster, secret):
     return json.loads(value) if value is not None else None
 
 
-def validate_writer(state, complete=True):
+def validate_writer(state, complete=True, decision_upgrade=False):
+    inserted = set(state.get("insertedColumns", [])) if state else set()
+    old_insert = {f"public.review_feedback.{c}" for c in LEGACY_WRITER_INSERT}
+    new_insert = {f"public.review_feedback.{c}" for c in WRITER_INSERT}
+    expanded = inserted == new_insert
     if (state is None or any(state.get(key) is not True for key in ("login", "connect", "schemaUsage"))
             or any(state.get(key) not in (False, 0) for key in (
                 "super", "createdb", "createrole", "replication", "bypassrls", "memberships",
                 "databaseCreate", "schemaCreate", "otherSelectedColumns", "writeTables",
                 "tableSelectAcl", "forbiddenWriteColumns"))
-            or state.get("writeColumns") != len(WRITER_INSERT)
-            or set(state.get("insertedColumns", [])) != {f"public.review_feedback.{c}" for c in WRITER_INSERT}
+            or state.get("writeColumns") != len(inserted)
+            or not (old_insert <= inserted <= new_insert if decision_upgrade else inserted in (old_insert, new_insert))
             or set(state.get("sequencePrivileges", [])) != {"public.review_feedback_id_seq:USAGE"}):
         raise RuntimeError("Feedback writer has unexpected privileges")
     selected = state.get("selectedColumns")
     if not isinstance(selected, list) or not all(isinstance(column, str) for column in selected):
         raise RuntimeError("Feedback writer column grants are unknown")
-    baseline = EXPECTED_SELECT if complete else EXPECTED_SELECT - FINGERPRINT_SELECT
-    if not baseline <= set(selected) <= EXPECTED_SELECT:
+    expected = EXPECTED_SELECT if expanded or decision_upgrade else LEGACY_EXPECTED_SELECT
+    baseline = expected
+    if decision_upgrade:
+        baseline = LEGACY_EXPECTED_SELECT
+    elif not complete:
+        baseline = expected - FINGERPRINT_SELECT
+    if not baseline <= set(selected) <= expected:
         raise RuntimeError("Feedback writer SELECT grants differ from reviewed baseline")
 
 
-def verify_schema(rds, cluster, migrator):
+def verify_schema(rds, cluster, migrator, minimum=29):
     metadata = base.one_text(execute(rds, cluster, migrator,
         "SELECT (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = "
         "'public.review_feedback'::regclass) || ':' || "
         "(SELECT version::text FROM flyway_schema_history WHERE success "
         "ORDER BY installed_rank DESC LIMIT 1)"))
     owner, _, version = (metadata or "").partition(":")
-    if owner != base.MIGRATOR or not version.isdecimal() or int(version) < 29:
+    if owner != base.MIGRATOR or not version.isdecimal() or int(version) < minimum:
         raise RuntimeError("Feedback migration or table owner is unexpected")
     if base.one_text(execute(rds, cluster, migrator,
             "SELECT pg_get_userbyid(relowner)::text FROM pg_class "
@@ -91,7 +117,7 @@ def verify_schema(rds, cluster, migrator):
         raise RuntimeError("Evaluation input table owner is unexpected")
 
 
-def upgrade_inputs(sts, clusters, rds, secrets_client, account, cluster, migrator, writer_secret):
+def upgrade_inputs(sts, clusters, rds, secrets_client, account, cluster, migrator, writer_secret, decisions=False):
     if (not account or len(account) != 12 or not account.isdigit()
             or sts.get_caller_identity().get("Account") != account):
         raise RuntimeError("Unexpected AWS account")
@@ -108,17 +134,48 @@ def upgrade_inputs(sts, clusters, rds, secrets_client, account, cluster, migrato
         raise RuntimeError("Feedback writer secret metadata is unexpected")
     if base.one_text(execute(rds, cluster, migrator, "SELECT current_user::text")) != base.MIGRATOR:
         raise RuntimeError("Grant actor is not the table owner")
-    verify_schema(rds, cluster, migrator)
+    verify_schema(rds, cluster, migrator, minimum=32 if decisions else 29)
     state = inspect_writer(rds, cluster, migrator)
-    validate_writer(state, complete=False)
-    if set(state["selectedColumns"]) != EXPECTED_SELECT:
-        execute(rds, cluster, migrator, FINGERPRINT_GRANT)
-    validate_writer(inspect_writer(rds, cluster, migrator))
+    if decisions:
+        validate_writer(state, decision_upgrade=True)
+        reader = base.inspect_role(rds, cluster, migrator)
+        allowed_feedback = {f"review_feedback.{column}" for column in READ_COLUMNS}
+        base.validate_role(reader, additional_select_columns=allowed_feedback)
+        if reader is None or not base.EXPECTED_COLUMNS <= set(reader["selectedColumns"]) <= base.EXPECTED_COLUMNS | allowed_feedback:
+            raise RuntimeError("Page reader baseline is incomplete")
+        if set(state["selectedColumns"]) != EXPECTED_SELECT or set(state["insertedColumns"]) != {
+                f"public.review_feedback.{c}" for c in WRITER_INSERT}:
+            for table, columns in DECISION_SELECT.items():
+                execute(rds, cluster, migrator, f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {ROLE}")
+            execute(rds, cluster, migrator, f"GRANT INSERT ({', '.join(DECISION_INSERT)}) ON public.review_feedback TO {ROLE}")
+        if not {f"review_feedback.{c}" for c in READ_COLUMNS} <= set(reader["selectedColumns"]):
+            execute(rds, cluster, migrator, f"GRANT SELECT ({', '.join(READ_COLUMNS)}) ON public.review_feedback TO {base.ROLE}")
+        reader_after = base.inspect_role(rds, cluster, migrator)
+        base.validate_role(reader_after, additional_select_columns=allowed_feedback)
+        if reader_after is None or set(reader_after["selectedColumns"]) != base.EXPECTED_COLUMNS | allowed_feedback:
+            raise RuntimeError("Reader decision projection is incomplete")
+    else:
+        validate_writer(state, complete=False)
+        expected = EXPECTED_SELECT if len(state["insertedColumns"]) == len(WRITER_INSERT) else LEGACY_EXPECTED_SELECT
+        if set(state["selectedColumns"]) != expected:
+            execute(rds, cluster, migrator, FINGERPRINT_GRANT)
+    updated_writer = inspect_writer(rds, cluster, migrator)
+    validate_writer(updated_writer)
+    if decisions and (set(updated_writer["selectedColumns"]) != EXPECTED_SELECT or set(updated_writer["insertedColumns"]) != {
+            f"public.review_feedback.{c}" for c in WRITER_INSERT}):
+        raise RuntimeError("Decision writer grant upgrade is incomplete")
     if base.one_text(execute(rds, cluster, writer_secret, "SELECT current_user::text")) != ROLE:
         raise RuntimeError("Fingerprint read did not authenticate as the existing feedback writer")
     execute(rds, cluster, writer_secret,
             "SELECT vacancy_id, source_item_id, input_fingerprint, expires_at "
             "FROM public.vacancy_evaluation_inputs WHERE false")
+    if decisions:
+        import runpy
+        from pathlib import Path
+        page = runpy.run_path(str(Path(__file__).parent / "lambda" / "handler.py"))
+        rds.execute_statement(resourceArn=cluster, secretArn=writer_secret, database=base.DATABASE,
+            sql=page["review_context_sql"](":vacancy"), parameters=[page["parameter"](key,value) for key,value in
+                {"vacancy": -1, "profile": "alex-de", "owner": "permission-probe"}.items()])
 
 
 def execute(rds, cluster, secret, sql):
@@ -151,7 +208,7 @@ def prepare(sts, clusters, rds, secrets_client, account, cluster, admin, migrato
         raise RuntimeError("Unexpected database state")
     if base.one_text(execute(rds, cluster, migrator, "SELECT current_user::text")) != base.MIGRATOR:
         raise RuntimeError("Grant actor is not the table owner")
-    verify_schema(rds, cluster, migrator)
+    verify_schema(rds, cluster, migrator, minimum=32)
     secret_absent(secrets_client)
     existing = base.one_text(execute(rds, cluster, admin,
         f"SELECT rolname::text FROM pg_roles WHERE rolname = '{ROLE}'"))
@@ -207,8 +264,8 @@ def prepare(sts, clusters, rds, secrets_client, account, cluster, admin, migrato
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--evaluation-inputs"]):
-        print("Expected no arguments or --evaluation-inputs.", file=sys.stderr)
+    if sys.argv[1:] not in ([], ["--evaluation-inputs"], ["--decisions"]):
+        print("Expected no arguments, --evaluation-inputs or --decisions.", file=sys.stderr)
         return 2
     upgrading = bool(sys.argv[1:])
     account = os.environ.get("PAGE_EXPECTED_ACCOUNT_ID")
@@ -224,7 +281,7 @@ def main():
         session = base.credential_session()
         if upgrading:
             upgrade_inputs(session.client("sts"), session.client("rds"), session.client("rds-data"),
-                           session.client("secretsmanager"), account, cluster, migrator, writer)
+                           session.client("secretsmanager"), account, cluster, migrator, writer, decisions=sys.argv[1:]==["--decisions"])
         else:
             prepare(session.client("sts"), session.client("rds"), session.client("rds-data"),
                     session.client("secretsmanager"), account, cluster, admin, migrator)
@@ -234,7 +291,7 @@ def main():
     except Exception:
         print("Feedback bootstrap stopped; inspect role and secret metadata before retry.", file=sys.stderr)
         return 1
-    print("Existing feedback writer fingerprint grants verified; no credentials changed." if upgrading
+    print("Existing feedback writer grants verified; no credentials changed." if upgrading
           else "Feedback writer provisioned; verify metadata and grants before enabling the API.")
     return 0
 

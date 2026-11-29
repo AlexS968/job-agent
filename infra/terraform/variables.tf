@@ -373,3 +373,14 @@ variable "brightdata_billing_reviewed_on" {
     error_message = "Supply the owner-reviewed account entitlement date."
   }
 }
+
+variable "legacy_feedback_owner_sub" {
+  description = "Explicit existing-owner binding for unattributed historical feedback; empty hides legacy decisions."
+  type        = string
+  sensitive   = true
+  default     = ""
+  validation {
+    condition     = var.legacy_feedback_owner_sub == "" || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.legacy_feedback_owner_sub))
+    error_message = "Use the reviewed existing Cognito owner subject UUID or leave the legacy binding empty."
+  }
+}

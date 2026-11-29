@@ -129,12 +129,13 @@ resource "aws_lambda_function" "vacancy_page" {
   memory_size      = 128
   environment {
     variables = {
-      DB_CLUSTER_ARN        = aws_rds_cluster.db.arn
-      DB_READER_SECRET_ARN  = var.page_reader_secret_arn
-      COGNITO_CLIENT_ID     = aws_cognito_user_pool_client.page[0].id
-      COGNITO_DOMAIN        = "https://${aws_cognito_user_pool_domain.page[0].domain}.auth.${var.aws_region}.amazoncognito.com"
-      PAGE_URL              = "${aws_apigatewayv2_api.page[0].api_endpoint}/"
-      PAGE_FEEDBACK_ENABLED = tostring(var.enable_vacancy_feedback)
+      DB_CLUSTER_ARN            = aws_rds_cluster.db.arn
+      DB_READER_SECRET_ARN      = var.page_reader_secret_arn
+      COGNITO_CLIENT_ID         = aws_cognito_user_pool_client.page[0].id
+      COGNITO_DOMAIN            = "https://${aws_cognito_user_pool_domain.page[0].domain}.auth.${var.aws_region}.amazoncognito.com"
+      PAGE_URL                  = "${aws_apigatewayv2_api.page[0].api_endpoint}/"
+      PAGE_FEEDBACK_ENABLED     = tostring(var.enable_vacancy_feedback)
+      LEGACY_FEEDBACK_OWNER_SUB = var.legacy_feedback_owner_sub
     }
   }
   depends_on = [aws_iam_role_policy.vacancy_page, aws_cloudwatch_log_group.vacancy_page]

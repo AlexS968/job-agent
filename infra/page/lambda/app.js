@@ -5,7 +5,7 @@ const readRecovery = createReadRecovery({status: (active, waking) => {
   loadingText.textContent = waking ? "The database is waking up…" : "Loading data…";
 }});
 const readFetch = (url, options) => readRecovery.read(url, options);
-let config, token, profile = "alex-de", offset = 0;
+let config, token, feedbackOwner, profile = "alex-de", offset = 0;
 const state = document.querySelector("#state");
 const items = document.querySelector("#items");
 const more = document.querySelector("#more");
@@ -48,6 +48,8 @@ async function exchangeCode(code, returnedState) {
     headers:{"Content-Type":"application/x-www-form-urlencoded"},body});
   if (!result.ok) throw Error("Sign-in failed. Please try again.");
   token = (await result.json()).access_token;
+  feedbackOwner = pendingOwnerFromToken(token);
+  items.replaceChildren();
   document.querySelector("#signin").hidden = true;
   document.querySelector("#signout").hidden = false;
   document.querySelector("#profiles").hidden = false;
@@ -74,16 +76,82 @@ const decisionReasons = {
     "ROLE_DETAILS_UNKNOWN", "OTHER"]
 };
 const readable = value => value.replaceAll("_", " ").toLowerCase();
-function feedbackEditor(item, selectedProfile) {
+// Only an issuer/subject namespace is derived here. API Gateway still validates
+// the JWT and the endpoint authorizes every replay; this is not authentication.
+function pendingOwnerFromToken(accessToken) {
+  try {
+    const part = accessToken.split(".")[1].replaceAll("-", "+").replaceAll("_", "/");
+    const claims = JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, "=")));
+    if (typeof claims.iss !== "string" || !claims.iss.startsWith("https://") || claims.iss.length > 256
+        || typeof claims.sub !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(claims.sub)) throw Error();
+    return JSON.stringify([claims.iss, claims.sub]);
+  } catch { throw Error("Sign-in identity is unavailable. Please sign in again."); }
+}
+const pendingDecisionPrefix = "job-agent-pending-decision-v1:";
+const maximumPendingDecisions = 20;
+function pendingDecisionKey(owner, selectedProfile, vacancyId) {
+  if (!owner) throw Error("Sign in before saving a decision.");
+  return pendingDecisionPrefix + encodeURIComponent(owner) + ":" + selectedProfile + ":" + vacancyId;
+}
+function validPendingDecision(saved, selectedProfile, vacancyId) {
+  return saved && Object.keys(saved).sort().join(",") === "context,decision,profile,reason,requestId,vacancyId"
+    && typeof saved.requestId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(saved.requestId)
+    && ["alex-de", "alex-at"].includes(saved.profile) && saved.profile === selectedProfile
+    && Number.isSafeInteger(saved.vacancyId) && saved.vacancyId === vacancyId
+    && saved.context && Object.keys(saved.context).sort().join(",") === "hash,version"
+    && saved.context.version === "review-v1" && typeof saved.context.hash === "string" && /^[0-9a-f]{64}$/.test(saved.context.hash)
+    && Object.hasOwn(decisionReasons, saved.decision)
+    && (saved.decision === "INTERESTED" ? saved.reason === null : decisionReasons[saved.decision].includes(saved.reason));
+}
+function readPendingDecision(owner, selectedProfile, vacancyId) {
+  try {
+    const raw = sessionStorage.getItem(pendingDecisionKey(owner, selectedProfile, vacancyId));
+    if (raw === null) return null;
+    if (raw.length > 1024) throw Error();
+    const saved = JSON.parse(raw);
+    if (!validPendingDecision(saved, selectedProfile, vacancyId)) throw Error();
+    return saved;
+  } catch { throw Error("Saved pending decision is unavailable. Resolve browser storage before submitting another request."); }
+}
+function retainPendingDecision(owner, request) {
+  const existing = readPendingDecision(owner, request.profile, request.vacancyId);
+  if (existing) return existing;
+  if (!validPendingDecision(request, request.profile, request.vacancyId)) throw Error("Decision context is unavailable; reload before saving.");
+  let count = 0;
+  for (let i = 0; i < sessionStorage.length; i++) {
+    if (sessionStorage.key(i)?.startsWith(pendingDecisionPrefix)) count++;
+  }
+  if (count >= maximumPendingDecisions) throw Error("Pending decision capacity reached. Resolve saved requests before adding another.");
+  const payload = JSON.stringify(request);
+  if (payload.length > 1024) throw Error("Pending decision is too large; no request was sent.");
+  try { sessionStorage.setItem(pendingDecisionKey(owner, request.profile, request.vacancyId), payload); }
+  catch { throw Error("Pending decision could not be retained. Allow session storage before saving; no request was sent."); }
+  return request;
+}
+function clearResolvedDecision(owner, request) {
+  const current = readPendingDecision(owner, request.profile, request.vacancyId);
+  if (current && JSON.stringify(current) === JSON.stringify(request)) {
+    sessionStorage.removeItem(pendingDecisionKey(owner, request.profile, request.vacancyId));
+    return true;
+  }
+  return false;
+}
+
+function feedbackEditor(item, selectedProfile, replaceCard) {
   const section = document.createElement("section");
   const heading = document.createElement("h3"); heading.textContent = "Your decision";
   const latest = document.createElement("p");
   latest.textContent = item.ownerDecision ?
     `${readable(item.ownerDecision)}${item.ownerReason ? " — " + readable(item.ownerReason) : ""}` +
-      (item.feedbackEvaluationId !== item.evaluationId ? " (recorded for an earlier evaluation)" : "") :
+      (item.earlierDecisionContext ? " (recorded for an earlier or legacy context)" : "") :
     "No owner decision recorded.";
   section.append(heading, latest);
-  if (!config.feedbackEnabled || !item.recommended || item.source === "LINKEDIN") return section;
+  if (!config.feedbackEnabled) return section;
+  const owner = feedbackOwner;
+  let pendingRequest;
+  try { pendingRequest = readPendingDecision(owner, selectedProfile, item.vacancyId); }
+  catch (error) { section.append(paragraph(error.message)); return section; }
+  if (!item.reviewContext && !pendingRequest) return section;
   const choice = document.createElement("select");
   const reason = document.createElement("select");
   const button = document.createElement("button"); button.type = "button"; button.textContent = "Save decision";
@@ -94,9 +162,8 @@ function feedbackEditor(item, selectedProfile) {
     const option = document.createElement("option"); option.value = value;
     option.textContent = value ? readable(value) : "Choose a decision"; choice.append(option);
   }
-  let requestId;
+  function lockSelection(locked) { choice.disabled = locked; reason.disabled = locked; }
   function updateReasons() {
-    requestId = undefined;
     reason.replaceChildren();
     for (const value of ["", ...(decisionReasons[choice.value] || [])]) {
       const option = document.createElement("option"); option.value = value;
@@ -105,32 +172,119 @@ function feedbackEditor(item, selectedProfile) {
     reasonLabel.hidden = choice.value === "INTERESTED";
   }
   choice.addEventListener("change", updateReasons);
-  reason.addEventListener("change", () => { requestId = undefined; });
+
   updateReasons();
-  button.addEventListener("click", async () => {
-    if (!choice.value || (choice.value !== "INTERESTED" && !reason.value)) {
-      status.textContent = "Choose a decision and its reason."; return;
-    }
-    requestId ||= crypto.randomUUID();
-    button.disabled = true; status.textContent = "Saving decision…";
+  function restorePending() {
+    choice.value = pendingRequest.decision; updateReasons(); reason.value = pendingRequest.reason || "";
+    lockSelection(true); button.textContent = "Retry saved request";
+    status.textContent = "An unconfirmed decision is retained in this tab. Resolve it before choosing a replacement.";
+  }
+  const refresh = document.createElement("button"); refresh.type = "button";
+  refresh.textContent = "Refresh current context and saved decision"; refresh.hidden = true;
+  const retire = document.createElement("button"); retire.type = "button";
+  retire.textContent = "Retire this rejected request and enter a new decision"; retire.hidden = true;
+  let rejectedRequest, refreshedItem;
+  function stillPending(request) {
+    return feedbackOwner === owner && token && JSON.stringify(readPendingDecision(owner, selectedProfile, item.vacancyId)) === JSON.stringify(request);
+  }
+  refresh.addEventListener("click", async () => {
+    refresh.disabled = true; retire.hidden = true; refreshedItem = null;
+    const rejected = rejectedRequest;
     try {
+      if (!rejected || !stillPending(rejected)) throw Error("Pending request changed. Reopen this card before recovery.");
+      const refreshToken = token;
+      const query = new URLSearchParams({profile:selectedProfile,source:"ALL",status:"ALL",vacancyId:String(item.vacancyId),limit:"1"});
+      const response = await readFetch("/vacancies?" + query, {headers:{Authorization:"Bearer " + refreshToken},cache:"no-store"});
+      if (!response.ok) throw Error("Current context could not be refreshed. The saved request is retained.");
+      const page = await response.json();
+      if (!stillPending(rejected) || token !== refreshToken) return;
+      if (page.profile !== selectedProfile || page.items.length !== 1 || page.items[0].vacancyId !== item.vacancyId) {
+        throw Error("The selected vacancy context is unavailable. The saved request is retained for review.");
+      }
+      refreshedItem = page.items[0];
+      if (!refreshedItem.reviewContext) throw Error("No current context is available. The saved request is retained for review.");
+      latest.textContent = refreshedItem.ownerDecision ?
+        `${readable(refreshedItem.ownerDecision)}${refreshedItem.ownerReason ? " — " + readable(refreshedItem.ownerReason) : ""}` +
+          (refreshedItem.earlierDecisionContext ? " (recorded for an earlier or legacy context)" : "") : "No owner decision recorded.";
+      retire.hidden = false;
+      status.textContent = "Current context and latest saved decision refreshed. Retiring removes only this rejected local retry record. It does not cancel any earlier in-flight request or erase history.";
+    } catch (error) {
+      if (feedbackOwner === owner) status.textContent = error.message;
+    } finally { refresh.disabled = false; }
+  });
+  retire.addEventListener("click", () => {
+    try {
+      if (!refreshedItem || !rejectedRequest || !stillPending(rejectedRequest)) {
+        status.textContent = "Pending request changed. Refresh again before recovery."; return;
+      }
+      if (clearResolvedDecision(owner, rejectedRequest)) {
+        if (replaceCard) replaceCard(refreshedItem);
+        else section.replaceChildren(renderVacancy(refreshedItem, selectedProfile));
+      }
+    } catch (error) { status.textContent = error.message; }
+  });
+  if (pendingRequest) restorePending();
+  button.addEventListener("click", async () => {
+    if (!owner || feedbackOwner !== owner || !token) {
+      status.textContent = "Sign in as the original owner before resolving this decision."; return;
+    }
+    button.disabled = true;
+    try {
+      // Re-read shared state: another editor may have retained a request since rendering.
+      pendingRequest = readPendingDecision(owner, selectedProfile, item.vacancyId);
+      if (!pendingRequest) {
+        if (!choice.value || (choice.value !== "INTERESTED" && !reason.value)) {
+          status.textContent = "Choose a decision and its reason."; return;
+        }
+        pendingRequest = retainPendingDecision(owner, {requestId: crypto.randomUUID(), profile: selectedProfile,
+          vacancyId: item.vacancyId, context: {version:item.reviewContext.version,hash:item.reviewContext.hash}, decision: choice.value,
+          reason: choice.value === "INTERESTED" ? null : reason.value});
+      }
+      rejectedRequest = null; refreshedItem = null; refresh.hidden = true; retire.hidden = true;
+      restorePending(); status.textContent = "Saving decision…";
+      const submitted = pendingRequest;
       const response = await fetch("/feedback", {method: "POST", cache: "no-store",
         headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
-        body: JSON.stringify({requestId, profile: selectedProfile, vacancyId: item.vacancyId,
-          evaluationId: item.evaluationId, profileVersion: item.profileVersion, revision: item.revision,
-          decision: choice.value, reason: choice.value === "INTERESTED" ? null : reason.value})});
-      if (!response.ok) throw Error(response.status === 409 ?
-        "This evaluation changed or the request was reused. Reload before another decision." :
-        "Decision was not confirmed. Retry the same selection; it will not create a duplicate.");
+        body: JSON.stringify(submitted)});
+      if (!response.ok) {
+        if (response.status === 409 && stillPending(submitted)) {
+          rejectedRequest = submitted; refresh.hidden = false;
+        }
+        const messages = {400:"Decision input is invalid. Reload before a new decision.",
+          401:"Sign in again and reload to reconcile this decision.",403:"Owner access is required. No decision was confirmed.",
+          409:"The saved request has stale or conflicting context. Resolve the original request by refreshing current context, then explicitly retire the rejected local record before a replacement; reload will retain it."};
+        const failure = Error(messages[response.status] || "Decision was not confirmed.");
+        failure.permanent = Boolean(messages[response.status]);
+        throw failure;
+      }
       const saved = await response.json();
-      latest.textContent = `${readable(saved.decision)}` +
-        (saved.reason ? ` — ${readable(saved.reason)}` : "");
+      if (saved.reviewed !== true || saved.decision !== submitted.decision || saved.reason !== submitted.reason
+          || saved.context?.hash !== submitted.context.hash || !saved.feedbackId) {
+        throw Error("Decision response was not confirmed.");
+      }
+      const resolved = clearResolvedDecision(owner, submitted);
+      if (feedbackOwner !== owner) return;
+      if (!resolved) {
+        pendingRequest = readPendingDecision(owner, selectedProfile, item.vacancyId);
+        if (pendingRequest) restorePending();
+        return; // A late response must not overwrite a replacement editor/decision.
+      }
+      item.earlierDecisionContext = submitted.context.hash !== item.reviewContext?.hash;
+      latest.textContent = `${readable(saved.decision)}` + (saved.reason ? ` — ${readable(saved.reason)}` : "")
+        + (item.earlierDecisionContext ? " (recorded for an earlier context)" : "");
       status.textContent = "Decision saved. Earlier decisions remain in history.";
-      requestId = undefined;
-    } catch (error) { status.textContent = error.message; }
-    finally { button.disabled = false; }
+      item.reviewed = true; item.ownerDecision = saved.decision; item.ownerReason = saved.reason;
+      item.feedbackId = saved.feedbackId;
+      pendingRequest = readPendingDecision(owner, selectedProfile, item.vacancyId);
+      if (pendingRequest) restorePending();
+      else { lockSelection(false); button.textContent = "Save decision"; }
+    } catch (error) {
+      if (feedbackOwner !== owner) return;
+      status.textContent = error.message;
+      if (!error.permanent) status.textContent += " Retry the saved request; reload restores it after sign-in in this tab.";
+    } finally { button.disabled = false; }
   });
-  section.append(choiceLabel, reasonLabel, button, status);
+  section.append(choiceLabel, reasonLabel, button, status, refresh, retire);
   return section;
 }
 async function load() {
@@ -193,8 +347,8 @@ function renderEnrichmentStatus(status) {
   return section;
 }
 
-function renderVacancy(item, selectedProfile) {
-  const card = document.createElement("article");
+function renderVacancy(item, selectedProfile, card = document.createElement("article")) {
+  card.replaceChildren();
   const heading = document.createElement("h3");
   if (item.url) {
     const link = document.createElement("a");
@@ -243,7 +397,9 @@ function renderVacancy(item, selectedProfile) {
     apply.rel = "noopener noreferrer"; apply.textContent = "Apply on the advertised application site"; card.append(apply);
   }
   if (!item.url) card.append(paragraph("Posting link is unavailable until Job Agent refreshes this evidence."));
-  card.append(feedbackEditor(item, selectedProfile));
+  card.append(feedbackEditor(item, selectedProfile, refreshed => {
+    renderVacancy(refreshed, selectedProfile, card);
+  }));
   return card;
 }
 
@@ -579,6 +735,8 @@ document.querySelector("#signin").addEventListener("click", () => signIn().catch
 document.querySelector("#signout").addEventListener("click", () => {
   readRecovery.cancel();
   token = undefined;
+  feedbackOwner = undefined;
+  items.replaceChildren();
   document.querySelector("#enrichment-status").replaceChildren();
   document.querySelector("#enrichment-status").hidden = true;
   const url = new URL(config.domain + "/logout");
