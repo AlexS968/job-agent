@@ -36,6 +36,7 @@ public class LinkedInIntakeService {
     private final LinkedInEnrichmentService enrichment;
     private final GmailAlertRepository messages;
     private final SourceItemRepository sources;
+    private final SourceObservationService observations;
     private final VacancyPersistenceService vacancies;
     private final AgentRunService runs;
     private final OutboxService outbox;
@@ -44,7 +45,7 @@ public class LinkedInIntakeService {
     private final TransactionTemplate transaction;
 
     public LinkedInIntakeService(GmailReadClient gmail, LinkedInAlertParser parser, GmailAlertRepository messages,
-                                 SourceItemRepository sources, VacancyPersistenceService vacancies,
+                                 SourceItemRepository sources, SourceObservationService observations, VacancyPersistenceService vacancies,
                                  AgentRunService runs, OutboxService outbox, SourceContentDigest digests,
                                  JsonMapper json, PlatformTransactionManager manager, LinkedInEnrichmentService enrichment) {
         this.gmail = gmail;
@@ -52,6 +53,7 @@ public class LinkedInIntakeService {
         this.parser = parser;
         this.messages = messages;
         this.sources = sources;
+        this.observations = observations;
         this.vacancies = vacancies;
         this.runs = runs;
         this.outbox = outbox;
@@ -213,6 +215,7 @@ public class LinkedInIntakeService {
                     card.originalUrl(), observed, raw.toString(), "linkedin-alert-v1",
                     "linkedin-normalization-v1", digest);
             long sourceId = sources.insertOrFindObservedSnapshot(snapshot, null, digest);
+            observations.recordObservation(snapshot);
             // The alert does not establish employer identity. Scope the placeholder to the job ID.
             EmployerDTO employer = new EmployerDTO("linkedin-unverified-job", card.jobId(), "Employer unknown");
             VacancyDTO vacancy = new VacancyDTO("linkedin", card.jobId(), card.title(), null, employer);

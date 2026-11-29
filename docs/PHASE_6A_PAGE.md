@@ -326,3 +326,193 @@ existing page reader and recovered a vacancy beyond the first 100, with distinct
 profile contexts and preserved read-only/raw-payload restrictions. Earlier results
 refer to their preceding revisions. Java and Terraform are unchanged and were not
 repeated. AWS acceptance remains pending.
+
+## Phase 9C Step 3: shared dates and availability (locally prepared)
+
+Prepared on `codex/9c-vacancy-dates` from merged PR #80 (`3dc8f76`). This is
+implementation whose initial focused checks passed; the consolidated review
+corrections below passed their affected checks and await independent review/cloud acceptance. No new filter, sorting, provider request, crawler, schedule or production repair.
+
+V33 adds bounded, append-only `source_observation_facts` alongside existing source
+transactions and a migrator-owned `vacancy_date_facts(vacancy_id, facts)` read view.
+Java normalizes claims without changing country policies or evaluation revisions.
+The shared card renderer distinguishes these facts for LinkedIn, Himalayas and
+supported boards:
+
+| Fact | Mapping and limits |
+| --- | --- |
+| Publication | `TIMESTAMP`, `DATE_ONLY`, `RELATIVE` or `UNKNOWN`, independently of certainty/derivation. `SOURCE_REPORTED` is not independently verified; `PROVIDER_APPROXIMATE` remains approximate even with a timestamp. |
+| LinkedIn | Stored provider `postedDate` is parsed only with a supported explicit offset or ISO date. `postedRelative` retains wording plus provider timestamp, otherwise the fixed acquisition/observation time. No moving “today's age” or invented relative instant. Paired fields are compared only for whole-day `N day(s) ago` wording against the fixed reference. Compatible fields retain provider-approximate absolute evidence; contradictions withhold a resolved date; other wording remains explicitly uninterpreted without erasing a usable absolute claim. Malformed absolute data falls back to retained relative wording. Alerts alone do not establish publication. |
+| Himalayas | Positive, usable Unix-second `pubDate` is source-reported publication. `expiryDate` is not publication or confirmed closure. |
+| Greenhouse | Optional `first_published` is source-reported publication; `updated_at` never substitutes for publication. |
+| Lever | Publication remains unknown when the stored adapter contract supplies none. Retrieval is not publication. |
+| First stored | Minimum `source_items.created_at` across retained vacancy observations, with the originating observation ID. It is first supported storage in this pipeline, not an inferred legacy discovery date. Replay/enrichment do not reset it. |
+| Alert receipt | Earliest/latest original LinkedIn email timestamps from retained alert observations. Displayed separately from publication and database storage. |
+| Availability | A successful Greenhouse/Lever published-list observation supports source-listed OPEN as of its check time, not a live guarantee. No currently accepted mapping emits CLOSED. Himalayas and Bright Data remain UNVERIFIED; provider flags, missing results, expiry and HTTP/authentication/rate/timeout failures do not prove closure. |
+
+Publication selection first collapses equivalent usable absolute claims, then compares
+at most 50 distinct claims. Timestamp equality uses normalized UTC values; date-only
+equality uses the date. Precision/derivation and an explicit paired contradiction
+remain part of the claim identity. Equivalent repeats retain the earliest witness
+(time, then observation ID), so 51 identical observations do not become a conflict
+or churn publication provenance. Unusable/relative-only claims are deduplicated
+separately and cannot displace a stronger usable absolute claim. At most three
+examples are exposed, including at most two weaker diagnostic examples.
+
+Compatible claims prefer source-reported absolute evidence over provider-derived
+absolute evidence, then TIMESTAMP over DATE_ONLY within the same certainty. Ties
+use observation time and observation ID descending. Different absolute dates,
+different timestamp values, an explicit paired contradiction, or more than 50
+**distinct usable absolute claims** withhold a resolved date. Unknown/uninterpreted
+wording is retained as weaker diagnostic evidence, not invented disagreement or
+agreement. Retained history remains intact; this bounds comparison/output, not the
+number of stored source observations or a measured query-latency guarantee.
+
+For paired LinkedIn fields, the deliberately narrow check accepts only whole-day
+`N day(s) ago` (case-insensitive, up to four digits). A timestamp is compatible if
+its elapsed age at the fixed reference is in `[N days, N+1 days)`; a date-only value
+is compared as a date to the reference's UTC calendar date minus N days, without
+inventing a midnight instant. Thus `2026-11-27T12:00:00Z`, `2 days ago`, reference
+`2026-11-29T12:00:00Z` is compatible and still provider-approximate. Unsupported
+phrasing is preserved as uninterpreted; a malformed absolute value does not discard
+usable relative wording. Both originals/reference/provenance remain stored. There
+is no general language parser, automatic republication/reset rule or independent
+publication verification in this increment.
+
+Availability uses the most recent successful supported status and its provenance,
+not “strongest status wins.” A later supported status may supersede it; earlier
+observations remain. Failed/unverified retrievals never advance the confirmed
+check time. The common contract supports CLOSED for a future reviewed source
+mapping; synthetic tests exercise chronological changes without enabling a live
+closure inference.
+
+Historical first-storage/alert times and already stored provider wording are read
+without backfill or provider calls. Historical provider wording is explicitly
+uninterpreted; unknown publication/availability stays unknown. Existing expiry
+selection remains unchanged; age alone adds no new hiding rule. Owner decisions,
+reviewed state and histories are untouched.
+
+### Review context and exact permissions
+
+The existing `review-v1` display hash now includes the stored date projection.
+Its field set stays V32-compatible. No current wall clock or computed age enters
+the hash, and UTC serialization is independent of database session timezone.
+Changed displayed evidence may require the existing explicit 409 recovery; exact
+replay of a committed request still returns its original saved result. No new
+Java evaluation fingerprint/version or metadata-triggered reassessment is added.
+
+Both existing page reader and feedback writer require only column-level SELECT
+on `public.vacancy_date_facts(vacancy_id, facts)`. Neither receives access to
+`source_observation_facts`, source raw payloads, descriptions or private profiles
+through this step. Fresh setup includes the projection; upgrades retain strict
+unexpected-grant/write checks. The page reader stays read-only; writer INSERT
+remains confined to feedback history.
+
+### Shared release, recovery and acceptance
+
+1. Keep this package in the shared Phase 9C release. After review/required CI,
+   publish and scan one immutable application image with the other approved
+   pending Phase 9C changes; no build/push is performed by this task.
+2. Apply V33 using the reviewed migration task before switching runtime/page code.
+   If a migrator-only task-definition update is required by that image dependency,
+   review it explicitly. Verify Flyway history and migrator ownership of the new
+   table/view. Do not rewrite V32 or fabricate historical source dates.
+3. Using the existing private environment/credentials handoff, upgrade the page
+   reader, then the existing feedback writer before deploying the new page:
+
+   ```bash
+   python3 infra/page/upgrade_reader.py --dates
+   python3 infra/page/prepare_feedback.py --decisions
+   ```
+
+   `--dates` accepts the reviewed source reader baseline with no feedback projection,
+   the exact existing seven-column legacy feedback projection, or the complete
+   ten-column decision projection. It verifies view ownership, grants exactly its
+   two columns, checks privileges and reads through the actual reader. Earlier
+   `--evaluation-inputs`/`--enrichment`/`--country-evidence` stages probe only columns
+   available at their stage; they cannot require the date view or decision columns
+   before those grants exist. Shared baseline constants are immutable; local staged
+   set operations cannot alter later invocations' privilege expectations. Complete
+   any needed earlier stages before `--dates`.
+   `--decisions` requires V33, preserves the secret and adds the approved decision
+   columns. If dates were not upgraded first, it can also establish the same narrow
+   reader date projection before its final probes, after strict baseline/view-owner
+   checks. The documented order remains reader `--dates`, then writer `--decisions`.
+   Both orders and idempotent repeats retain the exact privilege boundary. Inspect metadata-only privileges for both roles before the
+   shared final plan/apply; no raw-payload SELECT or new writes are acceptable.
+4. Review the fresh final Terraform plan for the intended shared runtime/page
+   package; this task changes no HCL, schedules or services. Reuse the established
+   shared rollout; do not invent a separate dates deployment.
+5. In one authorized acceptance session inspect representative LinkedIn,
+   Himalayas and available company-board cards. Confirm distinct publication,
+   storage and receipt labels, approximate/date-only/unknown handling, fixed
+   relative reference time, availability provenance/check time and unchanged
+   country/owner decisions. Verify refreshed context, exact replay/explicit 409
+   recovery, pagination and denied unauthenticated access. Any production refresh
+   or repair requires separate approval. No live historical repair is prepared.
+
+Rollback restores the prior compatible runtime/page package through a fresh
+reviewed plan. Retain V33 and all observation/feedback history; do not roll back
+Flyway or drop facts to force a save. Pending old requests retain exact-replay
+semantics. If compatibility is uncertain, pause through the established procedure
+and inspect rather than silently retiring unresolved requests or changing source
+history. Phase 9C remains open; cloud/security release gates remain separate.
+
+### Step 3 local verification evidence
+
+The owner-approved focused Maven command exited 0: **11 unit + 107 isolated
+PostgreSQL integration tests**, no failures/errors/skips; Maven duration 21.585 s.
+It covered the new normalizer/metadata transactions, existing source ingestion,
+LinkedIn intake/enrichment and module boundaries. V33 applied in the isolated
+PostgreSQL instances. Latest-schema expectations found across seven Java test
+classes were updated from V32 to V33; deliberately historical targets were retained.
+
+The approved Python page/SQL/bootstrap/grant run executed **70 tests** in 11.493 s:
+69 passed and one new mocked API fixture errored. That fixture padded the existing
+JSON status aggregate with SQL NULL, causing the handler's safe error response and
+then a test `KeyError`. The test-only correction supplies the real projection's
+JSON/total shape and asserts HTTP 200 before reading items. Its separately approved
+single-test rerun exited 0 (1 passed, 0 failures/errors/skips; reported 0.000 s).
+The other 69 successful cases were not repeated. All 70 selected cases therefore
+have successful evidence across those runs, including real migrations, reader and
+writer boundaries, UTC-stable context, source-date selection and retained decisions.
+
+The approved Node run exited 0: **21 passed**, no failures/cancelled/skips;
+220.726459 ms. Shared labels and the existing uncertain-save, owner isolation,
+exact replay and repeated recovery behavior passed. Eight changed Python files
+passed lightweight AST syntax inspection, 85 local documentation file-link targets
+were checked, and `git diff --check` passed. The fixture correction changed no
+production code; successful Java/SQL/permission checks remained valid.
+
+Complete logs, the failed-run record and the consolidated uncommitted patch/manifest
+are retained outside the repository for original-chat review. No broad Maven suite,
+Terraform operation, image build/scan, live source/provider request, AWS mutation or
+production backfill was run. PR CI/Sonar, shared release/security checks and
+account-backed acceptance remain pending; Phase 9C is open.
+
+### Step 3 consolidated review corrections (focused checks passed)
+
+The locally prepared follow-up fixes all three reviewed gaps together: staged
+legacy-role upgrades/probes, equivalent publication claim collapse before the
+comparison limit, and paired provider-field compatibility. Synthetic regressions
+cover legacy seven-column reader plus old writer through staged/repeated upgrades
+without credentials, unexpected privilege rejection, more than 50 equivalent
+publication observations, repeated weaker/unusable claims, stable first storage,
+genuine conflicts/distinct-claim overflow and paired compatible/contradictory/
+malformed/uninterpreted fields. Existing successful checks above describe the
+initial implementation. The owner-approved follow-up Maven check passed **8 unit +
+5 PostgreSQL integration tests** (0 failures/errors/skips; 9.838 s), covering the
+paired field contract, more than 50 equivalent/weaker claims, real conflicts,
+first storage and distinct-claim overflow. The affected Python run executed 24
+cases in 10.243 s: 23 passed and one country-upgrade case errored. The complete
+sequence exposed a production helper defect: `|=`/`-=` through mutable baseline
+aliases could change the next invocation's expected privileges. The narrow fix
+makes baseline constants `frozenset`; the regression now asserts their identity
+sets remain unchanged after sequential upgrades/repeats. The approved offline
+upgrade-module rerun passed **10/10** (0 failures/errors/skips; 0.047 s), without
+repeating the successful SQL/writer checks. All 24 selected cases now have valid
+successful evidence across these runs. Node passed **22/22** (0 failures/cancelled/
+skips; 205.852417 ms). `git diff --check` passed. Both failed-run logs and all prior
+results remain preserved outside Git. No live repair/provider/AWS call, unrelated
+suite, Terraform, Maven repeat, commit, push or deployment was performed. Shared
+release/security gates and required PR CI/Sonar remain pending.

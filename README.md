@@ -327,3 +327,8 @@ human decisions separate from automatic suitability and uses bounded, owner-scop
 source contexts and append-only history. V32, narrow grant upgrades and the shared
 Phase 9C release are required; no cloud acceptance is claimed. See the
 [page deployment guide](docs/PHASE_6A_PAGE.md#phase-9c-step-2--independent-owner-decisions-local-preparation).
+
+Phase 9C Step 3 is locally prepared: [shared vacancy dates and availability](docs/PHASE_6A_PAGE.md#phase-9c-step-3-shared-dates-and-availability-locally-prepared)
+separate publication claims, first storage, alert receipt and source-supported
+availability across channels. V33 and narrow read projections belong to the shared
+Phase 9C release; local checks/review and AWS acceptance are separate gates.

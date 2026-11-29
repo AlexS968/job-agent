@@ -30,10 +30,10 @@ class FeedbackBootstrapTest(unittest.TestCase):
             sql = kwargs["sql"]
             if sql == "SELECT current_user::text":
                 value = "job_agent_migrator"
-            elif "'public.vacancy_evaluation_inputs'::regclass" in sql:
+            elif any(name in sql for name in ("'public.vacancy_evaluation_inputs'::regclass", "'public.vacancy_date_facts'::regclass")):
                 value = "job_agent_migrator"
             elif "pg_get_userbyid(relowner)" in sql:
-                value = "job_agent_migrator:32"
+                value = "job_agent_migrator:33"
             else:
                 return {"records": []}
             return {"records": [[{"stringValue": value}]]}
@@ -61,8 +61,8 @@ class FeedbackBootstrapTest(unittest.TestCase):
         def existing_role(**kwargs):
             sql = kwargs["sql"]
             value = ("job_agent_migrator" if sql == "SELECT current_user::text" else
-                     "job_agent_migrator" if "'public.vacancy_evaluation_inputs'::regclass" in sql else
-                     "job_agent_migrator:32" if "pg_get_userbyid(relowner)" in sql else
+                     "job_agent_migrator" if any(name in sql for name in ("'public.vacancy_evaluation_inputs'::regclass", "'public.vacancy_date_facts'::regclass")) else
+                     "job_agent_migrator:33" if "pg_get_userbyid(relowner)" in sql else
                      "job_agent_feedback_writer")
             return {"records": [[{"stringValue": value}]]}
         self.rds.execute_statement.side_effect = existing_role
@@ -80,10 +80,10 @@ class FeedbackBootstrapTest(unittest.TestCase):
             sql = kwargs["sql"]
             if sql == "SELECT current_user::text":
                 return {"records": [[{"stringValue": "job_agent_migrator"}]]}
-            if "'public.vacancy_evaluation_inputs'::regclass" in sql:
+            if any(name in sql for name in ("'public.vacancy_evaluation_inputs'::regclass", "'public.vacancy_date_facts'::regclass")):
                 return {"records": [[{"stringValue": "job_agent_migrator"}]]}
             if "pg_get_userbyid(relowner)" in sql:
-                return {"records": [[{"stringValue": "job_agent_migrator:32"}]]}
+                return {"records": [[{"stringValue": "job_agent_migrator:33"}]]}
             if sql.startswith("GRANT SELECT"):
                 raise RuntimeError("synthetic grant failure")
             return {"records": []}
@@ -226,6 +226,21 @@ class FeedbackGrantUpgradeTest(unittest.TestCase):
                     self.cluster,self.secret,self.writer,decisions=True)
         self.secrets.get_secret_value.assert_not_called()
         self.secrets.create_secret.assert_not_called()
+
+    def test_dates_upgrade_accepts_existing_v32_writer_and_rejects_extra_columns(self):
+        previous = writer_state(feedback.EXPECTED_SELECT - feedback.DATE_SELECT_COLUMNS)
+        complete = writer_state()
+        reader_columns = feedback.base.EXPECTED_COLUMNS | {f"review_feedback.{c}" for c in feedback.READ_COLUMNS}
+        with patch.object(feedback,"inspect_writer",side_effect=[previous,complete]), \
+                patch.object(feedback.base,"inspect_role",return_value={"selectedColumns":sorted(reader_columns)}), \
+                patch.object(feedback.base,"validate_role"):
+            feedback.upgrade_inputs(self.sts,self.clusters,self.rds,self.secrets,self.account,
+                self.cluster,self.secret,self.writer,decisions=True)
+        grants=[c.kwargs["sql"] for c in self.rds.execute_statement.call_args_list if c.kwargs["sql"].startswith("GRANT SELECT")]
+        self.assertIn("GRANT SELECT (vacancy_id, facts) ON public.vacancy_date_facts TO job_agent_feedback_writer",grants)
+        self.assertFalse(any("raw_payload" in sql or "UPDATE" in sql or "DELETE" in sql for sql in grants))
+        with self.assertRaises(RuntimeError):
+            feedback.validate_writer(writer_state(feedback.EXPECTED_SELECT | {"source_observation_facts.facts"}),decision_upgrade=True)
 
     def test_wrong_account_or_secret_identity_stops_before_role_mutation(self):
         self.sts.get_caller_identity.return_value = {"Account": "000000000000"}

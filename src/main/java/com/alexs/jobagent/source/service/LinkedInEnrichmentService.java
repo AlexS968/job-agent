@@ -37,6 +37,7 @@ public class LinkedInEnrichmentService {
     private final LinkedInPostingGateway gateway;
     private final LinkedInEnrichmentRepository work;
     private final SourceItemRepository sources;
+    private final SourceObservationService observations;
     private final VacancyPersistenceService vacancies;
     private final CandidateAssessmentService candidates;
     private final SourceContentDigest digests;
@@ -47,10 +48,10 @@ public class LinkedInEnrichmentService {
     private final TransactionTemplate transaction;
 
     public LinkedInEnrichmentService(LinkedInEnrichmentConfig config, LinkedInPostingGateway gateway,
-            LinkedInEnrichmentRepository work, SourceItemRepository sources, VacancyPersistenceService vacancies,
+            LinkedInEnrichmentRepository work, SourceItemRepository sources, SourceObservationService observations, VacancyPersistenceService vacancies,
             CandidateAssessmentService candidates, SourceContentDigest digests, AgentRunService runs,
             OutboxService outbox, Clock clock, JsonMapper json, PlatformTransactionManager manager) {
-        this.config=config; this.gateway=gateway; this.work=work; this.sources=sources; this.vacancies=vacancies;
+        this.config=config; this.gateway=gateway; this.work=work; this.sources=sources; this.observations=observations; this.vacancies=vacancies;
         this.candidates=candidates; this.digests=digests; this.runs=runs; this.outbox=outbox;
         this.clock=clock; this.json=json; this.transaction=new TransactionTemplate(manager);
     }
@@ -252,6 +253,7 @@ public class LinkedInEnrichmentService {
                 var snapshot=new SourceItemEntity("linkedin:brightdata",batch.snapshotId()+":"+p.jobId(),"linkedin",p.jobId(),
                         item.url(),acquiredAt,node.toString(),BrightDataLinkedInAdapter.INPUT_VERSION,"linkedin-content-normalization-v1",digest);
                 long sourceId=sources.insertOrFindObservedSnapshot(snapshot,p.applicationUrl(),digest);
+                observations.recordObservation(snapshot);
                 vacancies.enrichLinkedIn(item.vacancyId(),p.jobId(),sourceId,p.title(),p.location(),p.description(),digest);
                 candidates.assessObservation(sourceId,item.vacancyId(),p.title(),p.description());
                 work.evidence(batch.id(),item.vacancyId(),sourceId,p,acquiredAt);

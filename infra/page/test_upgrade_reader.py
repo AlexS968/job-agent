@@ -41,6 +41,115 @@ class UpgradeReaderTest(unittest.TestCase):
         upgrade.upgrade(self.sts, self.clusters, self.rds, self.secrets,
                         "123456789012", self.cluster, self.migrator, report_reader)
 
+    def test_dates_upgrade_is_column_only_resumable_and_rejects_raw_access(self):
+        secret="arn:aws:secretsmanager:us-east-1:123456789012:secret:synthetic-reader"
+        self.secrets.describe_secret.return_value={"ARN":secret}
+        before=(upgrade.reader.EXPECTED_COLUMNS-upgrade.reader.DATE_COLUMNS) | upgrade.FEEDBACK_READ_COLUMNS
+        after=before | upgrade.reader.DATE_COLUMNS
+        def execute(**kwargs):
+            return {"records":[[{"stringValue":upgrade.reader.ROLE if kwargs["sql"]=="SELECT current_user::text" and kwargs["secretArn"]==secret else upgrade.reader.MIGRATOR}]]}
+        self.rds.execute_statement.side_effect=execute
+        for columns in (before,after):
+            with patch.object(upgrade.reader,"inspect_role",side_effect=[reader_state(columns),reader_state(after)]):
+                upgrade.upgrade(self.sts,self.clusters,self.rds,self.secrets,"123456789012",
+                    self.cluster,self.migrator,dates_reader=secret)
+        grants=[call.kwargs["sql"] for call in self.rds.execute_statement.call_args_list if call.kwargs["sql"].startswith("GRANT")]
+        self.assertEqual(["GRANT SELECT (vacancy_id, facts) ON public.vacancy_date_facts TO job_agent_page_reader"]*2,grants)
+        self.rds.execute_statement.reset_mock()
+        for extra in ({"source_items.raw_payload"},{"source_observation_facts.facts"}):
+            with patch.object(upgrade.reader,"inspect_role",return_value=reader_state(before | extra)):
+                with self.assertRaises(RuntimeError):
+                    upgrade.upgrade(self.sts,self.clusters,self.rds,self.secrets,"123456789012",self.cluster,self.migrator,dates_reader=secret)
+            self.assertFalse(any(call.kwargs["sql"].startswith("GRANT") for call in self.rds.execute_statement.call_args_list))
+
+    def test_complete_legacy_upgrade_order_and_repeats_probe_only_available_columns(self):
+        import re
+        import prepare_feedback as feedback
+        baseline_names=("LEGACY_EXPECTED","EXPECTED_COLUMNS","OLD_COLUMNS","PHASE7_COLUMNS")
+        baselines={name:frozenset(getattr(upgrade,name)) for name in baseline_names}
+        for name in baseline_names:
+            self.assertIsInstance(getattr(upgrade,name),frozenset)
+        reader_secret="arn:aws:secretsmanager:us-east-1:123456789012:secret:synthetic-reader"
+        writer_secret="arn:aws:secretsmanager:us-east-1:123456789012:secret:synthetic-writer"
+        legacy_feedback={f"review_feedback.{c}" for c in feedback.LEGACY_READ_COLUMNS}
+        reader_columns=set(upgrade.reader.EXPECTED_COLUMNS-upgrade.reader.DATE_COLUMNS-
+                           upgrade.reader.ENRICHMENT_COLUMNS-upgrade.reader.COUNTRY_EVIDENCE_COLUMNS) | legacy_feedback
+        writer_columns=set(feedback.LEGACY_EXPECTED_SELECT)
+        writer_inserts={f"public.review_feedback.{c}" for c in feedback.LEGACY_WRITER_INSERT}
+        probes=[]; grants=[]
+        def inspect_reader(*_args,**_kwargs):
+            return reader_state(reader_columns)
+        def inspect_writer(*_args,**_kwargs):
+            return {**reader_state(writer_columns),"writeColumns":len(writer_inserts),
+                "insertedColumns":sorted(writer_inserts),"forbiddenWriteColumns":0,
+                "sequencePrivileges":["public.review_feedback_id_seq:USAGE"]}
+        def execute(**kwargs):
+            sql=kwargs["sql"]; secret=kwargs["secretArn"]
+            if sql.startswith("GRANT"):
+                match=re.fullmatch(r"GRANT (SELECT|INSERT) \(([^)]+)\) ON public\.(\w+) TO (\w+)",sql)
+                self.assertIsNotNone(match,sql)
+                privilege, columns, table, role=match.groups(); grants.append(sql)
+                names={f"{table}.{column.strip()}" for column in columns.split(",")}
+                if privilege=="INSERT":
+                    self.assertEqual(feedback.ROLE,role)
+                    writer_inserts.update("public."+name for name in names)
+                elif role==upgrade.reader.ROLE:
+                    reader_columns.update(names)
+                else:
+                    self.assertEqual(feedback.ROLE,role); writer_columns.update(names)
+                return {"records":[]}
+            actor=upgrade.reader.ROLE if secret==reader_secret else feedback.ROLE if secret==writer_secret else upgrade.reader.MIGRATOR
+            if sql=="SELECT current_user::text":
+                return {"records":[[{"stringValue":actor}]]}
+            if "pg_get_userbyid(relowner)" in sql:
+                return {"records":[[{"stringValue":upgrade.reader.MIGRATOR+(":33" if "flyway_schema_history" in sql else "")}]]}
+            if secret in (reader_secret,writer_secret):
+                available=reader_columns if secret==reader_secret else writer_columns
+                if "vacancy_date_facts" in sql:
+                    self.assertTrue(upgrade.reader.DATE_COLUMNS <= available)
+                if secret==reader_secret and "feedback_context" in sql:
+                    self.assertTrue(upgrade.FEEDBACK_READ_COLUMNS <= available)
+                probes.append((secret,sql))
+            return {"records":[]}
+        self.rds.execute_statement.side_effect=execute
+        self.secrets.describe_secret.side_effect=lambda SecretId:{"ARN":reader_secret if SecretId==upgrade.reader.SECRET_NAME else writer_secret}
+        with patch.object(upgrade.reader,"inspect_role",side_effect=inspect_reader), \
+                patch.object(feedback,"inspect_writer",side_effect=inspect_writer):
+            for _ in range(2):
+                for flag in ("enrichment_reader","country_reader","dates_reader"):
+                    upgrade.upgrade(self.sts,self.clusters,self.rds,self.secrets,"123456789012",self.cluster,self.migrator,**{flag:reader_secret})
+                feedback.upgrade_inputs(self.sts,self.clusters,self.rds,self.secrets,"123456789012",self.cluster,self.migrator,writer_secret,decisions=True)
+                self.assertEqual(upgrade.reader.EXPECTED_COLUMNS | upgrade.FEEDBACK_READ_COLUMNS,reader_columns)
+                self.assertEqual(feedback.EXPECTED_SELECT,writer_columns)
+                self.assertEqual({f"public.review_feedback.{c}" for c in feedback.WRITER_INSERT},writer_inserts)
+                for name,original in baselines.items():
+                    self.assertEqual(original,getattr(upgrade,name),name)
+            self.assertTrue(any("FROM public.vacancy_evaluation_inputs" in sql for _,sql in probes))
+            self.assertTrue(any("vacancy_date_facts" in sql for _,sql in probes))
+            for extra in ("source_items.raw_payload","source_observation_facts.facts"):
+                reader_columns.add(extra); before=len(grants)
+                with self.assertRaises(RuntimeError):
+                    upgrade.upgrade(self.sts,self.clusters,self.rds,self.secrets,"123456789012",self.cluster,self.migrator,dates_reader=reader_secret)
+                self.assertEqual(before,len(grants)); reader_columns.remove(extra)
+            writer_columns.add("source_items.raw_payload"); before=len(grants)
+            with self.assertRaises(RuntimeError):
+                feedback.upgrade_inputs(self.sts,self.clusters,self.rds,self.secrets,"123456789012",self.cluster,self.migrator,writer_secret,decisions=True)
+            self.assertEqual(before,len(grants))
+            # The decisions upgrade can safely establish the same reviewed date
+            # projection first too; no cyclic prerequisite or credential rewrite.
+            reader_columns.clear()
+            reader_columns.update((upgrade.reader.EXPECTED_COLUMNS-upgrade.reader.DATE_COLUMNS) | legacy_feedback)
+            writer_columns.clear(); writer_columns.update(feedback.LEGACY_EXPECTED_SELECT)
+            writer_inserts.clear(); writer_inserts.update(f"public.review_feedback.{c}" for c in feedback.LEGACY_WRITER_INSERT)
+            feedback.upgrade_inputs(self.sts,self.clusters,self.rds,self.secrets,"123456789012",self.cluster,self.migrator,writer_secret,decisions=True)
+            upgrade.upgrade(self.sts,self.clusters,self.rds,self.secrets,"123456789012",self.cluster,self.migrator,dates_reader=reader_secret)
+            self.assertEqual(upgrade.reader.EXPECTED_COLUMNS | upgrade.FEEDBACK_READ_COLUMNS,reader_columns)
+            self.assertEqual(feedback.EXPECTED_SELECT,writer_columns)
+        for name,original in baselines.items():
+            self.assertEqual(original,getattr(upgrade,name),name)
+        self.secrets.create_secret.assert_not_called()
+        self.secrets.put_secret_value.assert_not_called()
+
     def test_enrichment_upgrade_is_narrow_idempotent_and_rejects_raw_payload_access(self):
         secret = "arn:aws:secretsmanager:us-east-1:123456789012:secret:synthetic-reader"
         self.secrets.describe_secret.return_value = {"ARN": secret}

@@ -231,3 +231,28 @@ The [vacancy presentation/evaluation correction](docs/PHASE_6A_PAGE.md#vacancy-p
 ### Phase 9C first local implementation: LinkedIn posting content
 
 The [bounded Bright Data enrichment package](docs/PHASE_9C_LINKEDIN_ENRICHMENT.md) remains uncommitted and disabled by default. Current-revision focused checks passed on 2026-11-29: 24 Java unit + 21 integration, 57 Python tests across the approved initial/rerun results, 5 Node presentation and 8 infrastructure-contract tests; scoped Terraform formatting and isolated init/validate passed. Earlier failed attempts and prior-draft tests remain separately recorded. Coordinator serialization allows immutable checkpoint/approval reads without UPDATE grants; an app-role free/paid confirmation/reservation/settlement regression passed. The superseding owner-confirmed budget, manual accounting limitations and release dependencies are documented in the guide. No account/provider request, deployment or backfill occurred. Independent planning-chat review, PR CI/security gates and cloud acceptance remain pending. Country-v1 is unchanged; LinkedIn shortlist/feedback correction remains mandatory next 9C work before Telegram.
+
+### Phase 9C Step 3: shared vacancy dates (locally prepared)
+
+The [shared date/availability contract](docs/PHASE_6A_PAGE.md#phase-9c-step-3-shared-dates-and-availability-locally-prepared)
+adds V33 observation metadata, deterministic evidence/conflict selection and common
+card labels for LinkedIn, Himalayas and supported boards. Publication kind and
+certainty remain separate; first storage uses retained source-row insertion time,
+not alert/retrieval/publication time. Failed checks do not prove closure. Existing
+owner decisions and exact retries remain independent. This task makes no provider
+calls or historical production repair. Focused checks passed: 11 Java unit + 107
+integration tests, 70 selected Python cases successful across the initial run and
+one fixture-only affected rerun, and 21 Node tests. Independent review, required PR
+CI, shared image/migration/grant/page release, security gates and AWS acceptance
+remain required. Filters/sorting stay Step 4; Phase 9C is not complete.
+
+Step 3 consolidated review corrections passed affected local verification: staged legacy reader/writer upgrades no longer depend on missing
+future grants; equivalent publication observations are collapsed before comparison
+limits; paired LinkedIn date/relative fields distinguish compatibility from actual
+contradiction or uninterpreted wording. Follow-up evidence: 8 Java unit + 5
+integration tests, all 24 selected Python cases successful across the initial run
+and affected upgrade-module rerun, and 22 Node tests. The failed run exposed shared
+mutable privilege baselines; immutable constants and sequential-call regression
+correct that defect without widening grants. Earlier results remain initial-run
+evidence. Independent review, required PR CI/Sonar and shared cloud/security release
+remain pending. No release/cloud acceptance or Phase 9C completion is claimed.

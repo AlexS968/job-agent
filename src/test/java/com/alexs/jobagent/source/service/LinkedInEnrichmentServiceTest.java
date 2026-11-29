@@ -19,7 +19,7 @@ class LinkedInEnrichmentServiceTest {
     private final LinkedInPostingGateway gateway=mock(LinkedInPostingGateway.class);
     private final LinkedInEnrichmentRepository ledger=mock(LinkedInEnrichmentRepository.class);
     private LinkedInEnrichmentService service(MockEnvironment env) {
-        return new LinkedInEnrichmentService(new LinkedInEnrichmentConfig(env),gateway,ledger,null,null,null,null,null,null,
+        return new LinkedInEnrichmentService(new LinkedInEnrichmentConfig(env),gateway,ledger,null,null,null,null,null,null,null,
                 Clock.fixed(NOW,ZoneOffset.UTC),new JsonMapper(),mock(PlatformTransactionManager.class));
     }
     private static MockEnvironment enabled() {

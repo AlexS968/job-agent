@@ -32,6 +32,7 @@ public class HimalayasIntakeService {
     private final HimalayasSearchAdapter search;
     private final AgentRunService runs;
     private final SourceItemRepository sources;
+    private final SourceObservationService observations;
     private final VacancyPersistenceService vacancies;
     private final CandidateAssessmentService candidates;
     private final OutboxService outbox;
@@ -40,12 +41,13 @@ public class HimalayasIntakeService {
     private final TransactionTemplate transaction;
 
     public HimalayasIntakeService(HimalayasSearchAdapter search, AgentRunService runs,
-                                  SourceItemRepository sources, VacancyPersistenceService vacancies,
+                                  SourceItemRepository sources, SourceObservationService observations, VacancyPersistenceService vacancies,
                                   CandidateAssessmentService candidates, OutboxService outbox,
                                   SourceContentDigest digests, Clock clock, PlatformTransactionManager manager) {
         this.search = search;
         this.runs = runs;
         this.sources = sources;
+        this.observations = observations;
         this.vacancies = vacancies;
         this.candidates = candidates;
         this.outbox = outbox;
@@ -124,6 +126,7 @@ public class HimalayasIntakeService {
                 NAMESPACE, posting.postingId(), posting.postingUrl(), observedAt, posting.evidence().toString(),
                 INPUT_VERSION, "himalayas-normalization-v1", digest);
         long sourceId = sources.insertOrFindObservedSnapshot(snapshot, posting.applicationLink(), digest);
+        observations.recordObservation(snapshot);
         var employer = new EmployerDTO("himalayas:posting", posting.postingId(), "Employer not verified");
         var vacancy = new VacancyDTO(NAMESPACE, posting.postingId(), posting.title(),
                 posting.advertisedLocation(), employer);

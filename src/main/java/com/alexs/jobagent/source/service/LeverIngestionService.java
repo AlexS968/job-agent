@@ -27,18 +27,20 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class LeverIngestionService {
     private final AgentRunService runs;
     private final SourceItemRepository sources;
+    private final SourceObservationService observations;
     private final VacancyPersistenceService vacancies;
     private final OutboxService outbox;
     private final LeverVacancyMapper mapper;
     private final SourceContentDigest digest;
     private final TransactionTemplate transaction;
 
-    public LeverIngestionService(AgentRunService runs, SourceItemRepository sources,
+    public LeverIngestionService(AgentRunService runs, SourceItemRepository sources, SourceObservationService observations,
                                  VacancyPersistenceService vacancies, OutboxService outbox,
                                  LeverVacancyMapper mapper, SourceContentDigest digest,
                                  PlatformTransactionManager manager) {
         this.runs = runs;
         this.sources = sources;
+        this.observations = observations;
         this.vacancies = vacancies;
         this.outbox = outbox;
         this.mapper = mapper;
@@ -75,6 +77,7 @@ public class LeverIngestionService {
                 namespace, listing.id(), listing.hostedUrl(), observationStartedAt,
                 listing.rawPayload().toString(), "lever-postings-v1", "lever-normalization-v1", contentDigest);
         long sourceId = sources.insertOrFindObservedSnapshot(snapshot, listing.applyUrl(), contentDigest);
+        observations.recordObservation(snapshot);
         EmployerDTO employer = new EmployerDTO("lever-site:" + site.region(), site.site(), site.employerName());
         VacancyPersistenceService.LiveResult stored = vacancies.persistObserved(
                 mapper.toVacancy(listing, namespace, employer), sourceId, listing.description(),

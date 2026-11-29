@@ -31,7 +31,10 @@ WRITER_INSERT = ("request_id", "vacancy_id", "evaluation_id", "profile_id", "pro
                  "vacancy_revision", "owner_decision", "owner_reason")
 LEGACY_WRITER_SELECT = dict(WRITER_SELECT)
 LEGACY_WRITER_INSERT = WRITER_INSERT
+DATE_SELECT = {"vacancy_date_facts": ("vacancy_id", "facts")}
+DATE_SELECT_COLUMNS = {f"{table}.{column}" for table, columns in DATE_SELECT.items() for column in columns}
 DECISION_SELECT = {
+    **DATE_SELECT,
     "vacancies": ("title", "location"),
     "source_items": ("listing_id", "fetched_at"),
     "gmail_alert_cards": ("source_item_id", "advertised_title", "advertised_employer", "advertised_location",
@@ -97,7 +100,7 @@ def validate_writer(state, complete=True, decision_upgrade=False):
     if decision_upgrade:
         baseline = LEGACY_EXPECTED_SELECT
     elif not complete:
-        baseline = expected - FINGERPRINT_SELECT
+        baseline = expected - FINGERPRINT_SELECT - DATE_SELECT_COLUMNS
     if not baseline <= set(selected) <= expected:
         raise RuntimeError("Feedback writer SELECT grants differ from reviewed baseline")
 
@@ -115,6 +118,10 @@ def verify_schema(rds, cluster, migrator, minimum=29):
             "SELECT pg_get_userbyid(relowner)::text FROM pg_class "
             "WHERE oid='public.vacancy_evaluation_inputs'::regclass")) != base.MIGRATOR:
         raise RuntimeError("Evaluation input table owner is unexpected")
+    if minimum >= 33 and base.one_text(execute(rds, cluster, migrator,
+            "SELECT pg_get_userbyid(relowner)::text FROM pg_class "
+            "WHERE oid='public.vacancy_date_facts'::regclass")) != base.MIGRATOR:
+        raise RuntimeError("Date view owner is unexpected")
 
 
 def upgrade_inputs(sts, clusters, rds, secrets_client, account, cluster, migrator, writer_secret, decisions=False):
@@ -134,15 +141,23 @@ def upgrade_inputs(sts, clusters, rds, secrets_client, account, cluster, migrato
         raise RuntimeError("Feedback writer secret metadata is unexpected")
     if base.one_text(execute(rds, cluster, migrator, "SELECT current_user::text")) != base.MIGRATOR:
         raise RuntimeError("Grant actor is not the table owner")
-    verify_schema(rds, cluster, migrator, minimum=32 if decisions else 29)
+    verify_schema(rds, cluster, migrator, minimum=33 if decisions else 29)
     state = inspect_writer(rds, cluster, migrator)
     if decisions:
         validate_writer(state, decision_upgrade=True)
         reader = base.inspect_role(rds, cluster, migrator)
         allowed_feedback = {f"review_feedback.{column}" for column in READ_COLUMNS}
         base.validate_role(reader, additional_select_columns=allowed_feedback)
-        if reader is None or not base.EXPECTED_COLUMNS <= set(reader["selectedColumns"]) <= base.EXPECTED_COLUMNS | allowed_feedback:
+        reader_baseline = base.EXPECTED_COLUMNS - base.DATE_COLUMNS
+        if reader is None or not reader_baseline <= set(reader["selectedColumns"]) <= base.EXPECTED_COLUMNS | allowed_feedback:
             raise RuntimeError("Page reader baseline is incomplete")
+        present_feedback = set(reader["selectedColumns"]) & allowed_feedback
+        legacy_feedback = {f"review_feedback.{column}" for column in LEGACY_READ_COLUMNS}
+        if present_feedback not in (set(), legacy_feedback, allowed_feedback):
+            raise RuntimeError("Reader feedback projection differs from reviewed baseline")
+        if not base.DATE_COLUMNS <= set(reader["selectedColumns"]):
+            for table, columns in base.DATE_GRANTS.items():
+                execute(rds, cluster, migrator, f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {base.ROLE}")
         if set(state["selectedColumns"]) != EXPECTED_SELECT or set(state["insertedColumns"]) != {
                 f"public.review_feedback.{c}" for c in WRITER_INSERT}:
             for table, columns in DECISION_SELECT.items():
@@ -208,7 +223,7 @@ def prepare(sts, clusters, rds, secrets_client, account, cluster, admin, migrato
         raise RuntimeError("Unexpected database state")
     if base.one_text(execute(rds, cluster, migrator, "SELECT current_user::text")) != base.MIGRATOR:
         raise RuntimeError("Grant actor is not the table owner")
-    verify_schema(rds, cluster, migrator, minimum=32)
+    verify_schema(rds, cluster, migrator, minimum=33)
     secret_absent(secrets_client)
     existing = base.one_text(execute(rds, cluster, admin,
         f"SELECT rolname::text FROM pg_roles WHERE rolname = '{ROLE}'"))

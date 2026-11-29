@@ -245,6 +245,22 @@ class PageTest(unittest.TestCase):
         self.assertEqual([], json.loads(page.read_page(request, FakeDataApi())["body"])["items"])
         self.assertEqual(503, page.read_page(request, FakeDataApi(fail=True))["statusCode"])
 
+    def test_shared_dates_are_plain_source_claims_and_do_not_fabricate_review(self):
+        data = row()
+        data += [{"isNull":True}] * (41-len(data))
+        data[24] = {"longValue":1}
+        data[36] = {"stringValue":"{}"}
+        facts = {"version":"vacancy-dates-v1","firstStoredAt":"2026-11-29T12:00:00Z",
+                 "publication":{"kind":"DATE_ONLY","precision":"PROVIDER_APPROXIMATE","value":"2026-11-28"},
+                 "availability":{"status":"UNVERIFIED"}}
+        data.append({"stringValue":json.dumps(facts)})
+        result = page.read_page(event(), FakeDataApi([data]))
+        self.assertEqual(200,result["statusCode"])
+        item = json.loads(result["body"])["items"][0]
+        self.assertEqual(facts,item["dateFacts"])
+        self.assertFalse(item["reviewed"])
+        self.assertIsNone(item["reviewContext"])
+
     def test_evidence_unknowns_and_unsafe_link(self):
         db = FakeDataApi([row(), row(url="javascript:alert(1)")])
         result = json.loads(page.read_page(event(), db)["body"])
