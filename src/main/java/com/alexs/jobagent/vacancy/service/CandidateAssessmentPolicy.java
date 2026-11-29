@@ -26,7 +26,7 @@ public class CandidateAssessmentPolicy {
             "(?i)\\b(?:python|ruby|php|golang|go|c#|dotnet|\\.net)\\b");
 
     public CandidateAssessmentDTO assess(String title, String description) {
-        if (title == null || title.isBlank() || title.matches("LinkedIn job [0-9]+")) {
+        if (title == null || title.isBlank() || title.matches("LinkedIn job \\d+")) {
             return new CandidateAssessmentDTO("REVIEW", "MISSING_TITLE");
         }
         String plainTitle = Jsoup.parse(title).text().toLowerCase(Locale.ROOT);

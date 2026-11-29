@@ -12,6 +12,7 @@ import org.springframework.stereotype.Repository;
 /** All mutations join the coordinator-fenced transaction. No provider accounting is fabricated. */
 @Repository
 public class LinkedInBudgetRepository {
+    private static final String BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED";
     private final JdbcTemplate jdbc;
     public LinkedInBudgetRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
@@ -47,9 +48,9 @@ public class LinkedInBudgetRepository {
             price = ((Number)p.get("price_ceiling_micro_usd")).longValue();
             long records = ((Number)p.get("record_limit")).longValue()-((Number)used.get("records")).longValue();
             long money = ((Number)p.get("money_limit_micro_usd")).longValue()-((Number)used.get("money")).longValue();
-            paid = (int)Math.max(0,Math.min(1000000,Math.min(records,money/price)));
+            paid = (int)Math.clamp(Math.min(records,money/price),0,1000000);
         }
-        if (free+paid == 0) { notice("BUDGET_EXHAUSTED"); return null; }
+        if (free+paid == 0) { notice(BUDGET_EXHAUSTED); return null; }
         return new EnrichmentAllowanceEntity((UUID)c.get("id"),free,approval,paid,price);
     }
 
@@ -61,7 +62,7 @@ public class LinkedInBudgetRepository {
         }
         jdbc.update("INSERT INTO linkedin_enrichment_budget_reservations(batch_id,checkpoint_id,approval_id,free_records,paid_records,paid_micro_usd) VALUES(?,?,?,?,?,?)",
                 batch,allowance.checkpointId(),paid==0?null:allowance.approvalId(),free,paid,Math.multiplyExact(paid,allowance.priceCeilingMicroUsd()));
-        if (count >= allowance.freeRecords()+allowance.paidRecords()) { notice("BUDGET_EXHAUSTED"); }
+        if (count >= allowance.freeRecords()+allowance.paidRecords()) { notice(BUDGET_EXHAUSTED); }
     }
 
     public void confirm(LinkedInBudgetCheckpointDTO c, Instant now) {
@@ -108,7 +109,7 @@ public class LinkedInBudgetRepository {
             if (available!=null) {
                 jdbc.update("UPDATE linkedin_enrichment_owner_notices SET resolved_at=? WHERE resolved_at IS NULL",time(now));
             } else {
-                String unresolved=c.validUntil().isAfter(now.plusSeconds(150))?"BUDGET_EXHAUSTED":"CHECKPOINT_EXPIRED";
+                String unresolved=c.validUntil().isAfter(now.plusSeconds(150))?BUDGET_EXHAUSTED:"CHECKPOINT_EXPIRED";
                 jdbc.update("UPDATE linkedin_enrichment_owner_notices SET resolved_at=? WHERE resolved_at IS NULL AND reason<>?",time(now),unresolved);
             }
         } else { notice(consistent ? "UNACCOUNTED_USAGE" : "ACCOUNTING_MISMATCH"); }

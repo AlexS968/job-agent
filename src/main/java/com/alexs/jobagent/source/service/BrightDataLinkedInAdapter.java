@@ -26,9 +26,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public class BrightDataLinkedInAdapter implements LinkedInPostingGateway {
+    private static final String REVIEW = "REVIEW";
+    private static final String ERROR_CODE = "error_code";
     public static final String DATASET = "gd_lpfll7v5hcqtkxl6l";
     public static final String INPUT_VERSION = "linkedin-posting-content-v1";
-    private static final Pattern JOB_PATH = Pattern.compile("/(?:comm/)?jobs/view/(?:[^/]*-)?([0-9]{4,32})/?");
+    private static final Pattern JOB_PATH = Pattern.compile("/(?:comm/)?jobs/view/(?:[^/]*-)?(\\d{4,32})/?");
     private final LinkedInEnrichmentConfig config;
     private final BoundedSourceHttpTransport transport;
     private final JsonMapper json;
@@ -48,7 +50,7 @@ public class BrightDataLinkedInAdapter implements LinkedInPostingGateway {
     }
 
     public static String canonicalUrl(String id) {
-        if (id == null || !id.matches("[0-9]{4,32}")) {
+        if (id == null || !id.matches("\\d{4,32}")) {
             throw new IllegalArgumentException("Invalid public LinkedIn posting identity");
         }
         return "https://www.linkedin.com/jobs/view/" + id + "/";
@@ -118,18 +120,18 @@ public class BrightDataLinkedInAdapter implements LinkedInPostingGateway {
             try {
                 result = decode(id, row);
             } catch (LinkedInEnrichmentException malformed) {
-                result = new EnrichmentItemDTO(id, "REVIEW", "MALFORMED_RECORD", null);
+                result = new EnrichmentItemDTO(id, REVIEW, "MALFORMED_RECORD", null);
             }
             EnrichmentItemDTO previous = results.putIfAbsent(id, result);
             if (previous != null && !previous.equals(result)) {
-                results.put(id, new EnrichmentItemDTO(id, "REVIEW", "CONFLICTING_DUPLICATES", null));
+                results.put(id, new EnrichmentItemDTO(id, REVIEW, "CONFLICTING_DUPLICATES", null));
             }
         }
         var itemsByIdentity = expected.keySet().stream().map(id -> results.getOrDefault(id,
                 new EnrichmentItemDTO(id, "UNAVAILABLE", "MISSING_RESULT", null))).toList();
         int errors=0;
         for (JsonNode row:rows) {
-            if (row.path("error_code").isTextual() && !row.path("error_code").asText().isBlank()) { errors++; }
+            if (row.path(ERROR_CODE).isTextual() && !row.path(ERROR_CODE).asText().isBlank()) { errors++; }
         }
         return new com.alexs.jobagent.source.dto.EnrichmentDownloadDTO(itemsByIdentity,rows.size(),errors);
     }
@@ -155,19 +157,19 @@ public class BrightDataLinkedInAdapter implements LinkedInPostingGateway {
         if (returned != null && !id.equals(postingId(returned))) {
             throw invalid();
         }
-        if (row.path("error_code").isMissingNode() && (!job.isTextual() && !job.isIntegralNumber())) {
+        if (row.path(ERROR_CODE).isMissingNode() && (!job.isTextual() && !job.isIntegralNumber())) {
             throw invalid();
         }
         return id;
     }
 
     private EnrichmentItemDTO decode(String id, JsonNode row) {
-        String error = field(row, "error_code", 100, false);
+        String error = field(row, ERROR_CODE, 100, false);
         if (error != null) {
             return switch (error) {
                 case "dead_page" -> new EnrichmentItemDTO(id, "UNAVAILABLE", "PROVIDER_UNAVAILABLE", null);
                 case "bucket_rate_limit", "global_rate_limit" -> new EnrichmentItemDTO(id, "RETRYABLE_FAILURE", "PROVIDER_THROTTLED", null);
-                default -> new EnrichmentItemDTO(id, "REVIEW", "PROVIDER_RECORD_ERROR", null);
+                default -> new EnrichmentItemDTO(id, REVIEW, "PROVIDER_RECORD_ERROR", null);
             };
         }
         String title = Jsoup.parse(field(row, "job_title", 255, true)).text();
@@ -298,13 +300,31 @@ public class BrightDataLinkedInAdapter implements LinkedInPostingGateway {
         try {
             URI uri = URI.create(value);
             String host = Objects.toString(uri.getHost(), "").toLowerCase(Locale.ROOT);
-            return "https".equalsIgnoreCase(uri.getScheme()) && host.matches("[a-z0-9-]+(?:\\.[a-z0-9-]+)+")
-                    && !host.matches("[0-9.]+") && !host.endsWith(".local") && !host.endsWith(".internal")
+            return "https".equalsIgnoreCase(uri.getScheme()) && validApplicationHost(host)
+                    && !host.endsWith(".local") && !host.endsWith(".internal")
                     && !host.endsWith(".localhost") && uri.getUserInfo() == null && uri.getPort() == -1
                     && value.chars().noneMatch(c -> c < 32) ? value : null;
         } catch (IllegalArgumentException invalidUrl) {
             return null;
         }
+    }
+
+    private static boolean validApplicationHost(String host) {
+        boolean dot = false;
+        boolean label = false;
+        boolean numeric = true;
+        for (int i=0; i<host.length(); i++) {
+            char c=host.charAt(i);
+            if (c=='.') {
+                if (!label) { return false; }
+                dot=true;
+                label=false;
+            } else if (c>='a' && c<='z' || c>='0' && c<='9' || c=='-') {
+                label=true;
+                numeric &= c>='0' && c<='9';
+            } else { return false; }
+        }
+        return dot && label && !numeric;
     }
 
     private static LinkedInEnrichmentException invalid() {

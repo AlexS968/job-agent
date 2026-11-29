@@ -218,8 +218,8 @@ public class JobAgentApplication {
             }
             case "--mode=linkedin-enrichment-status" -> {
                 requireOnlyOptions(args, "--mode=linkedin-enrichment-status");
-                LOGGER.info("LinkedIn enrichment ledger: {}", context.getBean(
-                        com.alexs.jobagent.source.service.LinkedInEnrichmentService.class).status());
+                String ledger = context.getBean(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class).status();
+                LOGGER.info("LinkedIn enrichment ledger: {}", ledger);
             }
             case "--mode=linkedin-enrichment-reconcile" -> {
                 requireOnlyOptions(args, "--mode=linkedin-enrichment-reconcile", "--batch-id=", "--snapshot-id=");

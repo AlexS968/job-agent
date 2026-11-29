@@ -2,7 +2,6 @@ package com.alexs.jobagent;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.alexs.jobagent.source.config.LinkedInEnrichmentConfig;
 import com.alexs.jobagent.source.dto.*;
 import com.alexs.jobagent.source.entity.EnrichmentBatchEntity.WorkEntity;
 import com.alexs.jobagent.source.entity.SourceItemEntity;
@@ -51,6 +50,8 @@ class LinkedInEnrichmentIT {
         int submissions, reads;
         String progress = "ready";
         LinkedInEnrichmentException failure;
+        LinkedInEnrichmentException retrievalFailure;
+        boolean rejectInputs;
         List<WorkEntity> input = List.of();
         Runnable beforeDownload = () -> { };
         Runnable afterSubmit = () -> { };
@@ -62,7 +63,9 @@ class LinkedInEnrichmentIT {
             afterSubmit.run();
             return "sd_synthetic_"+submissions;
         }
-        @Override public String progress(String id, Duration remaining) { outside(); reads++; return progress; }
+        @Override public String progress(String id, Duration remaining) { outside(); reads++;
+            if (retrievalFailure!=null) { throw retrievalFailure; }
+            return progress; }
         @Override public EnrichmentDownloadDTO download(String id,List<WorkEntity> items,Duration remaining) {
             outside(); reads++; beforeDownload.run();
             var result=items.stream().map(i -> new EnrichmentItemDTO(i.jobId(),"ACQUIRED",null,
@@ -73,6 +76,7 @@ class LinkedInEnrichmentIT {
         }
         @Override public void verifyInputs(String id,List<WorkEntity> items,Duration remaining) {
             outside();reads++;
+            if (rejectInputs) { throw new LinkedInEnrichmentException("INPUT_SET_MISMATCH",0); }
             assertEquals(input.stream().map(WorkEntity::url).toList(),items.stream().map(WorkEntity::url).toList());
         }
     }
@@ -105,6 +109,7 @@ class LinkedInEnrichmentIT {
         jdbc.update("INSERT INTO linkedin_enrichment_control(singleton) VALUES(true)");
         clock.value=Instant.parse("2026-11-28T12:00:00Z");
         provider.submissions=0;provider.reads=0;provider.progress="ready";provider.failure=null;
+        provider.retrievalFailure=null;provider.rejectInputs=false;
         provider.beforeDownload=()->{};provider.afterSubmit=()->{};
         checkpoint(5000,0,5000,0,true,java.util.List.of(),null);
 
@@ -114,7 +119,7 @@ class LinkedInEnrichmentIT {
             LinkedInBudgetCheckpointDTO.PaidApprovalDTO paid) {
         UUID token=UUID.randomUUID();
         tx.executeWithoutResult(s -> {
-            assertTrue(Boolean.TRUE.equals(ledger.acquireAccounting(token,clock.instant())));
+            assertEquals(Boolean.TRUE,ledger.acquireAccounting(token,clock.instant()));
             budgets.confirm(new LinkedInBudgetCheckpointDTO(UUID.randomUUID(),"a".repeat(64),clock.instant(),
                     clock.instant().plusSeconds(7200),clock.instant().plusSeconds(9000),included,used,left,other,reconciled,
                     "CONTROL_PANEL",settlements,paid),clock.instant());
@@ -215,11 +220,11 @@ class LinkedInEnrichmentIT {
     @Test void competingClaimsAreFencedAndInterruptedSubmissionRequiresReview() throws Exception {
         observation("10001","Backend Engineer",clock.instant());
         UUID first=UUID.randomUUID(),second=UUID.randomUUID();
-        assertTrue(Boolean.TRUE.equals(tx.execute(s->ledger.acquire(first,clock.instant()))));
-        assertFalse(Boolean.TRUE.equals(tx.execute(s->ledger.acquire(second,clock.instant()))));
+        assertEquals(Boolean.TRUE,tx.execute(s->ledger.acquire(first,clock.instant())));
+        assertNotEquals(Boolean.TRUE,tx.execute(s->ledger.acquire(second,clock.instant())));
         var batch=tx.execute(s->ledger.reserve(first,clock.instant(),LocalDate.of(2026,11,1),1000));
         clock.value=clock.value.plusSeconds(181);
-        assertFalse(Boolean.TRUE.equals(tx.execute(s->ledger.acquire(second,clock.instant()))));
+        assertNotEquals(Boolean.TRUE,tx.execute(s->ledger.acquire(second,clock.instant())));
         assertEquals("UNCERTAIN",ledger.batch(batch.id()).status());
         assertEquals(0,provider.submissions);
     }
@@ -405,8 +410,8 @@ class LinkedInEnrichmentIT {
         observation("10001","Backend Engineer",clock.instant());
         provider.failure=new LinkedInEnrichmentException("PROVIDER_TRANSPORT_FAILURE",0);run();
         UUID batch=jdbc.queryForObject("SELECT id FROM linkedin_enrichment_batches",UUID.class);
-        assertThrows(IllegalArgumentException.class,()->checkpoint(5000,0,5000,0,true,
-                List.of(new LinkedInBudgetCheckpointDTO.SettlementDTO(batch,null,0,0,0,true,true)),null));
+        var uncertainSettlement=List.of(new LinkedInBudgetCheckpointDTO.SettlementDTO(batch,null,0,0,0,true,true));
+        assertThrows(IllegalArgumentException.class,()->checkpoint(5000,0,5000,0,true,uncertainSettlement,null));
         assertEquals("HELD",jdbc.queryForObject("SELECT state FROM linkedin_enrichment_budget_reservations",String.class));
     }
 
@@ -437,7 +442,7 @@ class LinkedInEnrichmentIT {
                 jdbc.execute("SET LOCAL ROLE job_agent_app");
                 assertEquals("job_agent_app",jdbc.queryForObject("SELECT current_user",String.class));
                 UUID token=UUID.randomUUID();
-                assertTrue(Boolean.TRUE.equals(ledger.acquireAccounting(token,clock.instant())));
+                assertEquals(Boolean.TRUE,ledger.acquireAccounting(token,clock.instant()));
                 ledger.requireOwner(token,clock.instant());
                 budgets.confirm(new LinkedInBudgetCheckpointDTO(UUID.randomUUID(),"d".repeat(64),clock.instant(),
                         clock.instant().plusSeconds(7200),clock.instant().plusSeconds(9000),5000,paid?5000:0,
@@ -453,7 +458,7 @@ class LinkedInEnrichmentIT {
             tx.executeWithoutResult(s -> {
                 jdbc.execute("SET LOCAL ROLE job_agent_app");
                 UUID token=UUID.randomUUID();
-                assertTrue(Boolean.TRUE.equals(ledger.acquireAccounting(token,clock.instant())));
+                assertEquals(Boolean.TRUE,ledger.acquireAccounting(token,clock.instant()));
                 ledger.requireOwner(token,clock.instant());
                 var settlement=new LinkedInBudgetCheckpointDTO.SettlementDTO(batch,
                         paid?"sd_runtime_paid":"sd_runtime_free",1,paid?1:0,paid?1500:0,true,true);
@@ -468,6 +473,74 @@ class LinkedInEnrichmentIT {
                 ledger.release(token);
             });
         }
+    }
+
+    @Test void failedProviderSnapshotRetainsReservationsAndDoesNotApplyContent() {
+        observation("10001","Backend Engineer",clock.instant());
+        provider.progress="failed";
+        var result=run();
+        assertEquals(1,result.failures());assertEquals(1,provider.submissions);
+        assertEquals("EXHAUSTED",jdbc.queryForObject("SELECT status FROM linkedin_enrichment_work",String.class));
+        assertEquals("HELD",jdbc.queryForObject("SELECT state FROM linkedin_enrichment_budget_reservations",String.class));
+        assertEquals(0,count("linkedin_enrichment_evidence"));
+    }
+
+    @Test void retrievalThrottleBacksOffWithoutAnotherPurchaseThenResumes() {
+        observation("10001","Backend Engineer",clock.instant());
+        provider.retrievalFailure=new LinkedInEnrichmentException("PROVIDER_HTTP_FAILURE",429);
+        assertEquals(1,run().failures());
+        assertEquals(0,run().requests());
+        assertEquals(1,provider.submissions);
+        provider.retrievalFailure=null;clock.value=clock.value.plusSeconds(3601);
+        assertEquals(1,run().acquired());assertEquals(1,provider.submissions);
+    }
+
+    @Test void reconciliationMismatchAndBusyClaimsCannotReleaseUncertainSubmissions() {
+        observation("10001","Backend Engineer",clock.instant());
+        provider.failure=new LinkedInEnrichmentException("PROVIDER_TRANSPORT_FAILURE",0);run();
+        UUID batch=jdbc.queryForObject("SELECT id FROM linkedin_enrichment_batches",UUID.class);
+        assertThrows(IllegalStateException.class,enrichment::resumeReviewedConfiguration);
+        provider.rejectInputs=true;
+        assertThrows(LinkedInEnrichmentException.class,()->enrichment.reconcile(batch,"sd_mismatched"));
+        assertEquals("UNCERTAIN",ledger.batch(batch).status());assertNull(ledger.batch(batch).snapshotId());
+        UUID owner=UUID.randomUUID();
+        assertEquals(Boolean.TRUE,tx.execute(s->ledger.acquireReview(owner,clock.instant())));
+        try { assertThrows(IllegalStateException.class,()->enrichment.reconcile(batch,"sd_mismatched")); }
+        finally { tx.executeWithoutResult(s->ledger.release(owner)); }
+        assertEquals(1,provider.submissions);
+    }
+
+    @Test void boundSnapshotCannotBeReconciledAgainAndReviewedConfigurationDoesNotRequeueIt() {
+        observation("10001","Backend Engineer",clock.instant());run();
+        UUID batch=jdbc.queryForObject("SELECT id FROM linkedin_enrichment_batches",UUID.class);
+        int reads=provider.reads;
+        assertThrows(IllegalStateException.class,()->enrichment.reconcile(batch,"sd_unrelated"));
+        enrichment.resumeReviewedConfiguration();
+        assertEquals(reads,provider.reads);assertEquals(1,provider.submissions);
+        assertEquals("ACQUIRED",jdbc.queryForObject("SELECT status FROM linkedin_enrichment_work",String.class));
+    }
+
+    @Test void operatorBudgetServiceConfirmsIdempotentlyAndRefusesBusyOrAmbientExecution() {
+        UUID checkpoint=UUID.randomUUID();
+        String raw="""
+            {"id":"%s","confirmed_at":"2026-11-28T12:00:00Z","valid_until":"2026-11-29T12:00:00Z",
+             "renewal_at":"2026-12-01T00:00:00Z","included_credits":5000,"used_credits":7,"left_credits":4993,
+             "other_reserved":100,"other_use_reconciled":true,"evidence_source":"CONTROL_PANEL","settlements":[]}
+            """.formatted(checkpoint);
+        var env=new org.springframework.mock.env.MockEnvironment().withProperty("JOBAGENT_BRIGHTDATA_BUDGET_JSON",raw);
+        var operator=new LinkedInBudgetService(env,json,digests,clock,budgets,ledger,manager);
+        assertEquals(checkpoint,operator.confirm(false));
+        int checkpoints=count("linkedin_enrichment_budget_checkpoints");
+        assertEquals(checkpoint,operator.confirm(false));
+        assertEquals(checkpoints,count("linkedin_enrichment_budget_checkpoints"));
+        UUID owner=UUID.randomUUID();
+        assertEquals(Boolean.TRUE,tx.execute(s->ledger.acquireAccounting(owner,clock.instant())));
+        try { assertThrows(IllegalStateException.class,()->operator.confirm(false)); }
+        finally { tx.executeWithoutResult(s->ledger.release(owner)); }
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try { assertThrows(IllegalStateException.class,()->operator.confirm(false)); }
+        finally { TransactionSynchronizationManager.setActualTransactionActive(false); }
+        assertEquals(0,provider.submissions);
     }
 
 }

@@ -52,7 +52,7 @@ class BrightDataLinkedInAdapterTest {
     private static WorkEntity work(String id) {
         return new WorkEntity(Long.parseLong(id), id, BrightDataLinkedInAdapter.canonicalUrl(id), "RUNNING", 1);
     }
-    private static String record(String id) {
+    private static String postingJson(String id) {
         return "{\"job_posting_id\":\"" + id + "\",\"job_title\":\"Software Engineer\","
                 + "\"job_summary\":\"Build Java backend APIs\",\"job_location\":\"Berlin (Hybrid)\","
                 + "\"company_name\":\"Synthetic Employer\",\"job_posted_time\":\"2 days ago\","
@@ -67,13 +67,13 @@ class BrightDataLinkedInAdapterTest {
         assertEquals(1, input.path("limit_per_input").asInt());
         assertEquals(1, input.path("input").get(0).size());
         assertEquals(ONE.url(), input.path("input").get(0).path("url").asText());
-        assertThrows(LinkedInEnrichmentException.class, () -> adapter.submit(List.of(
-                new WorkEntity(1, "10001", ONE.url()+"?private=discard", "RUNNING", 1)), BUDGET));
+        var nonCanonical=List.of(new WorkEntity(1,"10001",ONE.url()+"?private=discard","RUNNING",1));
+        assertThrows(LinkedInEnrichmentException.class, () -> adapter.submit(nonCanonical, BUDGET));
         assertEquals(1, requests.get());
     }
 
     @Test void reorderedDuplicatesPartialResultsAndDatesRemainHonest() {
-        body.set("[" + record("10002") + "," + record("10001") + "," + record("10001") + "]");
+        body.set("[" + postingJson("10002") + "," + postingJson("10001") + "," + postingJson("10001") + "]");
         var results = adapter.download("sd_synthetic", List.of(ONE, work("10002"), work("10003")), BUDGET).items();
         assertEquals(List.of("10001", "10002", "10003"), results.stream().map(r -> r.jobId()).toList());
         assertEquals("RELATIVE_DERIVED", results.getFirst().posting().datePrecision());
@@ -84,8 +84,8 @@ class BrightDataLinkedInAdapterTest {
     }
 
     @Test void conflictingDuplicateAndMalformedRecordDoNotContaminateOtherInputs() {
-        body.set("[" + record("10001") + "," + record("10001").replace("Software Engineer", "Different title")
-                + "," + record("10002").replace("\"Build Java backend APIs\"", "42") + "," + record("10003") + "]");
+        body.set("[" + postingJson("10001") + "," + postingJson("10001").replace("Software Engineer", "Different title")
+                + "," + postingJson("10002").replace("\"Build Java backend APIs\"", "42") + "," + postingJson("10003") + "]");
         var results = adapter.download("sd_synthetic", List.of(ONE, work("10002"), work("10003")), BUDGET).items();
         assertEquals("CONFLICTING_DUPLICATES", results.get(0).reason());
         assertEquals("MALFORMED_RECORD", results.get(1).reason());
@@ -93,11 +93,12 @@ class BrightDataLinkedInAdapterTest {
     }
 
     @Test void unknownOrConflictingReturnedIdentityRejectsTheSnapshot() {
-        for (String response : List.of("[" + record("99999") + "]", "[" + record("10001").replace("}",
+        for (String response : List.of("[" + postingJson("99999") + "]", "[" + postingJson("10001").replace("}",
                 ",\"input\":{\"url\":\"https://www.linkedin.com/jobs/view/10002/\"}}") + "]", "{\"private\":\"do not log\"}")) {
             body.set(response);
+            var inputs=List.of(ONE);
             var failure = assertThrows(LinkedInEnrichmentException.class,
-                    () -> adapter.download("sd_synthetic", List.of(ONE), BUDGET));
+                    () -> adapter.download("sd_synthetic", inputs, BUDGET));
             assertFalse(failure.getMessage().contains("private"));
         }
     }
@@ -121,7 +122,8 @@ class BrightDataLinkedInAdapterTest {
         adapter.verifyInputs("sd_synthetic", List.of(ONE), BUDGET);
         assertTrue(path.get().endsWith("/input"));
         body.set("url\nhttps://www.linkedin.com/jobs/view/99999/\n");
-        assertThrows(LinkedInEnrichmentException.class, () -> adapter.verifyInputs("sd_synthetic", List.of(ONE), BUDGET));
+        var inputs=List.of(ONE);
+        assertThrows(LinkedInEnrichmentException.class, () -> adapter.verifyInputs("sd_synthetic", inputs, BUDGET));
         body.set("{\"snapshot_id\":\"sd_synthetic\",\"dataset_id\":\"other\",\"status\":\"ready\"}");
         assertThrows(LinkedInEnrichmentException.class, () -> adapter.progress("sd_synthetic", BUDGET));
     }
@@ -136,7 +138,7 @@ class BrightDataLinkedInAdapterTest {
         assertNull(result.postedDate());
     }
     @Test void fullFormattedDescriptionWinsOverShortSummary() {
-        body.set("["+record("10001").replace("Build Java backend APIs", "Short summary")
+        body.set("["+postingJson("10001").replace("Build Java backend APIs", "Short summary")
                 .replace("}", ",\"job_description_formatted\":\"<section><p>Build Java backend APIs using Kafka.</p><script>doNotRun()</script></section>\"}")+"]");
         var posting=adapter.download("sd_synthetic",List.of(ONE),BUDGET).items().getFirst().posting();
         assertEquals("Build Java backend APIs using Kafka.",posting.description());
@@ -147,7 +149,7 @@ class BrightDataLinkedInAdapterTest {
 
     @Test void emptyInvalidAndScriptOnlyHtmlFallBackToExplicitSummaryProvenance() {
         for (String formatted : List.of("\"\"", "null", "42", "\"<script>doNotRun()</script><style>p{color:red}</style>\"")) {
-            body.set("["+record("10001").replace("}",",\"job_description_formatted\":"+formatted+"}")+"]");
+            body.set("["+postingJson("10001").replace("}",",\"job_description_formatted\":"+formatted+"}")+"]");
             var posting=adapter.download("sd_synthetic",List.of(ONE),BUDGET).items().getFirst().posting();
             assertEquals("Build Java backend APIs",posting.description());
             assertEquals("SUMMARY_FALLBACK",posting.descriptionSource());
@@ -155,13 +157,57 @@ class BrightDataLinkedInAdapterTest {
     }
 
     @Test void returnedRowsErrorsAndDistinctInputsAreNotInterchangeableAccountingUnits() {
-        body.set("["+record("10001")+","+record("10001")+",{\"error_code\":\"dead_page\",\"input\":{\"url\":\""+
+        body.set("["+postingJson("10001")+","+postingJson("10001")+",{\"error_code\":\"dead_page\",\"input\":{\"url\":\""+
                 work("10002").url()+"\"}}]");
         var receipt=adapter.download("sd_synthetic",List.of(ONE,work("10002")),BUDGET);
         assertEquals(3,receipt.returnedRecords());assertEquals(1,receipt.recordErrors());
         assertEquals(2,receipt.items().size());
         assertEquals("ACQUIRED",receipt.items().getFirst().status());
         assertEquals("UNAVAILABLE",receipt.items().getLast().status());
+    }
+
+    @Test void applicationUrlBoundariesRemainHttpsAsciiAndNonLocalWithoutRecursiveHostMatching() {
+        String longHost="a.".repeat(600)+"example.com";
+        String longPath="https://careers.example.com/"+"x".repeat(1900);
+        for (String link:List.of("https://"+longHost+"/apply",longPath,"https://careers.example.com/apply")) {
+            body.set("["+postingJson("10001").replace("}",",\"apply_link\":\""+link+"\"}")+"]");
+            assertEquals(link,adapter.download("sd_synthetic",List.of(ONE),BUDGET).items().getFirst().posting().applicationUrl());
+        }
+        for (String link:List.of("http://careers.example.com/", "https://localhost/", "https://a.local/",
+                "https://a.internal/", "https://a.localhost/", "https://127.0.0.1/", "https://123.456/",
+                "https://user:private@careers.example.com/", "https://careers.example.com:443/", "https://a..example.com/",
+                "https://"+"a.".repeat(700)+"/", "https://١٢.example.com/", "not a URL")) {
+            body.set("["+postingJson("10001").replace("}",",\"apply_link\":\""+link+"\"}")+"]");
+            assertNull(adapter.download("sd_synthetic",List.of(ONE),BUDGET).items().getFirst().posting().applicationUrl());
+        }
+        String tooLong="https://careers.example.com/"+"x".repeat(2048);
+        body.set("["+postingJson("10001").replace("}",",\"apply_link\":\""+tooLong+"\"}")+"]");
+        assertEquals("REVIEW",adapter.download("sd_synthetic",List.of(ONE),BUDGET).items().getFirst().status());
+        for (String id:List.of("١٠٠٠١","１０００１","1","1000/../private")) {
+            assertThrows(IllegalArgumentException.class,()->BrightDataLinkedInAdapter.canonicalUrl(id));
+        }
+    }
+
+    @Test void malformedProgressInputsAndRecordFieldsStopSafely() {
+        for (String response:List.of("not JSON","null","{\"snapshot_id\":\"sd_other\",\"dataset_id\":\"gd_lpfll7v5hcqtkxl6l\",\"status\":\"ready\"}",
+                "{\"snapshot_id\":\"sd_synthetic\",\"dataset_id\":\"gd_lpfll7v5hcqtkxl6l\",\"status\":\"unknown\"}")) {
+            body.set(response);
+            assertThrows(LinkedInEnrichmentException.class,()->adapter.progress("sd_synthetic",BUDGET));
+        }
+        var inputs=List.of(ONE);
+        for(String csv:List.of("wrong\n"+ONE.url(),"url\n"+ONE.url()+"\n"+ONE.url(),"url")) {
+            body.set(csv);
+            assertThrows(LinkedInEnrichmentException.class,()->adapter.verifyInputs("sd_synthetic",inputs,BUDGET));
+        }
+        for(String response:List.of("[42]", "["+postingJson("10001").replace("}",",\"input\":[]}")+"]",
+                "["+postingJson("10001").replace("}",",\"url\":\"https://www.linkedin.com/jobs/view/10002/\"}")+"]")) {
+            body.set(response);
+            assertThrows(LinkedInEnrichmentException.class,()->adapter.download("sd_synthetic",inputs,BUDGET));
+        }
+        body.set("{\"snapshot_id\":\"not-valid\"}");
+        assertThrows(LinkedInEnrichmentException.class,()->adapter.submit(inputs,BUDGET));
+        assertThrows(LinkedInEnrichmentException.class,()->adapter.submit(inputs,Duration.ZERO));
+        assertThrows(LinkedInEnrichmentException.class,()->adapter.progress("../unsafe",BUDGET));
     }
 
 }

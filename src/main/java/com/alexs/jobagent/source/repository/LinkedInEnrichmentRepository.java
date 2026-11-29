@@ -14,6 +14,8 @@ import org.springframework.stereotype.Repository;
 /** Mutations are fenced by the coordinator token inside the service's short transactions. */
 @Repository
 public class LinkedInEnrichmentRepository {
+    private static final String EXHAUSTED = "EXHAUSTED";
+    private static final String UNCERTAIN = "UNCERTAIN";
     private final JdbcTemplate jdbc;
     private final LinkedInBudgetRepository budgets;
 
@@ -130,7 +132,7 @@ public class LinkedInEnrichmentRepository {
         if (!owned(token, now)) { return false; }
         jdbc.update("INSERT INTO linkedin_enrichment_months(month) VALUES (?) ON CONFLICT DO NOTHING",month);
         if (read && jdbc.queryForObject("SELECT read_requests FROM linkedin_enrichment_batches WHERE id=?",Integer.class,batchId)>=20) {
-            finish(batchId,"EXHAUSTED","READ_LIMIT",0,now);
+            finish(batchId,EXHAUSTED,"READ_LIMIT",0,now);
             return false;
         }
         if (jdbc.update("UPDATE linkedin_enrichment_months SET http_requests=http_requests+1 WHERE month=? AND http_requests<12000",month)==0) {
@@ -152,13 +154,13 @@ public class LinkedInEnrichmentRepository {
     public void finish(UUID id, String batchStatus, String reason, int http, Instant now) {
         jdbc.update("UPDATE linkedin_enrichment_batches SET status=?,reason=?,http_status=? WHERE id=?",batchStatus,reason,http==0?null:http,id);
         String workStatus = switch (batchStatus) {
-            case "UNCERTAIN" -> "UNCERTAIN";
-            case "EXHAUSTED" -> "EXHAUSTED";
+            case UNCERTAIN -> UNCERTAIN;
+            case EXHAUSTED -> EXHAUSTED;
             default -> "REVIEW";
         };
         jdbc.update("UPDATE linkedin_enrichment_work SET status=?,reason=?,next_attempt=? WHERE batch_id=? AND status IN ('SUBMITTING','RUNNING')",
                 workStatus,reason,time(now.plusSeconds(3600)),id);
-        if ("UNCERTAIN".equals(batchStatus)) { halt("UNCERTAIN_SUBMISSION"); }
+        if (UNCERTAIN.equals(batchStatus)) { halt("UNCERTAIN_SUBMISSION"); }
     }
 
     public void notSubmitted(UUID id, Instant now) {
@@ -180,7 +182,7 @@ public class LinkedInEnrichmentRepository {
         defer(id,now.plusSeconds(3600),reason);
         if (http==429) { jdbc.update("UPDATE linkedin_enrichment_control SET pause_until=? WHERE singleton",time(now.plusSeconds(3600))); }
         if (http==401 || http==403) { halt("PROVIDER_CONFIGURATION_REVIEW"); }
-        if (http==404) { finish(id,"EXHAUSTED","SNAPSHOT_UNAVAILABLE",http,now); }
+        if (http==404) { finish(id,EXHAUSTED,"SNAPSHOT_UNAVAILABLE",http,now); }
     }
 
     public void downloadReceipt(UUID batch, int records, int errors) {

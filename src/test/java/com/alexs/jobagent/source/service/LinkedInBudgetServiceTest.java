@@ -50,7 +50,51 @@ class LinkedInBudgetServiceTest {
         assertThrows(IllegalArgumentException.class,()->budgets.parse(input,false));
         var paid=budgets.parse(input,true).paidApproval();
         assertEquals(100,paid.records());assertEquals(150000,paid.moneyMicroUsd());
-        assertThrows(IllegalArgumentException.class,()->budgets.parse(input.replace("150000","100"),true));
-        assertThrows(IllegalArgumentException.class,()->budgets.parse(input.replace("150000","1.5"),true));
+        String belowPrice=input.replace("150000","100");
+        String nonIntegralMoney=input.replace("150000","1.5");
+        assertThrows(IllegalArgumentException.class,()->budgets.parse(belowPrice,true));
+        assertThrows(IllegalArgumentException.class,()->budgets.parse(nonIntegralMoney,true));
     }
+    @Test void settlementRequiresFinalIdentityAndBoundedNonnegativeAccounting() {
+        String settlement="""
+          {"batch_id":"00000000-0000-0000-0000-000000000003","snapshot_id":"sd_synthetic",
+           "records":2,"paid_records":1,"paid_micro_usd":1500,"provider_final":true,"accounting_final":true}
+          """;
+        String input=CHECKPOINT.replace("\"settlements\":[]","\"settlements\":["+settlement+"]");
+        var parsed=budgets.parse(input,false).settlements().getFirst();
+        assertEquals("sd_synthetic",parsed.snapshotId());assertEquals(2,parsed.records());
+        assertEquals(1,parsed.paidRecords());assertEquals(1500,parsed.paidMicroUsd());
+        String noJob=input.replace("\"sd_synthetic\"","null");
+        assertNull(budgets.parse(noJob,false).settlements().getFirst().snapshotId());
+        for (String invalid:new String[]{
+                input.replace("\"provider_final\":true","\"provider_final\":false"),
+                input.replace("\"accounting_final\":true","\"accounting_final\":false"),
+                input.replace("\"sd_synthetic\"","\"sd_/unsafe\""),
+                input.replace("\"paid_records\":1","\"paid_records\":3"),
+                input.replace("\"records\":2","\"records\":-1"),
+                input.replace("1500","1000000000001"),
+                input.replace("00000000-0000-0000-0000-000000000003","not-a-uuid"),
+                CHECKPOINT.replace("\"settlements\":[]","\"settlements\":["+settlement+","+settlement+"]")}) {
+            assertThrows(IllegalArgumentException.class,()->budgets.parse(invalid,false));
+        }
+    }
+
+    @Test void malformedOversizedAndInconsistentCheckpointEvidenceCannotAuthorizeBudget() {
+        for (String invalid:new String[]{"null","[]"," ".repeat(64001),
+                CHECKPOINT.replace("2026-11-28T11:00:00Z","2026-11-29T11:00:00Z"),
+                CHECKPOINT.replace("2026-11-30T00:00:00Z","2026-11-27T00:00:00Z"),
+                CHECKPOINT.replace("2026-11-30T00:00:00Z","2027-01-30T00:00:00Z").replace("2026-12-01T00:00:00Z","2027-02-01T00:00:00Z"),
+                CHECKPOINT.replace("ACCOUNT_API_EXPORT","UNVERIFIED_SOURCE"),
+                CHECKPOINT.replace("\"other_reserved\":100","\"other_reserved\":4994"),
+                CHECKPOINT.replace("\"used_credits\":7","\"used_credits\":7.0"),
+                CHECKPOINT.replace("\"settlements\":[]","\"settlements\":{}"),
+                CHECKPOINT.replace("2026-11-28T11:00:00Z","invalid-date"),
+                CHECKPOINT.replace("00000000-0000-0000-0000-000000000001","x".repeat(129))}) {
+            assertThrows(IllegalArgumentException.class,()->budgets.parse(invalid,false));
+        }
+        String duplicates=CHECKPOINT.replace("\"settlements\":[]","\"settlements\":["+"{},".repeat(200)+"{}]");
+        assertThrows(IllegalArgumentException.class,()->budgets.parse(duplicates,false));
+        assertFalse(budgets.parse(CHECKPOINT.replace("\"other_use_reconciled\":true","\"other_use_reconciled\":false"),false).otherUseReconciled());
+    }
+
 }

@@ -93,7 +93,11 @@ public class LinkedInEnrichmentService {
     }
 
     private EnrichmentRunDTO process(UUID token, Budget budget) {
-        int batches=0,submitted=0,acquired=0,unavailable=0,failures=0;
+        int batches=0;
+        int submitted=0;
+        int acquired=0;
+        int unavailable=0;
+        int failures=0;
         String reason="NO_DUE_WORK_OR_BUDGET";
         while (budget.available() && batches<LinkedInEnrichmentConfig.MAX_BATCHES
                 && submitted<LinkedInEnrichmentConfig.MAX_INPUTS) {
@@ -101,8 +105,11 @@ public class LinkedInEnrichmentService {
             int submittedNow=0;
             if (batch==null) {
                 int slots=LinkedInEnrichmentConfig.MAX_INPUTS-submitted;
-                batch=transaction.execute(s->work.reserve(token,clock.instant(),month(),slots));
-                if (batch==null) { break; }
+                var reservation=reserveNext(token,slots);
+                if (reservation.isEmpty()) {
+                    return new EnrichmentRunDTO(true,budget.requests,submitted,acquired,unavailable,failures,reason);
+                }
+                batch=reservation.orElseThrow();
                 EnrichmentRunDTO stopped=submit(token,batch,budget);
                 if (stopped!=null) {
                     return new EnrichmentRunDTO(true,budget.requests,submitted,acquired,unavailable,failures+stopped.failures(),stopped.reason());
@@ -119,6 +126,13 @@ public class LinkedInEnrichmentService {
             if (!"COMPLETE".equals(reason) || result.failures()>0) { break; }
         }
         return new EnrichmentRunDTO(true,budget.requests,submitted,acquired,unavailable,failures,reason);
+    }
+
+    private java.util.Optional<EnrichmentBatchEntity> reserveNext(UUID token,int slots) {
+        // The repository deliberately returns null for no due work or insufficient budget.
+        // The callback always returns an Optional, making that outcome explicit to callers/analyzers.
+        return java.util.Objects.requireNonNull(transaction.execute(s ->
+                java.util.Optional.ofNullable(work.reserve(token,clock.instant(),month(),slots))));
     }
 
     private EnrichmentRunDTO submit(UUID token, EnrichmentBatchEntity batch, Budget budget) {
@@ -153,10 +167,10 @@ public class LinkedInEnrichmentService {
         while (budget.available()) {
             interrupted();
             if (clock.instant().isBefore(batch.nextReadAt())) {
-                if (!budget.pause()) { break; }
+                if (!budget.pause()) { return pending(submitted,budget); }
                 continue;
             }
-            if (!reserveRequest(token,batch,true,budget)) { break; }
+            if (!reserveRequest(token,batch,true,budget)) { return pending(submitted,budget); }
             try {
                 String status=gateway.progress(batch.snapshotId(),budget.remaining());
                 if ("failed".equals(status) || "canceled".equals(status)) {
@@ -175,6 +189,10 @@ public class LinkedInEnrichmentService {
                 return new EnrichmentRunDTO(true,budget.requests,submitted,0,0,1,"RETRIEVAL_DEFERRED_OR_REVIEW");
             }
         }
+        return pending(submitted,budget);
+    }
+
+    private static EnrichmentRunDTO pending(int submitted,Budget budget) {
         return new EnrichmentRunDTO(true,budget.requests,submitted,0,0,0,"PENDING_DEADLINE_OR_READ_BUDGET");
     }
 
@@ -186,23 +204,31 @@ public class LinkedInEnrichmentService {
         transaction.executeWithoutResult(s -> { work.requireOwner(token,clock.instant());
             work.downloadReceipt(batch.id(),receipt.returnedRecords(),receipt.recordErrors()); });
         var results=receipt.items();
-        int acquired=0,unavailable=0,failures=0;
+        int acquired=0;
+        int unavailable=0;
+        int failures=0;
         for (var result:results) {
             interrupted();
             if (!budget.availableTime()) { return new EnrichmentRunDTO(true,budget.requests,submitted,acquired,unavailable,failures,"PARTIAL_APPLY_DEADLINE"); }
             WorkEntity item=batch.items().stream().filter(i->i.jobId().equals(result.jobId())).findFirst().orElseThrow();
             if ("ACQUIRED".equals(result.status())) { if (apply(token,batch,item,result)) { acquired++; } }
             else {
-                transaction.executeWithoutResult(s->{work.requireOwner(token,clock.instant());
-                    if (work.lockWork(batch.id(),item.vacancyId())) {
-                        work.outcome(batch.id(),item.vacancyId(),result.status(),result.reason(),clock.instant());
-                    }});
+                recordOutcome(token,batch,item,result);
                 if ("UNAVAILABLE".equals(result.status())) { unavailable++; } else { failures++; }
             }
         }
         transaction.executeWithoutResult(s->{work.requireOwner(token,clock.instant());
             work.finish(batch.id(),"APPLIED",null,0,clock.instant());});
         return new EnrichmentRunDTO(true,budget.requests,submitted,acquired,unavailable,failures,"COMPLETE");
+    }
+
+    private void recordOutcome(UUID token,EnrichmentBatchEntity batch,WorkEntity item,EnrichmentItemDTO result) {
+        transaction.executeWithoutResult(s -> {
+            work.requireOwner(token,clock.instant());
+            if (work.lockWork(batch.id(),item.vacancyId())) {
+                work.outcome(batch.id(),item.vacancyId(),result.status(),result.reason(),clock.instant());
+            }
+        });
     }
 
     private boolean apply(UUID token, EnrichmentBatchEntity batch, WorkEntity item, EnrichmentItemDTO result) {
@@ -307,10 +333,14 @@ public class LinkedInEnrichmentService {
         Budget(Instant end) { this.end=end;wallEnd=System.nanoTime()+Math.max(0,Duration.between(clock.instant(),end).toNanos()); }
         boolean availableTime() { return clock.instant().isBefore(end) && System.nanoTime()<wallEnd; }
         boolean available() { return requests<LinkedInEnrichmentConfig.MAX_REQUESTS && availableTime(); }
-        Duration remaining() { return Duration.ofNanos(Math.max(1,Math.min(Duration.between(clock.instant(),end).toNanos(),wallEnd-System.nanoTime()))); }
+        Duration remaining() {
+            long wallRemaining=wallEnd-System.nanoTime();
+            long upper=wallRemaining<1?1:wallRemaining;
+            return Duration.ofNanos(Math.clamp(Duration.between(clock.instant(),end).toNanos(),1,upper));
+        }
         boolean pause() {
             if (!available()) { return false; }
-            try { Thread.sleep(Math.max(1,Math.min(250,remaining().toMillis()))); }
+            try { Thread.sleep(Math.clamp(remaining().toMillis(),1,250)); }
             catch (InterruptedException stopped) { Thread.currentThread().interrupt();interrupted(); }
             return available();
         }
