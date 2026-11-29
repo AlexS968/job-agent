@@ -14,17 +14,16 @@ import unittest
 sys.modules.setdefault("boto3", types.SimpleNamespace(client=lambda _: None))
 sys.modules.setdefault("botocore", types.ModuleType("botocore"))
 sys.modules.setdefault("botocore.exceptions", types.SimpleNamespace(ClientError=Exception))
+# Match the helper imports used by standalone scripts and the other page tests.
+# Reuse cached canonical modules rather than replacing another test's dependencies.
+sys.path.insert(0, str(Path(__file__).parent))
+import prepare_reader as reader
+import prepare_feedback as feedback
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("page_sql", Path(__file__).parent / "lambda" / "handler.py")
 page = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(page)
-spec = importlib.util.spec_from_file_location("reader_grants", Path(__file__).with_name("prepare_reader.py"))
-reader = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(reader)
-sys.modules["prepare_reader"] = reader
-spec = importlib.util.spec_from_file_location("feedback_grants", Path(__file__).with_name("prepare_feedback.py"))
-feedback = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(feedback)
 
 
 # These fixtures predate Java-backed input projections. Their synthetic revision hashes
@@ -75,6 +74,15 @@ def create_database(container, run=subprocess.run, pause=time.sleep, now=time.mo
 
 
 class DatabaseStartupTest(unittest.TestCase):
+    def test_helpers_share_canonical_modules_in_discovery_order(self):
+        import prepare_reader
+        import prepare_feedback
+        import upgrade_reader
+        self.assertIs(reader, prepare_reader)
+        self.assertIs(feedback, prepare_feedback)
+        self.assertIs(feedback.base, reader)
+        self.assertIs(upgrade_reader.reader, reader)
+
     def test_transient_restart_error_is_retried(self):
         replies = iter((subprocess.CompletedProcess([], 1, "", "connection to server failed: starting up"),
                         subprocess.CompletedProcess([], 0, "", "")))
