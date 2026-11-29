@@ -38,6 +38,8 @@ EVALUATION_INPUT_GRANTS = {
 }
 EVALUATION_INPUT_COLUMNS = {f"{table}.{column}" for table, columns in EVALUATION_INPUT_GRANTS.items()
                             for column in columns}
+COUNTRY_EVIDENCE_GRANTS = {"vacancy_evaluations": ("country_evidence",)}
+COUNTRY_EVIDENCE_COLUMNS = {"vacancy_evaluations.country_evidence"}
 TABLE_COLUMNS = {
     **EVALUATION_INPUT_GRANTS,
     **ENRICHMENT_GRANTS,
@@ -49,7 +51,7 @@ TABLE_COLUMNS = {
     "vacancy_evaluations": ("id", "vacancy_id", "source_item_id", "profile_id", "profile_version",
                             "vacancy_revision", "criteria_hash", "policy_version", "original_url",
                             "decision", "role_classification", "reasons", "unknowns", "preference_rank",
-                            "evaluated_at", "country_evidence_policy", "country_eligibility"),
+                            "evaluated_at", "country_evidence_policy", "country_eligibility", "country_evidence"),
     "verified_source_registry": ("platform", "region", "source_id", "status", "active"),
     "gmail_alert_cards": ("source_item_id", "advertised_direction", "direction_evidence",
                          "advertised_title", "advertised_employer", "advertised_location", "parsed_direction"),

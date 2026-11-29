@@ -225,6 +225,16 @@ class PageTest(unittest.TestCase):
         self.assertEqual({"stringValue": "ALL"}, parameters["source"])
         self.assertEqual({"stringValue": "CANDIDATES"}, parameters["status"])
 
+    def test_explicit_country_restriction_keeps_provenance_instead_of_missing_evidence_label(self):
+        item = {"evaluationState": "CURRENT", "countryEligibility": "UNKNOWN", "decision": "NEEDS_REVIEW",
+                "unknowns": ["WORK_ELIGIBILITY_UNCONFIRMED", "SALARY_UNKNOWN"],
+                "countryEvidence": "source 42, description: Explicit work-location restriction: Remote work is limited to France."}
+        explanation = page.explain_vacancy(item)
+        self.assertIn("source 42", explanation["countryEvidence"])
+        self.assertTrue(any("France" in q for q in explanation["questions"]))
+        self.assertFalse(any("Permission to work from the selected country is unconfirmed" in q for q in explanation["questions"]))
+        self.assertTrue(any("personal immigration" in q for q in explanation["questions"]))
+
     def test_filters_and_explanations_do_not_relabel_unknowns_or_history_as_current(self):
         request = event()
         request["queryStringParameters"].update(source="LINKEDIN", status="UNASSESSED")

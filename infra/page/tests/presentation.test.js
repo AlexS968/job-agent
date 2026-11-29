@@ -58,7 +58,7 @@ test("a missing refreshed posting link stays explicit and cannot invent a recomm
   const card = vm.runInContext('renderVacancy(item, "alex-de")', context);
   assert.equal(card.children[0].textContent, vacancy.title);
   assert.match(card.textContent, /Posting link is unavailable/);
-  assert.match(card.textContent, /does not establish work-country permission/);
+  assert.match(card.textContent, /not personal work authorization/);
   assert.equal(card.children.filter(c => c.tag === "a").length, 0);
 });
 
@@ -97,4 +97,15 @@ test("source report shows historical evidence and unknown assessment separately 
   assert.match(row.textContent,/historical compatible v2 evidence: 1/);
   assert.match(row.textContent,/explicit current-policy non-candidates: 2/);
   assert.match(row.textContent,/unknown or incompatible evidence: 2/);
+});
+
+
+test("LinkedIn role-location evidence is visible without enabling feedback", () => {
+  const context=app();
+  context.item={...vacancy,source:"LINKEDIN",recommended:true,evaluationId:7,
+    explanation:{...vacancy.explanation,countryEvidence:"source 42, location: Role work location: Berlin, Germany"}};
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
+  assert.match(card.textContent,/Role work-location evidence: source 42/);
+  assert.match(card.textContent,/Berlin, Germany/);
+  assert.doesNotMatch(card.textContent,/Save decision/);
 });

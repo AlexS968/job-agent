@@ -69,6 +69,25 @@ class UpgradeReaderTest(unittest.TestCase):
                 upgrade.upgrade(self.sts, self.clusters, self.rds, self.secrets,
                     "123456789012", self.cluster, self.migrator, enrichment_reader=secret)
 
+    def test_country_evidence_upgrade_is_one_column_and_preserves_read_only_boundary(self):
+        secret = "arn:aws:secretsmanager:us-east-1:123456789012:secret:synthetic-reader"
+        self.secrets.describe_secret.return_value = {"ARN": secret}
+        self.rds.execute_statement.side_effect = lambda **request: {"records": [[{"stringValue":
+            "job_agent_page_reader" if request.get("secretArn") == secret else "job_agent_migrator"}]]}
+        expected = upgrade.reader.EXPECTED_COLUMNS | upgrade.FEEDBACK_READ_COLUMNS
+        before = reader_state(expected - upgrade.reader.COUNTRY_EVIDENCE_COLUMNS)
+        after = reader_state(expected)
+        with patch.object(upgrade.reader, "inspect_role", side_effect=[before, after, after]):
+            for _ in range(2):
+                upgrade.upgrade(self.sts, self.clusters, self.rds, self.secrets,
+                    "123456789012", self.cluster, self.migrator, country_reader=secret)
+        grants = [c.kwargs["sql"] for c in self.rds.execute_statement.call_args_list if c.kwargs["sql"].startswith("GRANT")]
+        self.assertEqual(["GRANT SELECT (country_evidence) ON public.vacancy_evaluations TO job_agent_page_reader"], grants)
+        with patch.object(upgrade.reader, "inspect_role", return_value=reader_state(expected | {"source_items.raw_payload"})):
+            with self.assertRaisesRegex(RuntimeError, "unexpected SELECT"):
+                upgrade.upgrade(self.sts, self.clusters, self.rds, self.secrets,
+                    "123456789012", self.cluster, self.migrator, country_reader=secret)
+
     def test_partial_state_gets_only_additive_grants_and_can_replay(self):
         old = {"connect": True, "schemaUsage": True,
                "selectedColumns": list(upgrade.OLD_COLUMNS)}

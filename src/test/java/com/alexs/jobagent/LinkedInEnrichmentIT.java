@@ -241,7 +241,7 @@ class LinkedInEnrichmentIT {
         } finally { jdbc.execute("ALTER TABLE linkedin_enrichment_evidence DROP CONSTRAINT synthetic_reject"); }
         assertEquals(1,run().acquired());assertEquals(1,provider.submissions);
     }
-    @Test void enrichmentCreatesANewInputAndKeepsHistoricalEvaluationsAndCountryUnknown() {
+    @Test void enrichmentCreatesANewInputAndKeepsHistoricalCountryEvidence() {
         long id=observation("10001","Software Engineer",clock.instant());
         var profile=new com.alexs.jobagent.evaluation.dto.LoadedProfileDTO(
                 new com.alexs.jobagent.evaluation.dto.SearchProfileDTO("synthetic-de","v1","DE",List.of("Java"),
@@ -254,10 +254,12 @@ class LinkedInEnrichmentIT {
         evaluation.evaluate(profile,0,100,version);
         assertEquals(2,count("vacancy_evaluations"));
         assertNotEquals(before,jdbc.queryForObject("SELECT input_fingerprint FROM vacancy_evaluation_inputs WHERE vacancy_id=?",String.class,id));
-        assertEquals("UNKNOWN",jdbc.queryForObject("SELECT country_eligibility FROM vacancy_evaluations ORDER BY id DESC LIMIT 1",String.class));
+        assertEquals("UNKNOWN",jdbc.queryForObject("SELECT country_eligibility FROM vacancy_evaluations WHERE vacancy_revision=?",String.class,before));
+        assertEquals("CONFIRMED",jdbc.queryForObject("SELECT country_eligibility FROM vacancy_evaluations ORDER BY id DESC LIMIT 1",String.class));
+        assertEquals("country-linkedin-v1",jdbc.queryForObject("SELECT country_evidence_policy FROM vacancy_evaluations ORDER BY id DESC LIMIT 1",String.class));
         assertEquals("CANDIDATE",jdbc.queryForObject("SELECT decision FROM vacancy_candidate_assessments ORDER BY id DESC LIMIT 1",String.class));
         assertEquals("https://careers.example.org/apply",jdbc.queryForObject("SELECT application_url FROM vacancy_evaluation_inputs",String.class));
-        assertEquals(0,evaluation.reportShortlist(profile,20,version).totalSuitable() + evaluation.reportShortlist(profile,20,version).totalNeedsReview());
+        assertEquals(1,evaluation.reportShortlist(profile,20,version).totalSuitable() + evaluation.reportShortlist(profile,20,version).totalNeedsReview());
     }
 
     @Test void concurrentInvocationsHaveOnlyOneOwnedClaim() throws Exception {

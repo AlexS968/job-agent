@@ -181,13 +181,14 @@ VALUES (701,701,repeat('b',64),'https://www.linkedin.com/jobs/view/7001/',NULL),
 INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,
  criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,
  country_eligibility)
-VALUES (701,701,repeat('b',64),'alex-de','v1',repeat('e',64),'rules-v3','NEEDS_REVIEW',1,'PREFERRED',
+VALUES (701,701,repeat('b',64),'alex-de','v1',repeat('e',64),'rules-linkedin-location-v1','NEEDS_REVIEW',1,'PREFERRED',
  '["ROLE_PREFERRED"]','["SALARY_UNKNOWN","WORK_ELIGIBILITY_UNCONFIRMED"]','[]','https://example.test/job/701','UNKNOWN'),
- (701,701,repeat('a',64),'alex-de','v1',repeat('e',64),'rules-v3','SUITABLE',1,'PREFERRED',
+ (701,701,repeat('a',64),'alex-de','v1',repeat('e',64),'rules-linkedin-location-v1','SUITABLE',1,'PREFERRED',
  '[]','[]','[]','https://example.test/job/701','CONFIRMED'),
  (703,703,repeat('a',64),'alex-de','v1',repeat('e',64),'rules-v3','SUITABLE',1,'PREFERRED',
  '[]','[]','[]','https://example.test/job/703','CONFIRMED');
 """
+        fixture += "UPDATE vacancy_evaluations SET country_evidence_policy='country-linkedin-v1' WHERE policy_version='rules-linkedin-location-v1';"
         def query(profile="alex-de", source="ALL", status="ALL", limit=20, offset=0):
             sql = page.SQL
             for key, value in {"profile": profile, "source": source, "status": status,
@@ -597,6 +598,140 @@ WHERE v.listing_id LIKE 'cmp-%';
             self.sql("SET ROLE job_agent_page_reader; DELETE FROM vacancies;")
 
 
+    def test_linkedin_acquired_geography_matches_display_and_source_report_filters(self):
+        fixture = """
+BEGIN;
+DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN
+ CREATE ROLE job_agent_page_reader; END IF; END $$;
+TRUNCATE vacancies,source_items,employers,evaluation_profiles,gmail_alert_messages RESTART IDENTITY CASCADE;
+INSERT INTO employers(source_namespace,external_id,name) VALUES('synthetic','geography','Synthetic employer');
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT id,1,'linkedin',id::text,'Java Backend Engineer',location,repeat('a',64)
+ FROM (VALUES (9701,'Munich, Germany'),(9702,'Graz, Austria'),(9703,NULL),
+              (9704,'Remote Europe'),(9705,'Worldwide'),(9706,'Germany / Austria')) fixture(id,location);
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,created_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT id+10000,'linkedin:brightdata','synthetic-'||id,'linkedin',id::text,
+ 'https://www.linkedin.com/jobs/view/'||id||'/',now()-interval '1 day',now()-interval '1 day','{}',
+ 'linkedin-posting-content-v1','v1',repeat('a',64),repeat('a',64) FROM vacancies;
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) SELECT id,id+10000 FROM vacancies;
+INSERT INTO linkedin_enrichment_batches(id,status,snapshot_id,started_at,next_read_at)
+ VALUES('00000000-0000-0000-0000-000000009700','APPLIED','sd_synthetic_geography',now(),now());
+INSERT INTO linkedin_enrichment_work(vacancy_id,job_id,canonical_url,status)
+ SELECT id,id::text,'https://www.linkedin.com/jobs/view/'||id||'/','ACQUIRED' FROM vacancies;
+INSERT INTO linkedin_enrichment_evidence(vacancy_id,source_item_id,batch_id,acquired_at,
+ description_excerpt,description_truncated,date_precision,working_arrangement,application_availability)
+ SELECT id,id+10000,'00000000-0000-0000-0000-000000009700',now()-interval '1 day',
+ 'Java backend services',false,'UNKNOWN','UNKNOWN',false FROM vacancies;
+-- The posting omits location; its earlier same-job card supplies the displayed location.
+-- Deliberately unknown cached direction proves the acquired projection parses that field.
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,created_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(9703,'linkedin:gmail','synthetic-card','linkedin','9703',
+ 'https://www.linkedin.com/jobs/view/9703/',now()-interval '2 days',now()-interval '2 days','{}',
+ 'linkedin-alert-v1','v1',repeat('b',64),repeat('b',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(9703,9703);
+INSERT INTO gmail_alert_messages(message_id,observed_at,recognized_cards,unsupported_links,status,completed_at)
+ VALUES('synthetic-card',now()-interval '2 days',1,0,'COMPLETE',now());
+INSERT INTO gmail_alert_cards(message_id,linkedin_job_id,source_item_id,vacancy_id,outcome,
+ advertised_direction,parsed_direction,advertised_location)
+ VALUES('synthetic-card','9703',9703,9703,'UNCHANGED','UNKNOWN','UNKNOWN','Germany (Remote)');
+"""
+        def page_query(profile):
+            query = page.SQL
+            for name, value in {"profile": profile, "source": "LINKEDIN", "status": "ALL", "limit": 20, "offset": 0}.items():
+                query = query.replace(":"+name, str(value) if isinstance(value, int) else "'"+value+"'")
+            return query + ";"
+        def report(geography):
+            return (page.SOURCE_REPORT_SQL.replace(":days", "30").replace(":geography", "'"+geography+"'")
+                    .replace(":cohort_limit", "5000").replace(":employer_limit", "50")) + ";"
+        grants = ";".join(reader.GRANTS) + ";GRANT SELECT (" + ",".join(feedback.READ_COLUMNS) + ") ON review_feedback TO job_agent_page_reader;"
+        geographies = ("ALL", "GERMANY", "AUSTRIA", "REMOTE_EUROPE", "REMOTE_WORLDWIDE", "UNKNOWN")
+        mappings = page.advertised_location_sql("location")
+        mapping_query = "SELECT location, " + mappings + " FROM (VALUES " + ",".join(
+            "('"+location+"')" for location in ("Munich", "München, Germany", "Hamburg", "Graz", "Wien",
+            "Germany and Austria", "Berlin, France", "Headquarters: Germany", "Mu\u0308nchen, Germany",
+            "Österreich (Hybrid)", "O\u0308sterreich (Hybrid)")) + ") inputs(location);"
+        result = self.sql(fixture + grants + "SET LOCAL ROLE job_agent_page_reader;"
+                          + page_query("alex-de") + page_query("alex-at")
+                          + "".join(report(geography) for geography in geographies) + mapping_query + "ROLLBACK;")
+        expected = {"9701": "GERMANY", "9702": "AUSTRIA", "9703": "GERMANY",
+                    "9704": "REMOTE_EUROPE", "9705": "REMOTE_WORLDWIDE", "9706": "UNKNOWN"}
+        for offset in (0, 6):
+            rows = {row.split("|")[1]: row.split("|") for row in result[offset:offset+6]}
+            self.assertEqual(expected, {key: row[22] for key, row in rows.items()})
+            self.assertEqual("Germany (Remote)", rows["9703"][23])
+            self.assertEqual("Munich, Germany", rows["9701"][23])
+            self.assertEqual("Graz, Austria", rows["9702"][23])
+            self.assertTrue(all(row[17] == "" for row in rows.values())) # No eligibility used to infer geography.
+        for raw, expected_count in zip(result[12:18], (6, 2, 1, 1, 1, 1)):
+            report_result = json.loads(raw)
+            self.assertEqual(expected_count, report_result["total"])
+            self.assertEqual(expected_count, report_result["channels"][0]["vacancies"])
+        self.assertEqual(["GERMANY", "GERMANY", "GERMANY", "AUSTRIA", "AUSTRIA", "UNKNOWN", "UNKNOWN", "UNKNOWN",
+                          "GERMANY", "AUSTRIA", "AUSTRIA"],
+                         [row.split("|")[1] for row in result[18:]])
+
+    def test_source_scoped_country_policy_is_current_across_page_report_and_feedback_boundary(self):
+        fixture = """
+BEGIN;
+DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN
+ CREATE ROLE job_agent_page_reader; END IF; END $$;
+TRUNCATE vacancies,source_items,employers,evaluation_profiles,gmail_alert_messages RESTART IDENTITY CASCADE;
+INSERT INTO employers(source_namespace,external_id,name) VALUES('synthetic','one','Synthetic employer');
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES (910,1,'linkedin','9101','Java Backend Engineer',repeat('a',64)),
+ (911,1,'greenhouse:synthetic','9111','Java Backend Engineer',repeat('a',64));
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES
+ (910,'linkedin:gmail','synthetic','linkedin','9101','https://www.linkedin.com/jobs/view/9101/',now(),'{}','linkedin-alert-v1','v1',repeat('a',64),repeat('a',64)),
+ (911,'greenhouse:synthetic','synthetic','greenhouse:synthetic','9111','https://example.test/9111',now(),'{}','greenhouse-board-v1','v1',repeat('a',64),repeat('a',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(910,910),(911,911);
+INSERT INTO gmail_alert_messages(message_id,observed_at,recognized_cards,unsupported_links,status,completed_at)
+ VALUES('synthetic',now(),1,0,'COMPLETE',now());
+INSERT INTO gmail_alert_cards(message_id,linkedin_job_id,source_item_id,vacancy_id,outcome,advertised_direction,advertised_location)
+ VALUES('synthetic','9101',910,910,'CREATED','GERMANY','Germany (Remote)');
+INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES('alex-de','v1',repeat('d',64)),('alex-at','v1',repeat('e',64));
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ SELECT vs.vacancy_id,si.id,repeat('b',64),si.original_url FROM vacancy_sources vs JOIN source_items si ON si.id=vs.source_item_id;
+INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,
+ policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_evidence_policy,country_eligibility,country_evidence)
+ SELECT vacancy, vacancy, repeat('b',64), profile,'v1',repeat(hash,64),policy,'NEEDS_REVIEW',9,'PREFERRED','[]','[]','[]',
+ 'https://example.test/post',country_policy,eligibility,'source role location: Germany (Remote)' FROM (VALUES
+ (910,'alex-de','d','rules-v3','country-v1','CONFIRMED'),
+ (910,'alex-de','d','rules-linkedin-location-v1','country-linkedin-v1','CONFIRMED'),
+ (910,'alex-at','e','rules-linkedin-location-v1','country-linkedin-v1','UNKNOWN'),
+ (911,'alex-de','d','rules-v3','country-v1','CONFIRMED'),
+ (911,'alex-de','d','rules-linkedin-location-v1','country-linkedin-v1','CONFIRMED'))
+ fixture(vacancy,profile,hash,policy,country_policy,eligibility);
+"""
+        def page_query(profile):
+            query = page.SQL
+            for name, value in {"profile": profile, "source": "ALL", "status": "SHORTLIST", "limit": 20, "offset": 0}.items():
+                query = query.replace(":"+name, str(value) if isinstance(value, int) else "'"+value+"'")
+            return query + ";"
+        report = (page.SOURCE_REPORT_SQL.replace(":days", "30").replace(":geography", "'ALL'")
+                  .replace(":cohort_limit", "5000").replace(":employer_limit", "50"))
+        grants = ";".join(reader.GRANTS) + ";GRANT SELECT (" + ",".join(feedback.READ_COLUMNS) + ") ON review_feedback TO job_agent_page_reader;"
+        result = self.sql(fixture + grants + "SET LOCAL ROLE job_agent_page_reader;" + page_query("alex-de")
+                          + page_query("alex-at") + report + ";ROLLBACK;")
+        rows = [row.split("|") for row in result[:3]]
+        self.assertEqual(["911", "910"], [row[1] for row in rows[:2]])
+        self.assertEqual("source role location: Germany (Remote)", rows[1][37])
+        self.assertEqual("0", rows[2][24])
+        channels = {row["channel"]: row for row in json.loads(result[3])["channels"]}
+        self.assertEqual(1, channels["LINKEDIN"]["shortlistDe"])
+        self.assertEqual(0, channels["LINKEDIN"]["shortlistAt"])
+        # The feedback validation selects the correct pair but LinkedIn feedback stays disabled.
+        validation = page.INSERT_FEEDBACK_SQL
+        params = {"profile": "alex-de", "request": "00000000-0000-0000-0000-000000000910",
+                  "decision": "INTERESTED", "reason": None, "evaluation": 2, "vacancy": 910,
+                  "version": "v1", "revision": "b"*64}
+        for name, value in params.items():
+            validation = validation.replace(":"+name, "NULL" if value is None else str(value) if isinstance(value, int) else "'"+value+"'")
+        self.assertEqual(["0"], self.sql(fixture + validation + ";SELECT count(*) FROM review_feedback;ROLLBACK;"))
+
     def test_enriched_linkedin_evidence_is_current_plain_projection_under_reader(self):
         fixture = """
 BEGIN;
@@ -625,9 +760,10 @@ INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprin
  VALUES(801,801,repeat('d',64),'https://www.linkedin.com/jobs/view/80001/');
 INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,
  policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility)
- VALUES(801,801,repeat('d',64),'alex-de','v1',repeat('c',64),'rules-v3','NEEDS_REVIEW',1,'PREFERRED',
+ VALUES(801,801,repeat('d',64),'alex-de','v1',repeat('c',64),'rules-linkedin-location-v1','NEEDS_REVIEW',1,'PREFERRED',
  '[]','["WORK_ELIGIBILITY_UNCONFIRMED"]','[]','https://www.linkedin.com/jobs/view/80001/','UNKNOWN');
 """
+        fixture += "UPDATE vacancy_evaluations SET country_evidence_policy='country-linkedin-v1' WHERE policy_version='rules-linkedin-location-v1';"
         query = page.SQL
         for name, value in {"profile": "alex-de", "source": "LINKEDIN", "status": "ALL", "limit": 1, "offset": 0}.items():
             query = query.replace(":" + name, str(value) if isinstance(value, int) else "'" + value + "'")

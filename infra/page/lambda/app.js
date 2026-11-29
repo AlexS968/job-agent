@@ -83,7 +83,7 @@ function feedbackEditor(item, selectedProfile) {
       (item.feedbackEvaluationId !== item.evaluationId ? " (recorded for an earlier evaluation)" : "") :
     "No owner decision recorded.";
   section.append(heading, latest);
-  if (!config.feedbackEnabled || !item.recommended) return section;
+  if (!config.feedbackEnabled || !item.recommended || item.source === "LINKEDIN") return section;
   const choice = document.createElement("select");
   const reason = document.createElement("select");
   const button = document.createElement("button"); button.type = "button"; button.textContent = "Save decision";
@@ -210,7 +210,7 @@ function renderVacancy(item, selectedProfile) {
     REMOTE_WORLDWIDE:"Remote Worldwide", UNKNOWN:"Unknown"};
   card.append(paragraph(`Advertised geography: ${directions[item.advertisedDirection] || "Unknown"}` +
     (item.advertisedLocation || item.location ? ` (${item.advertisedLocation || item.location})` : "") +
-    ". This does not establish work-country permission."));
+    ". Advertised geography is not personal work authorization."));
   if (item.source === "LINKEDIN") {
     const states = {PENDING:"Description acquisition is pending", SUBMITTING:"Description submission is being reconciled",
       RUNNING:"Description collection is in progress", ACQUIRED:"Posting description acquired",
@@ -228,13 +228,14 @@ function renderVacancy(item, selectedProfile) {
       details.append(paragraph(date ? "Provider-reported posting age/date: " + date + " (approximate or unverified)."
         : "Posting date is unknown."));
       details.append(paragraph("Working arrangement: " + (item.workingArrangement || "UNKNOWN").toLowerCase() +
-        ". Advertised location does not establish work-country permission."));
+        ". Source location is not personal work authorization."));
       card.append(details);
     }
   }
   const explanation = item.explanation;
   card.append(paragraph("Application assessment: " + explanation.decisionLabel),
     paragraph(explanation.assessment), paragraph(explanation.relevance));
+  if (explanation.countryEvidence) card.append(paragraph("Role work-location evidence: " + explanation.countryEvidence));
   for (const text of [...explanation.exclusions, ...explanation.questions]) card.append(paragraph(text));
   card.append(paragraph(explanation.nextAction));
   if (item.applicationUrl) {

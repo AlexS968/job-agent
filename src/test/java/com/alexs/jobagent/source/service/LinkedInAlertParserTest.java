@@ -20,6 +20,8 @@ class LinkedInAlertParserTest {
     void advertisedGeographyRecognizesExplicitRemoteFormatsWithoutInferringEligibility() {
         assertEquals("GERMANY", LinkedInAlertParser.direction("Deutschland (Remote)"));
         assertEquals("AUSTRIA", LinkedInAlertParser.direction("Österreich (Remote)"));
+        assertEquals("GERMANY", LinkedInAlertParser.direction("Berlin, Germany (Hybrid)"));
+        assertEquals("AUSTRIA", LinkedInAlertParser.direction("Austria (Hybrid)"));
         assertEquals("REMOTE_EUROPE", LinkedInAlertParser.direction("Europe (Remote)"));
         assertEquals("REMOTE_EUROPE", LinkedInAlertParser.direction("Remote - Europe"));
         assertEquals("UNKNOWN", LinkedInAlertParser.direction("Belgium (Hybrid)"));
