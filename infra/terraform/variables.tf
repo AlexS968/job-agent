@@ -343,3 +343,33 @@ variable "gmail_overlap_seconds" {
     error_message = "Gmail overlap must be a whole number of seconds between 0 and 86400."
   }
 }
+
+# Bright Data acquisition is separately approved and disabled until account billing is reviewed.
+variable "enable_linkedin_enrichment" {
+  type    = bool
+  default = false
+}
+variable "brightdata_api_key_secret_arn" {
+  type    = string
+  default = null
+  validation {
+    condition     = var.brightdata_api_key_secret_arn == null ? true : can(regex("^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:", var.brightdata_api_key_secret_arn))
+    error_message = "Supply only the reviewed Secrets Manager ARN, never the API key."
+  }
+}
+variable "linkedin_enrichment_since" {
+  type    = string
+  default = null
+  validation {
+    condition     = var.linkedin_enrichment_since == null ? true : can(formatdate("YYYY-MM-DD", var.linkedin_enrichment_since))
+    error_message = "Supply an explicit UTC timestamp for new-alert enrollment."
+  }
+}
+variable "brightdata_billing_reviewed_on" {
+  type    = string
+  default = null
+  validation {
+    condition     = var.brightdata_billing_reviewed_on == null ? true : can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", var.brightdata_billing_reviewed_on))
+    error_message = "Supply the owner-reviewed account entitlement date."
+  }
+}

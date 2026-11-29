@@ -61,3 +61,40 @@ test("a missing refreshed posting link stays explicit and cannot invent a recomm
   assert.match(card.textContent, /does not establish work-country permission/);
   assert.equal(card.children.filter(c => c.tag === "a").length, 0);
 });
+
+
+test("budget notice is owner-readable, distinct from live balance, and rendering never requests payment", () => {
+  const context=app();
+  context.status={pending:12,oldestPendingAt:"2026-11-20T10:00:00Z",heldRecords:30,
+    checkpoint:{providerConfirmedLeft:4993,confirmedAt:"2026-11-28T10:00:00Z"},
+    notices:[{reason:"BUDGET_EXHAUSTED"}]};
+  const section=vm.runInContext("renderEnrichmentStatus(status)",context);
+  assert.match(section.textContent,/waiting: 12/);
+  assert.match(section.textContent,/2026-11-20/);
+  assert.match(section.textContent,/explicitly approve a bounded paid allowance/);
+  assert.match(section.textContent,/not a live balance/);
+  assert.doesNotMatch(section.textContent,/BUDGET_EXHAUSTED|payment method|Bearer/);
+  const again=vm.runInContext("renderEnrichmentStatus(status)",context);
+  assert.equal(section.textContent,again.textContent);
+  assert.equal(section.children.length,again.children.length);
+});
+
+test("summary fallback is labeled rather than advertised as the full posting", () => {
+  const context=app();
+  context.item={...vacancy,source:"LINKEDIN",descriptionExcerpt:"Java backend summary",descriptionSource:"SUMMARY_FALLBACK",
+    acquisitionStatus:"ACQUIRED",acquiredAt:"2026-11-28T12:00:00Z",datePrecision:"UNKNOWN"};
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
+  assert.match(card.textContent,/full description unavailable/);
+  assert.match(card.textContent,/Posting date is unknown/);
+  assert.doesNotMatch(card.textContent,/<script>/);
+});
+
+test("source report shows historical evidence and unknown assessment separately from explicit rejection", () => {
+  const context=app();
+  context.entry={vacancies:7,candidates:2,shortlistDe:0,shortlistAt:0,channelOnly:7,
+    candidateV3:1,candidateLegacyV2:1,candidateReview:1,notCandidate:2,candidateUnknown:2};
+  const row=vm.runInContext('reportRow(entry,"LinkedIn")',context);
+  assert.match(row.textContent,/historical compatible v2 evidence: 1/);
+  assert.match(row.textContent,/explicit current-policy non-candidates: 2/);
+  assert.match(row.textContent,/unknown or incompatible evidence: 2/);
+});

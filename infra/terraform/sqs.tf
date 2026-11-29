@@ -284,13 +284,20 @@ resource "aws_iam_role_policy" "batch_execution" {
         Effect = "Allow", Action = ["secretsmanager:GetSecretValue"]
         Resource = concat([var.app_db_secret_arn, var.evaluation_profile_secret_arn,
           var.scheduled_de_profile_secret_arn, var.scheduled_at_profile_secret_arn, var.gmail_modify_secret_arn],
-        var.enable_source_discovery ? [var.tavily_api_key_secret_arn] : [])
+          var.enable_source_discovery ? [var.tavily_api_key_secret_arn] : [],
+        var.enable_linkedin_enrichment ? [var.brightdata_api_key_secret_arn] : [])
       }
     ]
   })
 }
 
 resource "aws_ecs_task_definition" "batch_pipeline" {
+  lifecycle {
+    precondition {
+      condition     = !var.enable_linkedin_enrichment || (var.enable_scheduled_batch && var.brightdata_api_key_secret_arn != null && var.linkedin_enrichment_since != null && var.brightdata_billing_reviewed_on != null)
+      error_message = "Enrichment requires scheduled batch, the private API-key secret ARN, a since instant and billing review date."
+    }
+  }
   count                    = var.enable_batch_pipeline ? 1 : 0
   family                   = "${var.name_prefix}-batch-pipeline"
   network_mode             = "awsvpc"
@@ -315,6 +322,9 @@ resource "aws_ecs_task_definition" "batch_pipeline" {
       { name = "JOBAGENT_SQS_QUEUEURL", value = aws_sqs_queue.vacancy[0].id }
       ], var.enable_scheduled_batch ? [
       { name = "JOBAGENT_SCHEDULED_ENABLED", value = "true" },
+      { name = "JOBAGENT_LINKEDIN_ENRICHMENT_ENABLED", value = tostring(var.enable_linkedin_enrichment) },
+      { name = "JOBAGENT_LINKEDIN_ENRICHMENT_SINCE", value = coalesce(var.linkedin_enrichment_since, "disabled") },
+      { name = "JOBAGENT_LINKEDIN_ENRICHMENT_BILLING_REVIEWED_ON", value = coalesce(var.brightdata_billing_reviewed_on, "disabled") },
       { name = "JOBAGENT_GMAIL_CUTOVER", value = "true" },
       { name = "JOBAGENT_GMAIL_OVERLAP_SECONDS", value = tostring(var.gmail_overlap_seconds) },
       { name = "JOBAGENT_DISCOVERY_ENABLED", value = tostring(var.enable_source_discovery) },
@@ -329,6 +339,8 @@ resource "aws_ecs_task_definition" "batch_pipeline" {
       { name = "JOBAGENT_GMAIL_OAUTH_JSON", valueFrom = var.gmail_modify_secret_arn }
       ] : [], var.enable_source_discovery ? [
       { name = "TAVILY_API_KEY", valueFrom = var.tavily_api_key_secret_arn }
+      ] : [], var.enable_linkedin_enrichment ? [
+      { name = "BRIGHTDATA_API_TOKEN", valueFrom = "${var.brightdata_api_key_secret_arn}:api_key::" }
     ] : [])
     logConfiguration = local.log_configuration
     stopTimeout      = 120

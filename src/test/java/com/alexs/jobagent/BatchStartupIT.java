@@ -39,7 +39,7 @@ class BatchStartupIT {
                  var statement = connection.createStatement();
                  var rows = statement.executeQuery("SELECT COUNT(*) FROM flyway_schema_history WHERE success")) {
                 assertTrue(rows.next());
-                assertEquals(29, rows.getInt(1));
+                assertEquals(30, rows.getInt(1));
             }
         }
     }
@@ -473,7 +473,7 @@ class BatchStartupIT {
             Result shortlist = run(postgres.getJdbcUrl(), postgres.getUsername(), PASSWORD,
                     "--mode=shortlist", "--profile-file=" + profile, "--limit=5");
             assertEquals(0, shortlist.exitCode(), shortlist.output());
-            assertTrue(shortlist.output().contains("Shortlist: policy=rules-v2, suitable=0, needs_review=1"),
+            assertTrue(shortlist.output().contains("Shortlist: policy=rules-v3, suitable=0, needs_review=1"),
                     shortlist.output());
             assertTrue(shortlist.output().contains("https://jobs.example.org/roles/role-001"), shortlist.output());
             assertTrue(shortlist.output().contains("WORK_ELIGIBILITY_UNCONFIRMED"), shortlist.output());

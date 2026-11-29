@@ -129,7 +129,7 @@ class SqsEvaluationIT {
         when(gmail.runUntil(org.mockito.ArgumentMatchers.any())).thenReturn(
                 new GmailCutoverService.Result(true, false, false, 0, 0, 0, 0));
         var repository = new ScheduledBatchRepository(jdbc);
-        var scheduled = new ScheduledBatchService(repository, pipeline, evaluations, gmail, clock);
+        var scheduled = new ScheduledBatchService(repository, pipeline, evaluations, gmail, clock, mock(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class));
 
         scheduled.run(List.of(scheduledProfile("DE"), scheduledProfile("AT")));
 
@@ -170,7 +170,7 @@ class SqsEvaluationIT {
         assertTrue(jdbc.queryForObject("SELECT reasons::text FROM vacancy_evaluations", String.class).contains("ROLE"));
         var effect = consumer.status(eventId(), profile);
         assertEquals("EVALUATED", effect.outcome());
-        assertEquals("rules-v2", effect.evaluation().policyVersion());
+        assertEquals("rules-v3", effect.evaluation().policyVersion());
         assertEquals(profile.criteriaHash(), effect.evaluation().criteriaHash());
         assertFalse(effect.evaluation().reasons().isEmpty());
         queue.body = queue.sent;

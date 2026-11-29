@@ -15,4 +15,8 @@ public class SourceEvidenceService {
     public SourceEvidenceDTO latestForVacancy(long vacancyId) {
         return repository.latestForVacancy(vacancyId);
     }
+    public String acquiredApplicationUrl(long sourceId) {
+        return repository.acquiredApplicationUrl(sourceId);
+    }
+
 }

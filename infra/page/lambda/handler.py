@@ -39,7 +39,7 @@ JOIN LATERAL (
   SELECT si.id AS source_item_id, si.listing_id
   FROM vacancy_sources vs JOIN source_items si ON si.id = vs.source_item_id
   WHERE vs.vacancy_id = v.id AND si.source_namespace = 'linkedin:gmail'
-    AND si.input_version = 'linkedin-alert-v1'
+    AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1')
   ORDER BY si.fetched_at DESC, si.id DESC LIMIT 1
 ) si ON TRUE
 JOIN gmail_alert_cards card ON card.source_item_id = si.source_item_id
@@ -57,7 +57,7 @@ LEFT JOIN LATERAL (
   WHERE e.vacancy_id = v.id AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision)
-    AND e.profile_id = :profile AND e.policy_version = 'rules-v2'
+    AND e.profile_id = :profile AND e.policy_version = 'rules-v3'
     AND e.country_evidence_policy = 'country-v1'
     AND e.criteria_hash = (SELECT criteria_hash FROM evaluation_profiles WHERE profile_id = :profile
       ORDER BY first_seen_at DESC, profile_version DESC LIMIT 1)
@@ -102,7 +102,7 @@ def current_shortlist_ctes(profile_filter, for_source_report=False):
   JOIN vacancies v ON v.id = e.vacancy_id
   JOIN employers em ON em.id = v.employer_id
   JOIN source_items si ON si.id = e.source_item_id
-  WHERE e.policy_version = 'rules-v2'
+  WHERE e.policy_version = 'rules-v3'
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
@@ -113,7 +113,7 @@ def current_shortlist_ctes(profile_filter, for_source_report=False):
     AND e.role_classification IN ('PREFERRED', 'RESERVE')
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
-      OR (v.source_namespace = 'linkedin' AND si.input_version = 'linkedin-alert-v1')
+      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
       OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1'))
 )
 """
@@ -133,8 +133,15 @@ WITH profile AS (
               WHEN v.source_namespace = 'himalayas' THEN 'HIMALAYAS' ELSE 'CAREER_BOARDS' END AS channel,
          e.id, e.decision, e.role_classification, e.reasons, e.unknowns, e.profile_version,
          e.vacancy_revision, e.country_eligibility, candidate.decision AS candidate_decision,
-         card.advertised_employer, card.advertised_title, card.advertised_location,
-         CASE WHEN v.source_namespace = 'linkedin' THEN coalesce(card.parsed_direction, card.advertised_direction, 'UNKNOWN')
+         coalesce(enrichment.company_name, card.advertised_employer) AS advertised_employer,
+         CASE WHEN enrichment.vacancy_id IS NOT NULL THEN v.title ELSE card.advertised_title END AS advertised_title,
+         CASE WHEN enrichment.vacancy_id IS NOT NULL THEN v.location ELSE card.advertised_location END AS advertised_location,
+         work.status AS acquisition_status, work.reason AS acquisition_reason,
+         enrichment.description_excerpt, enrichment.description_truncated, enrichment.posted_date_reported,
+         enrichment.posted_relative, enrichment.date_precision, enrichment.working_arrangement,
+         enrichment.availability_status, enrichment.acquired_at, enrichment.description_source,
+         CASE WHEN enrichment.vacancy_id IS NOT NULL THEN {advertised_location_sql('v.location')}
+              WHEN v.source_namespace = 'linkedin' THEN coalesce(card.parsed_direction, card.advertised_direction, 'UNKNOWN')
               ELSE {advertised_location_sql('v.location')} END AS advertised_direction,
          f.id AS feedback_id, f.owner_decision, f.owner_reason, f.evaluation_id AS feedback_evaluation_id,
          CASE WHEN i.vacancy_id IS NULL THEN 'INPUT_REFRESH_REQUIRED'
@@ -154,12 +161,14 @@ WITH profile AS (
            e.vacancy_revision, e.country_eligibility FROM vacancy_evaluations e JOIN profile p
       ON p.profile_version = e.profile_version AND p.criteria_hash = e.criteria_hash
     WHERE e.vacancy_id = v.id AND e.source_item_id = si.id AND e.vacancy_revision = i.input_fingerprint
-      AND e.profile_id = :profile AND e.policy_version = 'rules-v2'
+      AND e.profile_id = :profile AND e.policy_version = 'rules-v3'
       AND e.country_evidence_policy = 'country-v1'
     ORDER BY e.evaluated_at DESC, e.id DESC LIMIT 1
   ) e ON TRUE
+  LEFT JOIN linkedin_enrichment_work work ON work.vacancy_id = v.id
+  LEFT JOIN linkedin_enrichment_evidence enrichment ON enrichment.vacancy_id = v.id AND enrichment.source_item_id = si.id
   LEFT JOIN vacancy_candidate_assessments candidate ON candidate.source_item_id = si.id
-    AND candidate.policy_version = 'java-backend-candidate-v2'
+    AND candidate.policy_version = 'java-backend-candidate-v3'
   LEFT JOIN LATERAL (
     SELECT card.advertised_employer, card.advertised_title, card.advertised_location,
            card.parsed_direction, card.advertised_direction FROM vacancy_sources vs JOIN source_items observation ON observation.id = vs.source_item_id
@@ -170,7 +179,7 @@ WITH profile AS (
     SELECT id, owner_decision, owner_reason, evaluation_id FROM review_feedback
     WHERE vacancy_id = v.id AND profile_id = :profile ORDER BY id DESC LIMIT 1
   ) f ON TRUE
-  WHERE ((v.source_namespace = 'linkedin' AND si.input_version = 'linkedin-alert-v1')
+  WHERE ((v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
      OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1')
      OR (v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
      OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1'))
@@ -198,7 +207,10 @@ SELECT entries.id, entries.vacancy_id,
        entries.feedback_id, entries.owner_decision, entries.owner_reason, entries.feedback_evaluation_id,
        entries.channel, entries.evaluation_state, entries.country_eligibility, entries.candidate_decision,
        entries.recommended, entries.application_url, entries.location, entries.advertised_direction,
-       entries.advertised_location, totals.total
+       entries.advertised_location, totals.total, entries.acquisition_status, entries.acquisition_reason,
+       entries.description_excerpt, entries.description_truncated, entries.posted_date_reported, entries.posted_relative,
+       entries.date_precision, entries.working_arrangement, entries.availability_status, entries.acquired_at::text, entries.description_source,
+       (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget
 FROM (SELECT count(*) AS total FROM filtered) totals
 LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY vacancy_id DESC LIMIT :limit OFFSET :offset) entries ON TRUE
 """
@@ -226,7 +238,7 @@ WITH current_profile AS (
       AND cs.source_item_id = e.source_item_id AND cs.source_rank = 1
   JOIN vacancies v ON v.id = e.vacancy_id
   JOIN source_items si ON si.id = e.source_item_id
-  WHERE e.policy_version = 'rules-v2'
+  WHERE e.policy_version = 'rules-v3'
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
@@ -237,7 +249,7 @@ WITH current_profile AS (
     AND e.role_classification IN ('PREFERRED', 'RESERVE')
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
-      OR (v.source_namespace = 'linkedin' AND si.input_version = 'linkedin-alert-v1')
+      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
       OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1'))
 )
 """
@@ -298,7 +310,7 @@ WITH active_sources AS (
   JOIN vacancy_evaluations e ON e.vacancy_id = cs.vacancy_id AND e.source_item_id = cs.source_item_id
   JOIN profiles p ON p.profile_id = e.profile_id AND p.profile_version = e.profile_version
                  AND p.criteria_hash = e.criteria_hash
-  WHERE cs.rank = 1 AND e.policy_version = 'rules-v2'
+  WHERE cs.rank = 1 AND e.policy_version = 'rules-v3'
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
@@ -379,7 +391,7 @@ WITH active_sources AS (
   JOIN source_items si ON si.id = e.source_item_id
   JOIN active_sources a ON a.namespace = si.source_namespace
   JOIN vacancies v ON v.id = e.vacancy_id
-  WHERE e.profile_id = :profile AND e.policy_version = 'rules-v2'
+  WHERE e.profile_id = :profile AND e.policy_version = 'rules-v3'
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
@@ -387,7 +399,7 @@ WITH active_sources AS (
     AND e.country_evidence_policy = 'country-v1'
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
-      OR (v.source_namespace = 'linkedin' AND si.input_version = 'linkedin-alert-v1')
+      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
       OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1'))
   ORDER BY e.vacancy_id, e.evaluated_at DESC, e.id DESC
 ), classified AS (
@@ -428,7 +440,7 @@ WITH active_sources AS (
   JOIN source_items si ON si.id = e.source_item_id
   JOIN active_sources a ON a.namespace = si.source_namespace
   JOIN vacancies v ON v.id = e.vacancy_id
-  WHERE e.profile_id = :profile AND e.policy_version = 'rules-v2'
+  WHERE e.profile_id = :profile AND e.policy_version = 'rules-v3'
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
@@ -436,7 +448,7 @@ WITH active_sources AS (
     AND e.country_evidence_policy = 'country-v1'
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
-      OR (v.source_namespace = 'linkedin' AND si.input_version = 'linkedin-alert-v1')
+      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
       OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1'))
 ), matched_versions AS (
   SELECT newer.id AS newer_id, older.id AS older_id,
@@ -551,6 +563,7 @@ REPORT_SOURCE_NAMESPACES = """
 ), source_namespaces AS (
   SELECT 'linkedin:gmail' AS namespace, 'linkedin-alert-v1' AS input_version, 'LINKEDIN' AS channel,
          NULL::text AS employer_name
+  UNION ALL SELECT 'linkedin:brightdata', 'linkedin-posting-content-v1', 'LINKEDIN', NULL
   UNION ALL SELECT 'himalayas', 'himalayas-search-v1', 'HIMALAYAS', NULL
   UNION ALL SELECT namespace,
                    CASE WHEN platform = 'GREENHOUSE' THEN 'greenhouse-board-v1' ELSE 'lever-postings-v1' END,
@@ -560,6 +573,8 @@ REPORT_SOURCE_NAMESPACES = """
 
 ADVERTISED_DIRECTION_SQL = """
 CASE
+  WHEN c.namespace = 'linkedin:brightdata' AND c.content_digest = v.content_digest THEN
+    """ + advertised_location_sql("v.location") + """
   WHEN c.channel = 'LINKEDIN' THEN coalesce(card.parsed_direction, card.advertised_direction)
   WHEN c.namespace = v.source_namespace AND c.content_digest = v.content_digest THEN
     """ + advertised_location_sql("v.location") + """
@@ -595,12 +610,18 @@ WITH report_period AS (
   FROM recent_observations r JOIN first_channels f USING (vacancy_id, channel)
   ORDER BY r.vacancy_id, r.namespace, r.fetched_at DESC, r.source_item_id DESC
 ), evidence AS (
-  SELECT c.*, a.decision = 'CANDIDATE' AS candidate,
+  SELECT c.*, a.decision = 'CANDIDATE' AS candidate, a.policy_version AS assessment_version,
+         a.decision AS assessment_decision,
+         (a.policy_version = 'java-backend-candidate-v3' OR a.decision IN ('CANDIDATE','REVIEW')) AS assessment_compatible,
     """ + ADVERTISED_DIRECTION_SQL + """ AS advertised
   FROM cohort c JOIN vacancies v ON v.id = c.vacancy_id
   LEFT JOIN gmail_alert_cards card ON card.source_item_id = c.source_item_id AND c.channel = 'LINKEDIN'
-  LEFT JOIN vacancy_candidate_assessments a ON a.source_item_id = c.source_item_id
-                    AND a.policy_version = 'java-backend-candidate-v2'
+  LEFT JOIN LATERAL (
+    SELECT a.policy_version, a.decision FROM vacancy_candidate_assessments a
+    WHERE a.source_item_id = c.source_item_id
+      AND a.policy_version IN ('java-backend-candidate-v3','java-backend-candidate-v2')
+    ORDER BY CASE WHEN a.policy_version = 'java-backend-candidate-v3' THEN 0 ELSE 1 END LIMIT 1
+  ) a ON TRUE
 ), geography AS (
   SELECT vacancy_id, CASE WHEN count(DISTINCT advertised) FILTER (WHERE advertised <> 'UNKNOWN') = 1
        THEN min(advertised) FILTER (WHERE advertised <> 'UNKNOWN') ELSE 'UNKNOWN' END AS advertised
@@ -616,16 +637,32 @@ WITH report_period AS (
   SELECT e.vacancy_id, bool_or(e.profile_id = 'alex-de') AS de, bool_or(e.profile_id = 'alex-at') AS at
   FROM current_evaluation e JOIN membership m USING (vacancy_id)
   WHERE e.evaluation_rank = 1 GROUP BY e.vacancy_id
+), assessment_scopes AS (
+  SELECT e.*, scope.namespace AS grouping_namespace, scope.employer_name AS grouping_employer
+  FROM selected e CROSS JOIN LATERAL (
+    SELECT NULL::text AS namespace,NULL::text AS employer_name
+    UNION ALL SELECT e.namespace,e.employer_name WHERE e.channel='CAREER_BOARDS'
+  ) scope
+), vacancy_assessments AS (
+  SELECT channel,grouping_namespace AS namespace,grouping_employer AS employer_name,vacancy_id,
+    bool_or(candidate) AS candidate,
+    bool_or(candidate AND assessment_version='java-backend-candidate-v3') AS v3_candidate,
+    bool_or(assessment_compatible AND assessment_decision='REVIEW') AS review,
+    bool_or(assessment_compatible AND assessment_decision='NOT_CANDIDATE') AS not_candidate
+  FROM assessment_scopes GROUP BY channel,grouping_namespace,grouping_employer,vacancy_id
 ), counts AS (
-  SELECT e.channel, e.namespace, e.employer_name,
-         count(DISTINCT e.vacancy_id) AS vacancies,
-         count(DISTINCT e.vacancy_id) FILTER (WHERE e.candidate) AS candidates,
-         count(DISTINCT e.vacancy_id) FILTER (WHERE s.de) AS "shortlistDe",
-         count(DISTINCT e.vacancy_id) FILTER (WHERE s.at) AS "shortlistAt",
-         count(DISTINCT e.vacancy_id) FILTER (WHERE m.channels = 1) AS "channelOnly"
-  FROM selected e JOIN membership m USING (vacancy_id)
-  LEFT JOIN shortlist s USING (vacancy_id)
-  GROUP BY GROUPING SETS ((e.channel), (e.channel, e.namespace, e.employer_name))
+  SELECT e.channel,e.namespace,e.employer_name,count(*) AS vacancies,
+    count(*) FILTER (WHERE e.candidate) AS candidates,
+    count(*) FILTER (WHERE e.candidate AND coalesce(e.v3_candidate,false)) AS "candidateV3",
+    count(*) FILTER (WHERE e.candidate AND NOT coalesce(e.v3_candidate,false)) AS "candidateLegacyV2",
+    count(*) FILTER (WHERE NOT coalesce(e.candidate,false) AND e.review) AS "candidateReview",
+    count(*) FILTER (WHERE NOT coalesce(e.candidate,false) AND NOT coalesce(e.review,false) AND e.not_candidate) AS "notCandidate",
+    count(*) FILTER (WHERE NOT coalesce(e.candidate,false) AND NOT coalesce(e.review,false)
+                    AND NOT coalesce(e.not_candidate,false)) AS "candidateUnknown",
+    count(*) FILTER (WHERE s.de) AS "shortlistDe",count(*) FILTER (WHERE s.at) AS "shortlistAt",
+    count(*) FILTER (WHERE m.channels=1) AS "channelOnly"
+  FROM vacancy_assessments e JOIN membership m USING(vacancy_id)
+  LEFT JOIN shortlist s USING(vacancy_id) GROUP BY e.channel,e.namespace,e.employer_name
 ), employer_rows AS (
   SELECT * FROM counts WHERE channel = 'CAREER_BOARDS' AND namespace IS NOT NULL
   ORDER BY employer_name, namespace LIMIT :employer_limit
@@ -634,6 +671,9 @@ SELECT jsonb_build_object(
   'total', (SELECT count(*) FROM membership),
   'overlap', (SELECT count(*) FROM membership WHERE channels > 1),
   'asOf', (SELECT as_of FROM report_period),
+  'assessmentVersions', (SELECT coalesce(json_agg(v),'[]') FROM (SELECT channel,assessment_version AS version,
+      assessment_decision AS decision,count(DISTINCT source_item_id) AS observations
+      FROM selected GROUP BY channel,assessment_version,assessment_decision) v),
   'cohortExceeded', (SELECT count(*) > :cohort_limit FROM recent_observations),
   'employersTruncated', (SELECT count(*) > :employer_limit FROM counts
                         WHERE channel = 'CAREER_BOARDS' AND namespace IS NOT NULL),
@@ -781,7 +821,9 @@ def decode_row(row):
     if item["url"] and not safe_link(item["url"]):
         return None
     extras = ("source", "evaluationState", "countryEligibility", "candidateDecision", "recommended",
-              "applicationUrl", "location", "advertisedDirection", "advertisedLocation", "total")
+              "applicationUrl", "location", "advertisedDirection", "advertisedLocation", "total", "acquisitionStatus", "acquisitionReason",
+              "descriptionExcerpt", "descriptionTruncated", "postedDateReported", "postedRelative",
+              "datePrecision", "workingArrangement", "availabilityStatus", "acquiredAt", "descriptionSource")
     item.update(zip(extras, values[15:]))
     item["applicationUrl"] = safe_link(item.get("applicationUrl"))
     item["explanation"] = explain_vacancy(item)
@@ -881,7 +923,8 @@ def read_source_report(event, client):
         report = json.loads(cell_value(result["records"][0][0]))
         if report.pop("cohortExceeded"):
             return response(422, {"error": "The period exceeds the source report capacity."})
-        counts = ("vacancies", "candidates", "shortlistDe", "shortlistAt", "channelOnly")
+        counts = ("vacancies", "candidates", "shortlistDe", "shortlistAt", "channelOnly", "candidateV3",
+                  "candidateLegacyV2", "candidateReview", "notCandidate", "candidateUnknown")
         rows = {item["channel"]: item for item in report["channels"]}
         report["channels"] = [
             {"channel": channel, "label": label, **{key: rows.get(channel, {}).get(key, 0) for key in counts}}
@@ -947,9 +990,17 @@ def read_page(event, client):
                         {"name": "offset", "value": {"longValue": offset}}])
         records = result.get("records", [])
         items = [item for row in records if (item := decode_row(row))]
-        total = cell_value(records[0][-1]) if records and len(records[0]) >= 25 else len(items)
+        total = cell_value(records[0][24]) if records and len(records[0]) >= 25 else len(items)
         body = {"profile": profile, "source": source, "status": status, "total": total, "items": items[:limit],
-                "nextOffset": offset + limit if len(items) > limit else None}
+                "nextOffset": offset + limit if len(items) > limit else None,
+                "enrichment": json.loads(cell_value(records[0][36])) if records and len(records[0]) > 36 else {}}
+        # Keep full excerpts bounded without dropping vacancies or changing pagination counts.
+        if len(json.dumps(body).encode("utf-8")) > MAX_BODY:
+            for item in body["items"]:
+                excerpt = item.get("descriptionExcerpt")
+                if excerpt and len(excerpt) > 600:
+                    item["descriptionExcerpt"] = excerpt[:600]
+                    item["descriptionTruncated"] = True
         if len(json.dumps(body).encode("utf-8")) > MAX_BODY:
             return response(502, {"error": "Page is too large; choose fewer entries"})
         return response(200, body)
@@ -1032,7 +1083,7 @@ def read_yield(event, client):
                 row[key] = json.loads(row[key] or "{}")
             rows.append(row)
         body = {"window": "All stored observations; current active sources and latest selected profile version",
-                "policyVersion": "rules-v2", "countryEvidencePolicy": "country-v1",
+                "policyVersion": "rules-v3", "countryEvidencePolicy": "country-v1",
                 "rows": rows, "nextOffset": offset + limit if len(records) > limit else None}
         if len(json.dumps(body).encode("utf-8")) > MAX_BODY:
             return response(502, {"error": "Diagnostic page is too large"})
@@ -1065,7 +1116,7 @@ def read_quality(event, client):
         body["examples"] = [example for example in body["examples"] if
                             (url := urlsplit(example["url"] or "")).scheme == "https"
                             and url.hostname and not url.username and not url.password]
-        body["policyVersion"] = "rules-v2"
+        body["policyVersion"] = "rules-v3"
         body["countryEvidencePolicy"] = "country-v1"
         comparison = {key: body[key] for key in ("previousVersion", "comparisonSample",
                       "currentEvaluated", "previousEvaluated", "matchedVacancies", "pairedFeedback")}

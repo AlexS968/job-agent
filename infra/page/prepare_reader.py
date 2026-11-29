@@ -24,6 +24,14 @@ SOURCE_REPORT_GRANTS = {
     "vacancies": ("location",),
     "verified_source_registry": ("employer_name",),
 }
+ENRICHMENT_GRANTS = {
+    "linkedin_enrichment_owner_status": ("status",),
+    "linkedin_enrichment_work": ("vacancy_id", "status", "reason"),
+    "linkedin_enrichment_evidence": ("vacancy_id", "source_item_id", "company_name", "description_excerpt",
+        "description_truncated", "posted_date_reported", "posted_relative", "date_precision",
+        "working_arrangement", "availability_status", "acquired_at", "description_source"),
+}
+ENRICHMENT_COLUMNS = {f"{table}.{column}" for table, columns in ENRICHMENT_GRANTS.items() for column in columns}
 EVALUATION_INPUT_GRANTS = {
     "vacancy_evaluation_inputs": ("vacancy_id", "source_item_id", "input_fingerprint", "original_url",
                                   "application_url", "expires_at"),
@@ -32,6 +40,7 @@ EVALUATION_INPUT_COLUMNS = {f"{table}.{column}" for table, columns in EVALUATION
                             for column in columns}
 TABLE_COLUMNS = {
     **EVALUATION_INPUT_GRANTS,
+    **ENRICHMENT_GRANTS,
     "source_items": ("id", "source_namespace", "listing_id", "content_digest", "input_version", "fetched_at"),
     "vacancy_sources": ("vacancy_id", "source_item_id"),
     "vacancies": ("id", "employer_id", "source_namespace", "title", "content_digest"),
@@ -99,7 +108,7 @@ SELECT json_build_object(
 """
 OWNER_SQL = ("SELECT coalesce(json_agg(c.relname ORDER BY c.relname), '[]'::json)::text "
              "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-             "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') "
+             "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v') "
              "AND pg_get_userbyid(c.relowner) = 'job_agent_migrator' "
              "AND c.relname IN (" + ", ".join(f"'{table}'" for table in TABLE_COLUMNS) + ")")
 

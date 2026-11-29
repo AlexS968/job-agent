@@ -154,6 +154,9 @@ async function load() {
     if (selectedProfile !== profile || requestedOffset !== offset ||
         selectedSource !== document.querySelector("#vacancy-source").value ||
         selectedStatus !== document.querySelector("#vacancy-status").value) return;
+    const enrichment = document.querySelector("#enrichment-status");
+    enrichment.replaceChildren(renderEnrichmentStatus(page.enrichment || {}));
+    enrichment.hidden = !token;
     if (requestedOffset === 0) items.replaceChildren();
     for (const item of page.items) items.append(renderVacancy(item, selectedProfile));
     const scope = document.querySelector("#vacancy-status").selectedOptions[0].textContent;
@@ -172,6 +175,24 @@ async function load() {
 function paragraph(text) {
   const node = document.createElement("p"); node.textContent = text; return node;
 }
+function renderEnrichmentStatus(status) {
+  const section = document.createElement("div");
+  if (typeof status.pending !== "number") return section;
+  section.append(paragraph(`LinkedIn descriptions waiting: ${status.pending}.` +
+    (status.oldestPendingAt ? ` Oldest pending observation: ${status.oldestPendingAt}.` : "")));
+  const messages = {
+    CHECKPOINT_REQUIRED: "Description acquisition is paused: the owner must record a confirmed provider budget checkpoint.",
+    CHECKPOINT_EXPIRED: "Description acquisition is paused: refresh the checkpoint; it expired or has too little validity left for another collection.",
+    UNACCOUNTED_USAGE: "Description acquisition is paused: reconcile other account use before recording a new checkpoint.",
+    ACCOUNTING_MISMATCH: "Description acquisition is paused: provider accounting exceeded a reservation; review the discrepancy.",
+    BUDGET_EXHAUSTED: "The confirmed description budget is reserved or exhausted. Review provider usage, refresh the checkpoint, or explicitly approve a bounded paid allowance."
+  };
+  for (const notice of status.notices || []) section.append(paragraph(messages[notice.reason] || "Description budget needs operator review."));
+  if (status.checkpoint) section.append(paragraph(`Provider-confirmed free credits: ${status.checkpoint.providerConfirmedLeft}, as of ${status.checkpoint.confirmedAt}. ` +
+    `This is not a live balance. Unreconciled local record reservations: ${status.heldRecords ?? 0}. Gmail and other sources continue.`));
+  return section;
+}
+
 function renderVacancy(item, selectedProfile) {
   const card = document.createElement("article");
   const heading = document.createElement("h3");
@@ -190,6 +211,27 @@ function renderVacancy(item, selectedProfile) {
   card.append(paragraph(`Advertised geography: ${directions[item.advertisedDirection] || "Unknown"}` +
     (item.advertisedLocation || item.location ? ` (${item.advertisedLocation || item.location})` : "") +
     ". This does not establish work-country permission."));
+  if (item.source === "LINKEDIN") {
+    const states = {PENDING:"Description acquisition is pending", SUBMITTING:"Description submission is being reconciled",
+      RUNNING:"Description collection is in progress", ACQUIRED:"Posting description acquired",
+      UNAVAILABLE:"The provider could not supply this posting; closure is not established",
+      RETRYABLE_FAILURE:"Description retrieval is deferred", EXHAUSTED:"Description request limit reached",
+      UNCERTAIN:"Submission outcome needs operator review", REVIEW:"Description acquisition needs operator review",
+      SKIPPED:"Explicit non-engineering profession; description acquisition skipped"};
+    card.append(paragraph(states[item.acquisitionStatus] || "No description acquisition is recorded for this observation."));
+    if (item.descriptionExcerpt) {
+      const details = document.createElement("details"), summary = document.createElement("summary");
+      summary.textContent = item.descriptionSource === "SUMMARY_FALLBACK" ? "Source summary (full description unavailable)" : "Provider description (completeness unverified)"; details.append(summary, paragraph(item.descriptionExcerpt));
+      if (item.descriptionTruncated) details.append(paragraph("Excerpt only; inspect the original posting for the full text."));
+      details.append(paragraph("Acquired: " + item.acquiredAt + ". Provider availability is unverified; this does not establish closure."));
+      const date = item.postedRelative || item.postedDateReported;
+      details.append(paragraph(date ? "Provider-reported posting age/date: " + date + " (approximate or unverified)."
+        : "Posting date is unknown."));
+      details.append(paragraph("Working arrangement: " + (item.workingArrangement || "UNKNOWN").toLowerCase() +
+        ". Advertised location does not establish work-country permission."));
+      card.append(details);
+    }
+  }
   const explanation = item.explanation;
   card.append(paragraph("Application assessment: " + explanation.decisionLabel),
     paragraph(explanation.assessment), paragraph(explanation.relevance));
@@ -345,7 +387,11 @@ function reportRow(entry, label) {
   row.append(heading);
   for (const key of ["vacancies", "candidates", "shortlistDe", "shortlistAt", "channelOnly"]) {
     const cell = document.createElement("td");
-    cell.textContent = entry[key];
+    cell.textContent = entry[key] ?? 0;
+    if (key === "candidates") {
+      cell.append(paragraph(`Current-policy evidence: ${entry.candidateV3 ?? 0}; historical compatible v2 evidence: ${entry.candidateLegacyV2 ?? 0}.`));
+      cell.append(paragraph(`Review: ${entry.candidateReview ?? 0}; explicit current-policy non-candidates: ${entry.notCandidate ?? 0}; unknown or incompatible evidence: ${entry.candidateUnknown ?? 0}.`));
+    }
     row.append(cell);
   }
   return row;
@@ -405,7 +451,9 @@ async function loadSourceReport() {
     if (request !== reportRequest || selectedView() !== "source-report") return;
     reportState.textContent = data.total ? `${data.total} unique vacancies. Confirmed cross-channel overlap: ${data.overlap}.` :
       "No stored vacancies match this period and advertised geography.";
-    reportState.textContent += ` Current shortlist as of ${new Date(data.asOf).toLocaleString()}.`;
+    reportState.textContent += ` Current shortlist as of ${new Date(data.asOf).toLocaleString()}. ` +
+      "Candidate evidence is versioned and may describe historical observations, not today's recommendation. " +
+      "Historical v2 non-candidate decisions are unknown under the changed policy until compatible evidence exists.";
     renderSourceReport(data);
     if (data.employersTruncated) {
       reportState.textContent += " The employer breakdown shows the first 50 employers.";
@@ -530,6 +578,8 @@ document.querySelector("#signin").addEventListener("click", () => signIn().catch
 document.querySelector("#signout").addEventListener("click", () => {
   readRecovery.cancel();
   token = undefined;
+  document.querySelector("#enrichment-status").replaceChildren();
+  document.querySelector("#enrichment-status").hidden = true;
   const url = new URL(config.domain + "/logout");
   url.search = new URLSearchParams({client_id:config.clientId,logout_uri:config.redirect});
   location.assign(url);

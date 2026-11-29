@@ -104,4 +104,9 @@ public class SourceItemRepository {
                 rs -> rs.next() ? new SourceEvidenceDTO(rs.getLong(1), rs.getString(2), rs.getString(3),
                         rs.getString(4), rs.getString(5)) : null, vacancyId);
     }
+    public String acquiredApplicationUrl(long sourceId) {
+        return jdbc.query("SELECT application_url FROM linkedin_enrichment_evidence WHERE source_item_id = ?",
+                rs -> rs.next() ? rs.getString(1) : null, sourceId);
+    }
+
 }

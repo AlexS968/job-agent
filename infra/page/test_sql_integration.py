@@ -173,7 +173,7 @@ INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES (701,701),(702,702
 INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash)
 VALUES ('alex-de','v1',repeat('e',64)),('alex-at','v1',repeat('f',64));
 INSERT INTO vacancy_candidate_assessments(vacancy_id,source_item_id,policy_version,decision,reason)
-SELECT id,id,'java-backend-candidate-v2','CANDIDATE','JAVA_BACKEND_TITLE' FROM vacancies;
+SELECT id,id,'java-backend-candidate-v3','CANDIDATE','JAVA_BACKEND_TITLE' FROM vacancies;
 INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url,expires_at)
 VALUES (701,701,repeat('b',64),'https://www.linkedin.com/jobs/view/7001/',NULL),
  (702,702,repeat('c',64),'https://himalayas.app/jobs/fixture',now()-interval '1 day'),
@@ -181,11 +181,11 @@ VALUES (701,701,repeat('b',64),'https://www.linkedin.com/jobs/view/7001/',NULL),
 INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,
  criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,
  country_eligibility)
-VALUES (701,701,repeat('b',64),'alex-de','v1',repeat('e',64),'rules-v2','NEEDS_REVIEW',1,'PREFERRED',
+VALUES (701,701,repeat('b',64),'alex-de','v1',repeat('e',64),'rules-v3','NEEDS_REVIEW',1,'PREFERRED',
  '["ROLE_PREFERRED"]','["SALARY_UNKNOWN","WORK_ELIGIBILITY_UNCONFIRMED"]','[]','https://example.test/job/701','UNKNOWN'),
- (701,701,repeat('a',64),'alex-de','v1',repeat('e',64),'rules-v2','SUITABLE',1,'PREFERRED',
+ (701,701,repeat('a',64),'alex-de','v1',repeat('e',64),'rules-v3','SUITABLE',1,'PREFERRED',
  '[]','[]','[]','https://example.test/job/701','CONFIRMED'),
- (703,703,repeat('a',64),'alex-de','v1',repeat('e',64),'rules-v2','SUITABLE',1,'PREFERRED',
+ (703,703,repeat('a',64),'alex-de','v1',repeat('e',64),'rules-v3','SUITABLE',1,'PREFERRED',
  '[]','[]','[]','https://example.test/job/703','CONFIRMED');
 """
         def query(profile="alex-de", source="ALL", status="ALL", limit=20, offset=0):
@@ -205,16 +205,16 @@ VALUES (701,701,repeat('b',64),'alex-de','v1',repeat('e',64),'rules-v2','NEEDS_R
             "has_column_privilege('job_agent_page_reader','source_items','raw_payload','SELECT'); ROLLBACK;")
         rows = [row.split("|") for row in results]
         self.assertEqual(["703", "701"], [r[1] for r in rows[:2]])
-        self.assertEqual(["2", "2"], [r[-1] for r in rows[:2]])
+        self.assertEqual(["2", "2"], [r[24] for r in rows[:2]])
         self.assertEqual("CURRENT", rows[1][16])
         self.assertEqual("NEEDS_REVIEW", rows[1][5])  # Not the later stale SUITABLE result.
         self.assertEqual("STALE", rows[0][16])
         self.assertEqual("", rows[0][5])
         self.assertEqual("AUSTRIA", rows[0][22])
-        self.assertEqual("0", rows[2][-1])
-        self.assertEqual("1", rows[3][-1])
-        self.assertEqual("0", rows[4][-1])
-        self.assertEqual("2", rows[5][-1])
+        self.assertEqual("0", rows[2][24])
+        self.assertEqual("1", rows[3][24])
+        self.assertEqual("0", rows[4][24])
+        self.assertEqual("2", rows[5][24])
         self.assertEqual("701", rows[6][1])
         self.assertEqual("NOT_EVALUATED", rows[7][16])
         self.assertEqual("", rows[7][5])
@@ -248,13 +248,13 @@ INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash)
 INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,
  profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,
  reasons,unknowns,evidence,original_url) VALUES
- (1,1,repeat('a',64),'alex-de','v1',repeat('d',64),'rules-v2','SUITABLE',1,'PREFERRED',
+ (1,1,repeat('a',64),'alex-de','v1',repeat('d',64),'rules-v3','SUITABLE',1,'PREFERRED',
   '["ROLE_PREFERRED"]','[]','[]','https://jobs.example.test/1'),
- (2,2,repeat('b',64),'alex-de','v1',repeat('d',64),'rules-v2','NEEDS_REVIEW',2,'RESERVE',
+ (2,2,repeat('b',64),'alex-de','v1',repeat('d',64),'rules-v3','NEEDS_REVIEW',2,'RESERVE',
   '["ROLE_RESERVE"]','["WORK_ELIGIBILITY_UNCONFIRMED","SALARY_UNKNOWN"]','[]','https://jobs.example.test/2'),
- (2,2,repeat('b',64),'alex-at','v1',repeat('e',64),'rules-v2','SUITABLE',1,'PREFERRED',
+ (2,2,repeat('b',64),'alex-at','v1',repeat('e',64),'rules-v3','SUITABLE',1,'PREFERRED',
   '["ROLE_PREFERRED"]','[]','[]','https://jobs.example.test/2'),
- (3,3,repeat('c',64),'alex-de','v1',repeat('d',64),'rules-v2','SUITABLE',1,'PREFERRED',
+ (3,3,repeat('c',64),'alex-de','v1',repeat('d',64),'rules-v3','SUITABLE',1,'PREFERRED',
   '[]','[]','[]','https://example.test/3');
 UPDATE vacancy_evaluations SET country_eligibility = 'CONFIRMED'
  WHERE (vacancy_id = 1 AND profile_id = 'alex-de') OR (vacancy_id = 2 AND profile_id = 'alex-at');
@@ -265,6 +265,11 @@ CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         self.assertEqual([], before["selectedColumns"])
         self.sql("CREATE ROLE job_agent_migrator LOGIN; GRANT USAGE ON SCHEMA public TO job_agent_migrator;")
         for table in reader.TABLE_COLUMNS:
+            kind = "VIEW" if table == "linkedin_enrichment_owner_status" else "TABLE"
+            self.sql(f"ALTER {kind} public.{table} OWNER TO job_agent_migrator;")
+        # Match V30 ownership: the narrow status view is owned by the migrator, not the reader.
+        for table in ("linkedin_enrichment_budget_checkpoints", "linkedin_enrichment_budget_reservations",
+                      "linkedin_enrichment_owner_notices"):
             self.sql(f"ALTER TABLE public.{table} OWNER TO job_agent_migrator;")
         self.sql("ALTER TABLE public.review_feedback OWNER TO job_agent_migrator;")
         for grant in reader.GRANTS[:2]:
@@ -440,7 +445,7 @@ INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash,first_s
 INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,
  profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,
  reasons,unknowns,evidence,original_url)
- VALUES (1,1,repeat('a',64),'alex-de','v2',repeat('f',64),'rules-v2','NEEDS_REVIEW',1,
+ VALUES (1,1,repeat('a',64),'alex-de','v2',repeat('f',64),'rules-v3','NEEDS_REVIEW',1,
  'PREFERRED','[]','["SALARY_UNKNOWN"]','[]','https://jobs.example.test/1');
 UPDATE vacancy_evaluations SET country_eligibility = 'CONFIRMED'
  WHERE profile_id = 'alex-de' AND profile_version = 'v2';
@@ -468,13 +473,13 @@ INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES (1,4);
 INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,
  profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,
  reasons,unknowns,evidence,original_url,country_eligibility)
- VALUES (1,4,repeat('d',64),'alex-de','v2',repeat('f',64),'rules-v2','SUITABLE',1,
+ VALUES (1,4,repeat('d',64),'alex-de','v2',repeat('f',64),'rules-v3','SUITABLE',1,
  'PREFERRED','["PREFERRED_ROLE"]','["SALARY_UNKNOWN"]','[]','https://jobs.example.test/4',
  'CONFIRMED');
 INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,
  profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,
  reasons,unknowns,evidence,original_url)
- VALUES (1,4,repeat('d',64),'alex-at','v1',repeat('e',64),'rules-v2','EXCLUDED',9,
+ VALUES (1,4,repeat('d',64),'alex-at','v1',repeat('e',64),'rules-v3','EXCLUDED',9,
  'PREFERRED','["EXPLICIT_COUNTRY_EXCLUSION"]','["SALARY_UNKNOWN"]','[]',
  'https://jobs.example.test/4');
 -- Simulate the Java-refreshed projection after this new linked evidence invalidates it.
@@ -551,7 +556,7 @@ INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profi
  profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,
  reasons,unknowns,evidence,original_url,country_eligibility)
 SELECT v.id,si.id,repeat('f',64),'alex-de',version.profile_version,version.criteria_hash,
- 'rules-v2',version.decision,1,'PREFERRED','[]','[]','[]',si.original_url,'CONFIRMED'
+ 'rules-v3',version.decision,1,'PREFERRED','[]','[]','[]',si.original_url,'CONFIRMED'
 FROM vacancies v JOIN vacancy_sources vs ON vs.vacancy_id = v.id
 JOIN source_items si ON si.id = vs.source_item_id
 CROSS JOIN (VALUES ('v1',repeat('d',64),'EXCLUDED'),
@@ -591,6 +596,55 @@ WHERE v.listing_id LIKE 'cmp-%';
         with self.assertRaises(AssertionError):
             self.sql("SET ROLE job_agent_page_reader; DELETE FROM vacancies;")
 
+
+    def test_enriched_linkedin_evidence_is_current_plain_projection_under_reader(self):
+        fixture = """
+BEGIN;
+DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN
+ CREATE ROLE job_agent_page_reader; END IF; END $$;
+TRUNCATE vacancies,source_items,employers,evaluation_profiles RESTART IDENTITY CASCADE;
+INSERT INTO employers(id,source_namespace,external_id,name) OVERRIDING SYSTEM VALUE
+ VALUES(801,'linkedin-unverified-job','80001','Employer unknown');
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,description,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(801,801,'linkedin','80001','Software Engineer','Berlin (Hybrid)','Java backend APIs',repeat('b',64));
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(801,'linkedin:brightdata','sd_fixture:80001','linkedin','80001',
+ 'https://www.linkedin.com/jobs/view/80001/',now(),'{}','linkedin-posting-content-v1','v1',repeat('b',64),repeat('b',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(801,801);
+INSERT INTO linkedin_enrichment_batches(id,status,snapshot_id,started_at,next_read_at)
+ VALUES('00000000-0000-0000-0000-000000000801','APPLIED','sd_fixture',now(),now());
+INSERT INTO linkedin_enrichment_work(vacancy_id,job_id,canonical_url,status)
+ VALUES(801,'80001','https://www.linkedin.com/jobs/view/80001/','ACQUIRED');
+INSERT INTO linkedin_enrichment_evidence(vacancy_id,source_item_id,batch_id,acquired_at,company_name,
+ description_excerpt,description_truncated,posted_relative,date_precision,working_arrangement,application_availability)
+ VALUES(801,801,'00000000-0000-0000-0000-000000000801',now(),'Advertised Synthetic Employer',
+ 'Java backend APIs',false,'2 days ago','RELATIVE_DERIVED','HYBRID',false);
+INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES('alex-de','v1',repeat('c',64));
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ VALUES(801,801,repeat('d',64),'https://www.linkedin.com/jobs/view/80001/');
+INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,
+ policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility)
+ VALUES(801,801,repeat('d',64),'alex-de','v1',repeat('c',64),'rules-v3','NEEDS_REVIEW',1,'PREFERRED',
+ '[]','["WORK_ELIGIBILITY_UNCONFIRMED"]','[]','https://www.linkedin.com/jobs/view/80001/','UNKNOWN');
+"""
+        query = page.SQL
+        for name, value in {"profile": "alex-de", "source": "LINKEDIN", "status": "ALL", "limit": 1, "offset": 0}.items():
+            query = query.replace(":" + name, str(value) if isinstance(value, int) else "'" + value + "'")
+        grants = ";".join(reader.GRANTS) + ";GRANT SELECT (" + ",".join(feedback.READ_COLUMNS) + ") ON review_feedback TO job_agent_page_reader;"
+        result = self.sql(fixture + grants + "SET LOCAL ROLE job_agent_page_reader;" + query + ";"
+            "SELECT has_column_privilege(current_user,'source_items','raw_payload','SELECT'),"
+            "has_table_privilege(current_user,'linkedin_enrichment_evidence','UPDATE');ROLLBACK;")
+        row = result[0].split("|")
+        self.assertEqual("Software Engineer", row[2])
+        self.assertEqual("Advertised Synthetic Employer", row[3])
+        self.assertEqual("CURRENT", row[16])
+        self.assertEqual("UNKNOWN", row[17])
+        self.assertEqual("ACQUIRED", row[25])
+        self.assertEqual("Java backend APIs", row[27])
+        self.assertEqual("RELATIVE_DERIVED", row[31])
+        self.assertEqual("UNVERIFIED", row[33])
+        self.assertEqual("f|f", result[1])
 
     def test_source_report_period_replay_overlap_geography_and_current_shortlist(self):
         fixture = """
@@ -643,19 +697,19 @@ INSERT INTO gmail_alert_cards(message_id,linkedin_job_id,source_item_id,vacancy_
 VALUES ('report-1','1000',1,10,'CREATED','AUSTRIA'),('report-5','3000',5,30,'CREATED','UNKNOWN'),
        ('report-9','3000',9,30,'UNCHANGED','UNKNOWN');
 INSERT INTO vacancy_candidate_assessments(vacancy_id,source_item_id,policy_version,decision,reason)
-VALUES (10,1,'java-backend-candidate-v2','REVIEW','TEST'),
-       (10,2,'java-backend-candidate-v2','CANDIDATE','TEST'),
+VALUES (10,1,'java-backend-candidate-v3','REVIEW','TEST'),
+       (10,2,'java-backend-candidate-v3','CANDIDATE','TEST'),
        (60,8,'candidate-v1','CANDIDATE','TEST');
 INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash)
 VALUES ('alex-de','v1',repeat('d',64)),('alex-at','v1',repeat('e',64));
 INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,
  criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,
  country_eligibility)
-VALUES (10,2,repeat('a',64),'alex-de','v1',repeat('d',64),'rules-v2','SUITABLE',1,'PREFERRED',
+VALUES (10,2,repeat('a',64),'alex-de','v1',repeat('d',64),'rules-v3','SUITABLE',1,'PREFERRED',
         '[]','[]','[]','https://example.test/post','CONFIRMED'),
-       (60,8,repeat('a',64),'alex-at','v1',repeat('e',64),'rules-v2','NEEDS_REVIEW',1,'RESERVE',
+       (60,8,repeat('a',64),'alex-at','v1',repeat('e',64),'rules-v3','NEEDS_REVIEW',1,'RESERVE',
         '[]','[]','[]','https://example.test/post','CONFIRMED'),
-       (10,2,repeat('a',64),'alex-at','v1',repeat('e',64),'rules-v2','NEEDS_REVIEW',1,'RESERVE',
+       (10,2,repeat('a',64),'alex-at','v1',repeat('e',64),'rules-v3','NEEDS_REVIEW',1,'RESERVE',
         '[]','[]','[]','https://example.test/post','UNKNOWN');
 """
         def query(days, geography, limit=5000):
@@ -683,6 +737,56 @@ VALUES (10,2,repeat('a',64),'alex-de','v1',repeat('d',64),'rules-v2','SUITABLE',
         self.assertEqual(0, austria["overlap"])
         self.assertTrue(too_large["cohortExceeded"])
 
+
+    def test_source_report_preserves_mixed_versions_and_historical_noncurrent_evidence(self):
+        fixture = """
+BEGIN;
+TRUNCATE vacancies,source_items,employers,evaluation_profiles,verified_source_registry RESTART IDENTITY CASCADE;
+DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN
+ CREATE ROLE job_agent_page_reader; END IF; END $$;
+INSERT INTO employers(id,source_namespace,external_id,name) OVERRIDING SYSTEM VALUE VALUES(1,'synthetic','mixed','Synthetic Employer');
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT n,1,'linkedin',(10000+n)::text,
+ CASE WHEN n=2 THEN 'LinkedIn job 10002' ELSE 'Software Engineer' END,repeat('c',64) FROM generate_series(1,7)n;
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,created_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT n,'linkedin:gmail','mixed-'||n,'linkedin',(10000+n)::text,
+ 'https://www.linkedin.com/jobs/view/'||(10000+n)||'/',now()-interval '2 days',now()-interval '2 days',
+ '{}','linkedin-alert-v1','v1',repeat('b',64),repeat('b',64) FROM generate_series(1,7)n;
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) SELECT n,n FROM generate_series(1,7)n;
+-- A newer assessment input does not erase the old observation's v2 evidence.
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,created_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(101,'linkedin:brightdata','sd_mixed:10001','linkedin','10001',
+ 'https://www.linkedin.com/jobs/view/10001/',now(),now(),'{}','linkedin-posting-content-v1','v1',repeat('c',64),repeat('c',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1,101);
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ VALUES(1,101,repeat('d',64),'https://www.linkedin.com/jobs/view/10001/');
+INSERT INTO vacancy_candidate_assessments(vacancy_id,source_item_id,policy_version,decision,reason) VALUES
+ (1,1,'java-backend-candidate-v2','CANDIDATE','GENERIC_TITLE_WITH_JAVA_BACKEND_EVIDENCE'),
+ (1,101,'java-backend-candidate-v3','REVIEW','GENERIC_TITLE_WITHOUT_CLEAR_STACK_EVIDENCE'),
+ (2,2,'java-backend-candidate-v2','NOT_CANDIDATE','OTHER_ROLE_TITLE'),
+ (3,3,'java-backend-candidate-v3','CANDIDATE','JAVA_BACKEND_TITLE'),
+ (4,4,'java-backend-candidate-v3','NOT_CANDIDATE','OTHER_ROLE_TITLE'),
+ (5,5,'java-backend-candidate-v2','REVIEW','GENERIC_TITLE_WITHOUT_CLEAR_STACK_EVIDENCE'),
+ (6,6,'java-backend-candidate-v2','CANDIDATE','JAVA_BACKEND_TITLE'),
+ (6,6,'java-backend-candidate-v3','NOT_CANDIDATE','OTHER_ROLE_TITLE');
+"""
+        query=(page.SOURCE_REPORT_SQL.replace(":days","30").replace(":geography","'ALL'")
+               .replace(":cohort_limit","5000").replace(":employer_limit","50"))
+        result=self.sql(fixture+";".join(reader.GRANTS)+";SET LOCAL ROLE job_agent_page_reader;"+query+";ROLLBACK;")
+        report=json.loads(result[0])
+        entry=next(row for row in report["channels"] if row["channel"]=="LINKEDIN")
+        self.assertEqual(7,entry["vacancies"])
+        self.assertEqual(2,entry["candidates"])
+        self.assertEqual(1,entry["candidateLegacyV2"])
+        self.assertEqual(1,entry["candidateV3"])
+        self.assertEqual(1,entry["candidateReview"])
+        self.assertEqual(2,entry["notCandidate"])
+        self.assertEqual(2,entry["candidateUnknown"]) # Legacy placeholder rejection is not a current rejection.
+        self.assertEqual(0,entry["shortlistDe"])
+        self.assertTrue(any(v["version"]=="java-backend-candidate-v2" and v["decision"]=="NOT_CANDIDATE"
+                            for v in report["assessmentVersions"]))
 
     def test_market_analysis_berlin_boundaries_replay_overlap_and_source_mix(self):
         fixture = """

@@ -17,7 +17,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class RuleEvaluationPolicy {
-    public static final String VERSION = "rules-v2";
+    public static final String VERSION = "rules-v3";
     public static final String LEGACY_VERSION = "rules-v1";
     private static final String REMOTE = "REMOTE";
     private static final String UNMATCHED = "UNMATCHED";
@@ -37,7 +37,7 @@ public class RuleEvaluationPolicy {
                                                    LoadedProfileDTO loaded, String revision,
                                                    CandidateAssessmentDTO assessment) {
         if (assessment == null) {
-            throw new IllegalArgumentException("Candidate assessment is required for rules-v2");
+            throw new IllegalArgumentException("Candidate assessment is required for rules-v3");
         }
         return evaluate(vacancy, source, loaded, revision, assessment);
     }

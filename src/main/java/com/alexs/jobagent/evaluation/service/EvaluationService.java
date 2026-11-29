@@ -272,8 +272,11 @@ public class EvaluationService {
     private void recordInput(VacancyReadDTO vacancy, SourceEvidenceDTO source, String revision) {
         var metadata = isHimalayas(vacancy, source)
                 ? himalayasEvidence.reviewMetadata(source.rawPayload(), clock.instant()) : null;
-        evaluations.recordInput(vacancy.id(), source.sourceItemId(), revision, source.originalUrl(),
-                metadata == null ? null : metadata.applicationLink(),
+        String applicationUrl = metadata == null ? null : metadata.applicationLink();
+        if ("linkedin-posting-content-v1".equals(source.inputVersion())) {
+            applicationUrl = sources.acquiredApplicationUrl(source.sourceItemId());
+        }
+        evaluations.recordInput(vacancy.id(), source.sourceItemId(), revision, source.originalUrl(), applicationUrl,
                 metadata == null ? null : himalayasEvidence.expiry(source.rawPayload()));
     }
 
@@ -321,7 +324,8 @@ public class EvaluationService {
     private static boolean trustedLiveEvidence(String namespace, String version) {
         return namespace.startsWith("greenhouse:") && "greenhouse-board-v1".equals(version)
                 || namespace.startsWith("lever:") && "lever-postings-v1".equals(version)
-                || namespace.equals("linkedin") && "linkedin-alert-v1".equals(version);
+                || namespace.equals("linkedin") && ("linkedin-alert-v1".equals(version)
+                    || "linkedin-posting-content-v1".equals(version));
     }
 
     private SelectedExtractionDTO select(String version, long vacancyId, long sourceId, String revision) {

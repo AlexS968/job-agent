@@ -27,4 +27,13 @@ class CandidateAssessmentPolicyTest {
                 "Work with Java developers on backend systems.").decision());
         assertEquals("REVIEW", policy.assess(null, "Java backend services").decision());
     }
+    @Test
+    void placeholderAndUncertainEngineeringRemainEligibleForContentAcquisition() {
+        assertEquals("REVIEW", policy.assess("LinkedIn job 10001", null).decision());
+        org.junit.jupiter.api.Assertions.assertFalse(CandidateAssessmentPolicy.clearOtherProfession("Backend Engineer"));
+        org.junit.jupiter.api.Assertions.assertFalse(CandidateAssessmentPolicy.clearOtherProfession("Software Engineer"));
+        org.junit.jupiter.api.Assertions.assertFalse(CandidateAssessmentPolicy.clearOtherProfession("Entwickler"));
+        org.junit.jupiter.api.Assertions.assertTrue(CandidateAssessmentPolicy.clearOtherProfession("Registered Nurse"));
+    }
+
 }

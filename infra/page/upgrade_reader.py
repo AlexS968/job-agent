@@ -11,7 +11,7 @@ import prepare_reader as reader
 
 PHASE7_COLUMNS = {f"gmail_alert_cards.{column}"
                   for column in reader.TABLE_COLUMNS["gmail_alert_cards"]} | {"source_items.fetched_at"}
-EXPECTED_COLUMNS = reader.EXPECTED_COLUMNS - PHASE7_COLUMNS - reader.SOURCE_REPORT_COLUMNS - reader.EVALUATION_INPUT_COLUMNS
+EXPECTED_COLUMNS = reader.EXPECTED_COLUMNS - PHASE7_COLUMNS - reader.SOURCE_REPORT_COLUMNS - reader.EVALUATION_INPUT_COLUMNS - reader.ENRICHMENT_COLUMNS
 
 LEGACY_REGISTRY_COLUMNS = tuple(column for column in reader.TABLE_COLUMNS["verified_source_registry"]
                                 if column not in reader.SOURCE_REPORT_GRANTS["verified_source_registry"])
@@ -34,7 +34,7 @@ REPORT_GRANTS = tuple(f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO
 FEEDBACK_READ_COLUMNS = frozenset(f"review_feedback.{column}" for column in READ_COLUMNS)
 
 
-def upgrade(sts, clusters, rds, secrets, account, cluster, migrator, report_reader=None, input_reader=None):
+def upgrade(sts, clusters, rds, secrets, account, cluster, migrator, report_reader=None, input_reader=None, enrichment_reader=None):
     if not account or sts.get_caller_identity().get("Account") != account:
         raise RuntimeError("Unexpected account")
     if not cluster.startswith(f"arn:aws:rds:{reader.REGION}:{account}:cluster:"):
@@ -56,12 +56,12 @@ def upgrade(sts, clusters, rds, secrets, account, cluster, migrator, report_read
     if actor != reader.MIGRATOR:
         raise RuntimeError("Grant actor is not the table-owning migrator")
     state = reader.inspect_role(rds, cluster, migrator)
-    approved_feedback = FEEDBACK_READ_COLUMNS if report_reader or input_reader else frozenset()
+    approved_feedback = FEEDBACK_READ_COLUMNS if report_reader or input_reader or enrichment_reader else frozenset()
     reader.validate_role(state, additional_select_columns=approved_feedback)
     if state is None or not state["connect"] or not state["schemaUsage"]:
         raise RuntimeError("Reader bootstrap is incomplete")
     columns = set(state["selectedColumns"])
-    previous = reader.EXPECTED_COLUMNS - reader.EVALUATION_INPUT_COLUMNS
+    previous = reader.EXPECTED_COLUMNS - reader.EVALUATION_INPUT_COLUMNS - reader.ENRICHMENT_COLUMNS
     baseline = (previous - reader.SOURCE_REPORT_COLUMNS) if report_reader else OLD_COLUMNS
     expected = previous if report_reader else EXPECTED_COLUMNS
     if input_reader:
@@ -69,12 +69,27 @@ def upgrade(sts, clusters, rds, secrets, account, cluster, migrator, report_read
                 f"arn:aws:secretsmanager:{reader.REGION}:{account}:secret:")):
             raise RuntimeError("Unexpected evaluation input reader secret")
         baseline = previous
-        expected = reader.EXPECTED_COLUMNS
+        expected = reader.EXPECTED_COLUMNS - reader.ENRICHMENT_COLUMNS
     if not input_reader and columns & reader.EVALUATION_INPUT_COLUMNS:
         if not reader.EVALUATION_INPUT_COLUMNS <= columns:
             raise RuntimeError("Reader grants differ from reviewed baseline")
         baseline = baseline | reader.EVALUATION_INPUT_COLUMNS
         expected = expected | reader.EVALUATION_INPUT_COLUMNS
+    if enrichment_reader:
+        owner = reader.one_text(rds.execute_statement(resourceArn=cluster, secretArn=migrator,
+            database=reader.DATABASE, sql="SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='public.linkedin_enrichment_owner_status'::regclass"))
+        if owner != reader.MIGRATOR:
+            raise RuntimeError("Enrichment status view is not owned by the trusted migrator")
+        if metadata.get("ARN") != enrichment_reader or not enrichment_reader.startswith(
+                f"arn:aws:secretsmanager:{reader.REGION}:{account}:secret:"):
+            raise RuntimeError("Unexpected enrichment reader secret")
+        baseline = reader.EXPECTED_COLUMNS - reader.ENRICHMENT_COLUMNS
+        expected = reader.EXPECTED_COLUMNS
+    if not enrichment_reader and columns & reader.ENRICHMENT_COLUMNS:
+        if not reader.ENRICHMENT_COLUMNS <= columns:
+            raise RuntimeError("Incomplete enrichment reader projection")
+        baseline |= reader.ENRICHMENT_COLUMNS
+        expected |= reader.ENRICHMENT_COLUMNS
     if columns & approved_feedback:
         baseline = baseline | approved_feedback
         expected = expected | approved_feedback
@@ -82,6 +97,8 @@ def upgrade(sts, clusters, rds, secrets, account, cluster, migrator, report_read
         raise RuntimeError("Reader grants differ from reviewed baseline")
     if columns != expected:
         grants = tuple(f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {reader.ROLE}"
+                       for table, columns in reader.ENRICHMENT_GRANTS.items()) if enrichment_reader else tuple(
+                       f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {reader.ROLE}"
                        for table, columns in reader.EVALUATION_INPUT_GRANTS.items()) if input_reader else (
                            REPORT_GRANTS if report_reader else ADDITIONAL_GRANTS)
         for statement in grants:
@@ -93,7 +110,8 @@ def upgrade(sts, clusters, rds, secrets, account, cluster, migrator, report_read
             raise RuntimeError("Reader grant upgrade is incomplete")
     if report_reader:
         verify_source_report(rds, cluster, report_reader)
-    if input_reader:
+    if input_reader or enrichment_reader:
+        input_reader = input_reader or enrichment_reader
         handler = runpy.run_path(str(Path(__file__).parent / "lambda" / "handler.py"))
         actor = reader.one_text(rds.execute_statement(resourceArn=cluster, secretArn=input_reader,
                     database=reader.DATABASE, sql="SELECT current_user::text"))
@@ -122,12 +140,13 @@ def verify_source_report(rds, cluster, secret):
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--source-report"], ["--evaluation-inputs"]):
-        print("Expected no arguments, --source-report or --evaluation-inputs.", file=sys.stderr)
+    if sys.argv[1:] not in ([], ["--source-report"], ["--evaluation-inputs"], ["--enrichment"]):
+        print("Expected no arguments, --source-report, --evaluation-inputs or --enrichment.", file=sys.stderr)
         return 2
     report_reader = os.environ.get("PAGE_READER_SECRET_ARN") if sys.argv[1:] == ["--source-report"] else None
     input_reader = os.environ.get("PAGE_READER_SECRET_ARN") if sys.argv[1:] == ["--evaluation-inputs"] else None
-    if sys.argv[1:] and not (report_reader or input_reader):
+    enrichment_reader = os.environ.get("PAGE_READER_SECRET_ARN") if sys.argv[1:] == ["--enrichment"] else None
+    if sys.argv[1:] and not (report_reader or input_reader or enrichment_reader):
         print("Set PAGE_READER_SECRET_ARN to the reviewed existing reader secret ARN.", file=sys.stderr)
         return 2
     account = os.environ.get("PAGE_EXPECTED_ACCOUNT_ID")
@@ -139,14 +158,15 @@ def main():
     try:
         session = reader.credential_session()
         upgrade(session.client("sts"), session.client("rds"), session.client("rds-data"),
-                session.client("secretsmanager"), account, cluster, migrator, report_reader, input_reader)
+                session.client("secretsmanager"), account, cluster, migrator, report_reader, input_reader, enrichment_reader)
     except KeyboardInterrupt:
         print("Interrupted; inspect reader grants before retry.", file=sys.stderr)
         return 130
     except Exception:
         print("Reader grant upgrade stopped; inspect role metadata before retry.", file=sys.stderr)
         return 1
-    print("Evaluation inputs verified as page reader for both profiles." if input_reader else
+    print("Enrichment projection verified as page reader; no raw-payload or write grants added." if enrichment_reader else
+          "Evaluation inputs verified as page reader for both profiles." if input_reader else
           "Source Report verified as page reader for both periods." if report_reader
           else "Phase 6A.2 reader columns verified; no credentials changed.")
     return 0

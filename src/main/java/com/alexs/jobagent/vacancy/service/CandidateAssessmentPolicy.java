@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 /** A conservative role-candidate screen, separate from profile fit and work eligibility. */
 @Service
 public class CandidateAssessmentPolicy {
-    public static final String VERSION = "java-backend-candidate-v2";
+    public static final String VERSION = "java-backend-candidate-v3";
     private static final Pattern DIRECT_TITLE = Pattern.compile(
             "(?i)\\b(?:java|spring(?: boot)?)\\b.*\\b(?:engineer|developer|architect)\\b"
             + "|\\b(?:engineer|developer|architect)\\b.*\\b(?:java|spring(?: boot)?)\\b");
@@ -26,7 +26,7 @@ public class CandidateAssessmentPolicy {
             "(?i)\\b(?:python|ruby|php|golang|go|c#|dotnet|\\.net)\\b");
 
     public CandidateAssessmentDTO assess(String title, String description) {
-        if (title == null || title.isBlank()) {
+        if (title == null || title.isBlank() || title.matches("LinkedIn job [0-9]+")) {
             return new CandidateAssessmentDTO("REVIEW", "MISSING_TITLE");
         }
         String plainTitle = Jsoup.parse(title).text().toLowerCase(Locale.ROOT);
@@ -50,4 +50,13 @@ public class CandidateAssessmentPolicy {
         }
         return new CandidateAssessmentDTO("REVIEW", "GENERIC_TITLE_WITHOUT_CLEAR_STACK_EVIDENCE");
     }
+    /** Only explicit non-engineering professions can skip acquisition; uncertainty is not rejection. */
+    public static boolean clearOtherProfession(String title) {
+        if (title == null || DIRECT_TITLE.matcher(title).find() || GENERIC_TITLE.matcher(title).find()) {
+            return false;
+        }
+        return Pattern.compile("(?i)\\b(?:nurse|physician|dentist|receptionist|bartender|truck driver|accountant|recruiter)\\b")
+                .matcher(title).find();
+    }
+
 }

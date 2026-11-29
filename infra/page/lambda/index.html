@@ -43,6 +43,7 @@
     </div>
     <p id="state" role="status">Sign in to view vacancies.</p>
     <button id="retry" hidden>Retry this read</button>
+    <section id="enrichment-status" aria-live="polite" hidden></section>
     <div id="items"></div>
     <button id="more" hidden>More</button>
     <section id="yield-section" aria-labelledby="yield-heading" hidden>
@@ -78,7 +79,7 @@
       <table>
         <caption>Stored vacancies by source. Shortlist columns show current status and may overlap.</caption>
         <thead><tr><th scope="col">Source</th><th scope="col">Unique vacancies</th>
-          <th scope="col">Java/backend candidates</th><th scope="col">Current DE shortlist</th>
+          <th scope="col">Java/backend candidate evidence</th><th scope="col">Current DE shortlist</th>
           <th scope="col">Current AT shortlist</th><th scope="col">Only this channel</th></tr></thead>
         <tbody id="source-report-rows"></tbody>
         <tbody id="source-report-boards" hidden></tbody>
