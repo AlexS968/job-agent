@@ -351,6 +351,140 @@ INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES
             "has_column_privilege(current_user,'source_observation_facts','facts','SELECT'), "
             "has_table_privilege(current_user,'vacancy_date_facts','UPDATE'); RESET ROLE;"))
 
+    def test_browse_filters_and_publication_sorting_under_reader(self):
+        fixture_roles = {"job_agent_page_reader", "job_agent_feedback_writer"}
+        existing_roles = set(self.sql("SELECT rolname FROM pg_roles WHERE rolname IN ('job_agent_page_reader','job_agent_feedback_writer');"))
+        created_roles = fixture_roles - existing_roles
+        def cleanup_fixture():
+            self.sql("TRUNCATE vacancies,source_items,employers,evaluation_profiles,gmail_alert_messages RESTART IDENTITY CASCADE;")
+            remaining = set(self.sql("SELECT rolname FROM pg_roles WHERE rolname IN ('job_agent_page_reader','job_agent_feedback_writer');"))
+            for role in sorted(created_roles & remaining):
+                self.sql(f"DROP OWNED BY {role}; DROP ROLE {role};")
+        self.addCleanup(cleanup_fixture)
+        self.sql("""
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader LOGIN; END IF;
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_feedback_writer') THEN CREATE ROLE job_agent_feedback_writer LOGIN; END IF;
+END $$;
+TRUNCATE vacancies,source_items,employers,evaluation_profiles,gmail_alert_messages RESTART IDENTITY CASCADE;
+INSERT INTO employers(id,source_namespace,external_id,name) OVERRIDING SYSTEM VALUE VALUES(3000,'synthetic','browse','Synthetic employer');
+INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES('alex-de','v1',repeat('d',64)),('alex-at','v1',repeat('e',64));
+""")
+        # id, source, dedicated location, stored publication claim, availability, first storage.
+        samples = [
+            (3001,'greenhouse:fixture','Berlin, Germany (Remote)','2026-11-27T12:00:00Z','OPEN','2026-11-29T10:00:00Z'),
+            (3002,'lever:fixture','Vienna, Austria (Hybrid)','2026-11-27T18:00:00Z','OPEN','2026-11-29T10:00:00Z'),
+            (3003,'himalayas','Remote Worldwide','2026-11-27','UNVERIFIED','2026-11-29T10:00:00Z'),
+            (3004,'linkedin','Germany (Remote)','2026-11-26T23:30:00Z','UNVERIFIED','2026-11-29T10:00:00Z'),
+            (3005,'linkedin','Remote Europe',None,'UNVERIFIED','2026-11-29T16:00:00Z'),
+            (3006,'greenhouse:fixture','Paris, France',None,'OPEN','2026-11-29T12:00:00Z'),
+            (3007,'lever:fixture','Graz, Austria (On-site)',None,'CLOSED','2026-11-29T20:00:00Z'),
+            (3008,'himalayas',None,'2026-11-28T09:00:00Z','UNVERIFIED','2026-11-29T10:00:00Z'),
+            (3009,'greenhouse:fixture','Germany (Remote)','2026-11-27T12:00:00Z','OPEN','2026-11-29T10:00:00Z'),
+            (3010,'linkedin','Remote hybrid',None,'UNVERIFIED','2026-11-29T16:00:00Z'),
+            (3011,'himalayas','Germany','2026-11-28','UNVERIFIED','2026-11-29T10:00:00Z'),
+            (3012,'himalayas',None,None,'UNVERIFIED','2026-11-28T10:00:00Z'),
+        ]
+        def literal(value):
+            return 'NULL' if value is None else "'"+str(value).replace("'","''")+"'"
+        for identity,namespace,location,published,availability,stored in samples:
+            version = 'linkedin-alert-v1' if namespace=='linkedin' else 'himalayas-search-v1' if namespace=='himalayas' else 'greenhouse-board-v1' if namespace.startswith('greenhouse:') else 'lever-postings-v1'
+            self.sql(f"INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest) OVERRIDING SYSTEM VALUE VALUES({identity},3000,{literal(namespace)},{literal(identity)},'Java role {identity}',{literal(location)},repeat('a',64));"
+                f"INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,created_at,raw_payload,input_version,normalization_version,input_digest,content_digest) OVERRIDING SYSTEM VALUE VALUES({identity},{literal(namespace)},{literal(identity)},{literal(namespace)},{literal(identity)},'https://example.test/job/{identity}','2026-11-29T12:00:00Z',{literal(stored)},'{{}}',{literal(version)},'v1',repeat('a',64),repeat('a',64));"
+                f"INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES({identity},{identity});"
+                f"INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url) VALUES({identity},{identity},repeat('b',64),'https://example.test/job/{identity}');"
+                f"INSERT INTO vacancy_candidate_assessments(vacancy_id,source_item_id,policy_version,decision,reason) VALUES({identity},{identity},'java-backend-candidate-v3','CANDIDATE','JAVA_BACKEND_TITLE');")
+            if namespace=='linkedin':
+                direction={3004:'GERMANY',3005:'REMOTE_EUROPE',3010:'UNKNOWN'}[identity]
+                self.sql(f"INSERT INTO gmail_alert_messages(message_id,observed_at,recognized_cards,unsupported_links,status,completed_at) VALUES('browse-{identity}','2026-11-29T12:00:00Z',1,0,'COMPLETE',now());"
+                    f"INSERT INTO gmail_alert_cards(message_id,linkedin_job_id,source_item_id,vacancy_id,outcome,advertised_direction,parsed_direction,advertised_location) VALUES('browse-{identity}',{literal(identity)},{identity},{identity},'CREATED',{literal(direction)},{literal(direction)},{literal(location)});")
+            publication={"kind":"UNKNOWN","precision":"UNKNOWN"}
+            if published:
+                publication={"kind":"TIMESTAMP" if 'T' in published else "DATE_ONLY","precision":"SOURCE_REPORTED",
+                             "value":published,"day":published[:10],"field":"synthetic-publication","wording":published}
+            if identity==3005:
+                publication={"kind":"RELATIVE","precision":"RELATIVE_UNINTERPRETED","wording":"2 days ago","referenceTime":"2026-11-29T12:00:00Z"}
+            facts={"version":"vacancy-dates-v1","publication":publication,"availability":{"status":availability,"basis":"SYNTHETIC_EXPLICIT_STATUS"}}
+            if availability!='UNVERIFIED':facts['availability']['checkedAt']='2026-11-29T12:00:00Z'
+            self.sql(f"INSERT INTO source_observation_facts(source_item_id,observed_at,facts) VALUES({identity},'2026-11-29T12:00:00Z',{literal(json.dumps(facts))}::jsonb);")
+            if identity==3010:
+                for index,day in enumerate(('2026-11-20','2026-11-21')):
+                    facts['publication']={"kind":"DATE_ONLY","precision":"SOURCE_REPORTED","value":day,"day":day}
+                    self.sql(f"INSERT INTO source_observation_facts(source_item_id,observed_at,facts) VALUES({identity},'2026-11-30T12:00:0{index}Z',{literal(json.dumps(facts))}::jsonb);")
+            for profile,criteria in (('alex-de','d'),('alex-at','e')):
+                country='CONFIRMED' if (identity in (3001,3004,3009,3011) and profile=='alex-de') or (identity in (3002,3007) and profile=='alex-at') else 'UNKNOWN'
+                decision='EXCLUDED' if identity==3006 else 'NEEDS_REVIEW'
+                policy='rules-linkedin-location-v1' if namespace=='linkedin' else 'rules-v3'
+                country_policy='country-linkedin-v1' if namespace=='linkedin' else 'country-v1'
+                self.sql(f"INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy) VALUES({identity},{identity},repeat('b',64),'{profile}','v1',repeat('{criteria}',64),'{policy}','{decision}',1,'PREFERRED','[]','[\"SALARY_UNKNOWN\"]','[]','https://example.test/job/{identity}','{country}','{country_policy}');")
+        self.sql(';'.join(reader.GRANTS)+';GRANT SELECT ('+','.join(feedback.READ_COLUMNS)+') ON review_feedback TO job_agent_page_reader;')
+        for table,columns in feedback.WRITER_SELECT.items():
+            self.sql('GRANT SELECT ('+','.join(columns)+') ON '+table+' TO job_agent_feedback_writer;')
+        self.sql('GRANT USAGE ON SCHEMA public TO job_agent_feedback_writer; GRANT INSERT ('+','.join(feedback.WRITER_INSERT)+') ON review_feedback TO job_agent_feedback_writer; GRANT USAGE ON SEQUENCE review_feedback_id_seq TO job_agent_feedback_writer;')
+        def bind(sql,values):
+            for key,value in sorted(values.items(),key=lambda item:-len(item[0])):
+                sql=sql.replace(':'+key,str(value) if type(value) is int else literal(value))
+            return sql
+        def save(identity,decision,reason=None,owner='synthetic-owner',profile='alex-de'):
+            context=bind(page.review_context_sql(str(identity)),{'owner':owner,'profile':profile})
+            values={'owner':owner,'profile':profile,'vacancy':identity,'request':str(uuid.uuid4()),'decision':decision,'reason':reason}
+            sql=page.INSERT_FEEDBACK_SQL.replace(':context_hash','(SELECT context_hash FROM ('+context+') current_context)')
+            self.sql('SET ROLE job_agent_feedback_writer; '+bind(sql,values)+'; RESET ROLE;')
+        save(3001,'INTERESTED'); save(3001,'NOT_INTERESTED','LOCATION_OR_WORK_COUNTRY',profile='alex-at')
+        save(3002,'NEED_MORE_INFO','SALARY_UNKNOWN',owner='another-owner'); save(3003,'NEED_MORE_INFO','SALARY_UNKNOWN')
+        save(3004,'INTERESTED'); save(3004,'NOT_INTERESTED','SALARY')
+        self.sql("INSERT INTO review_feedback(request_id,vacancy_id,evaluation_id,profile_id,profile_version,vacancy_revision,owner_decision) SELECT '"+str(uuid.uuid4())+"',vacancy_id,id,profile_id,profile_version,vacancy_revision,'INTERESTED' FROM vacancy_evaluations WHERE vacancy_id=3006 AND profile_id='alex-de';")
+        # A new current evaluation preserves the earlier successfully saved owner decision.
+        self.sql("UPDATE vacancy_evaluation_inputs SET input_fingerprint=repeat('c',64) WHERE vacancy_id=3001;"
+            "INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy) SELECT vacancy_id,source_item_id,repeat('c',64),profile_id,profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy FROM vacancy_evaluations WHERE vacancy_id=3001;")
+        def query(profile='alex-de',owner='synthetic-owner',legacy='',limit=20,offset=0,source='ALL',status='ALL',exact=None,timezone=None,**filters):
+            sql,params=page.filtered_vacancy_sql(page.browse_filters(filters))
+            if exact is not None: sql=page.VACANCY_LOOKUP_SQL
+            values={'profile':profile,'owner':owner,'legacy_owner':legacy,'source':source,'status':status,'limit':limit,'offset':offset}
+            values.update({item['name']:page.cell_value(item['value']) for item in params})
+            if exact is not None: values['vacancy_id']=exact
+            zone='SET TIME ZONE '+literal(timezone)+';' if timezone else ''
+            return [r.split('|') for r in self.sql(zone+'SET ROLE job_agent_page_reader; '+bind(sql,values)+'; RESET ROLE;')]
+        def ids(**values):return [int(r[1]) for r in query(**values) if r[1]]
+        newest=[3008,3011,3002,3009,3001,3003,3004,3007,3010,3005,3006,3012]
+        oldest=[3004,3009,3001,3002,3003,3008,3011,3007,3010,3005,3006,3012]
+        self.assertEqual(newest,ids());self.assertEqual(oldest,ids(sort='OLDEST'))
+        self.assertEqual(oldest,ids(sort='OLDEST',timezone='Europe/Berlin'))
+        self.assertEqual(newest,ids())
+        pages=[identity for offset in range(0,12,2) for identity in ids(limit=2,offset=offset)]
+        self.assertEqual(newest,pages);self.assertEqual(12,len(set(pages)))
+        self.assertEqual({'12'},{r[24] for r in query(limit=2)})
+        self.assertEqual(newest[:7],ids(publication='KNOWN'));self.assertEqual(newest[7:],ids(publication='UNKNOWN'))
+        self.assertEqual([3002,3009,3001,3003],ids(publishedFrom='2026-11-27',publishedTo='2026-11-27'))
+        self.assertEqual([3008,3011],ids(publishedFrom='2026-11-28'));self.assertEqual([3004],ids(publishedTo='2026-11-26'))
+        self.assertEqual([3008,3011,3003,3012],ids(source='HIMALAYAS'))
+        self.assertEqual([3009,3001],ids(availability='OPEN',geography='GERMANY',arrangement='REMOTE'))
+        self.assertEqual([3001],ids(profile='alex-at',availability='OPEN',geography='GERMANY',arrangement='REMOTE',reviewed='REVIEWED'))
+        self.assertEqual([3001],ids(ownerDecision='INTERESTED'));self.assertEqual([3003],ids(ownerDecision='NEED_MORE_INFO'))
+        self.assertEqual([3004],ids(ownerDecision='NOT_INTERESTED'))
+        self.assertEqual([3001,3004],ids(reviewed='REVIEWED',publication='KNOWN',publishedTo='2026-11-27',arrangement='REMOTE',geography='GERMANY'))
+        self.assertEqual([3002],ids(owner='another-owner',reviewed='REVIEWED'))
+        self.assertEqual([3001],ids(profile='alex-at',reviewed='REVIEWED'))
+        self.assertEqual([3006],ids(legacy='synthetic-owner',ownerDecision='INTERESTED',source='CAREER_BOARDS',publication='UNKNOWN'))
+        self.assertEqual([],ids(owner='another-owner',legacy='synthetic-owner',ownerDecision='INTERESTED'))
+        self.assertEqual([3008,3011,3002,3009,3007,3010,3005,3006,3012],ids(ownerDecision='NONE'))
+        self.assertEqual(ids(ownerDecision='NONE'),ids(reviewed='UNREVIEWED'))
+        self.assertEqual([3007],ids(availability='CLOSED',arrangement='ONSITE',geography='AUSTRIA'))
+        self.assertEqual([3008,3010,3012],ids(geography='UNKNOWN',availability='UNVERIFIED',arrangement='UNKNOWN'))
+        self.assertEqual([3005],ids(geography='REMOTE_EUROPE',arrangement='REMOTE'))
+        self.assertEqual([3003],ids(geography='REMOTE_WORLDWIDE',arrangement='REMOTE'))
+        self.assertEqual([3002],ids(geography='AUSTRIA',arrangement='HYBRID'))
+        self.assertEqual([],ids(geography='AUSTRIA',arrangement='REMOTE',reviewed='REVIEWED'))
+        self.assertNotIn(3006,ids(status='CANDIDATES'))
+        reviewed=query(reviewed='REVIEWED',ownerDecision='INTERESTED')[0]
+        self.assertTrue(reviewed[11])
+        self.assertNotEqual(reviewed[38],reviewed[39])  # Current reevaluation does not erase the earlier decision.
+        exact=query(exact=3001)[0]
+        self.assertEqual('3001',exact[1]); self.assertEqual(reviewed[38],exact[38])
+        self.assertEqual('INTERESTED',exact[12])
+        self.assertEqual(7,int(self.sql('SELECT count(*) FROM review_feedback;')[0]))
+        self.assertEqual(['f|f|f'],self.sql("SET ROLE job_agent_page_reader; SELECT has_column_privilege(current_user,'source_items','raw_payload','SELECT'),has_column_privilege(current_user,'source_observation_facts','facts','SELECT'),has_table_privilege(current_user,'review_feedback','INSERT'); RESET ROLE;"))
+
     def test_current_profiles_sources_pagination_and_reader_permissions(self):
         self.sql("""
 INSERT INTO employers(source_namespace,external_id,name) VALUES

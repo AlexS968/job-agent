@@ -256,3 +256,16 @@ mutable privilege baselines; immutable constants and sequential-call regression
 correct that defect without widening grants. Earlier results remain initial-run
 evidence. Independent review, required PR CI/Sonar and shared cloud/security release
 remain pending. No release/cloud acceptance or Phase 9C completion is claimed.
+
+### Phase 9C Step 4: shared vacancy browsing (locally prepared)
+
+The [protected page browsing increment](docs/PHASE_6A_PAGE.md#phase-9c-step-4-vacancy-browsing-locally-prepared)
+adds independent AND filters and deterministic publication-date ordering before
+counts/pagination, while preserving DE/AT profiles, owner decisions, uncertainty and
+exact-request recovery outside the filtered list. No new age cutoff, country policy,
+provider call, migration, grants, Java image or recurring job. Local evidence:
+all 44 selected Python API/SQL cases successful across the initial run and affected
+fixture-cleanup pair reruns, plus 29 Node tests. The guide preserves both fixture
+failures and exact run results; no clean full-suite rerun is claimed. Independent
+review, required CI/Sonar and the existing shared Phase 9C release/cloud acceptance
+remain separate gates. Phase 9C is not complete.

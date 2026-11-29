@@ -18,7 +18,7 @@
     <h1>Job Agent vacancies</h1>
     <p>Current stored evaluations. Eligibility and salary marked unknown still need verification.</p>
     <p>Owner decisions are personal judgments, not verified vacancy facts or automatic changes to selection criteria.</p>
-    <nav hidden id="profiles" aria-label="Work country"><button data-profile="alex-de" aria-pressed="true">Germany</button>
+    <nav hidden id="profiles" aria-label="Evaluation profile"><button data-profile="alex-de" aria-pressed="true">Germany</button>
       <button data-profile="alex-at" aria-pressed="false">Austria</button></nav>
     <section id="quality-section" aria-labelledby="quality-heading" hidden>
       <h2 id="quality-heading">Verified board sample: why few recommendations?</h2>
@@ -37,13 +37,54 @@
         <option value="SHORTLIST">Country-confirmed shortlist</option><option value="ALL">All current observations</option>
         <option value="EXCLUDED">Excluded by the current assessment</option>
         <option value="UNASSESSED">Without a current assessment</option></select>
-      <p>Counts use distinct vacancy identities in exactly the selected source and list scope, not all listings on a platform.
+      <label for="vacancy-publication">Publication evidence</label>
+      <select id="vacancy-publication"><option value="ALL">All publication dates</option>
+        <option value="KNOWN">Known source-reported dates</option><option value="UNKNOWN">Unknown or unresolved dates</option></select>
+      <label for="vacancy-published-from">Published from (inclusive UTC date)</label>
+      <input id="vacancy-published-from" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="publication-filter-help">
+      <label for="vacancy-published-to">Published to (inclusive UTC date)</label>
+      <input id="vacancy-published-to" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="publication-filter-help">
+      <label for="vacancy-reviewed">Owner review</label>
+      <select id="vacancy-reviewed"><option value="ALL">All review states</option>
+        <option value="UNREVIEWED">Unreviewed</option><option value="REVIEWED">Reviewed: a saved decision exists</option></select>
+      <label for="vacancy-availability">Source availability</label>
+      <select id="vacancy-availability"><option value="ALL">All availability evidence</option>
+        <option value="OPEN">Source-supported open</option><option value="CLOSED">Source-supported closed</option>
+        <option value="UNVERIFIED">Unverified</option></select>
+      <label for="vacancy-geography">Advertised geography (independent of evaluation profile)</label>
+      <select id="vacancy-geography"><option value="ALL">All advertised geographies</option>
+        <optgroup label="Countries"><option value="GERMANY">Germany</option><option value="AUSTRIA">Austria</option></optgroup>
+        <optgroup label="Remote scopes"><option value="REMOTE_EUROPE">Remote Europe</option><option value="REMOTE_WORLDWIDE">Remote Worldwide</option></optgroup>
+        <option value="UNKNOWN">Unknown or not classified by the current vocabulary</option></select>
+      <label for="vacancy-arrangement">Advertised working arrangement</label>
+      <select id="vacancy-arrangement"><option value="ALL">All arrangements</option>
+        <option value="REMOTE">Remote</option><option value="HYBRID">Hybrid</option><option value="ONSITE">On-site</option>
+        <option value="UNKNOWN">Unknown or conflicting</option></select>
+      <label for="vacancy-owner-decision">Owner decision</label>
+      <select id="vacancy-owner-decision"><option value="ALL">All owner decisions</option>
+        <option value="INTERESTED">Interested</option><option value="NOT_INTERESTED">Not a fit</option>
+        <option value="NEED_MORE_INFO">Needs clarification</option><option value="NONE">No saved decision</option></select>
+      <label for="vacancy-sort">Publication date order</label>
+      <select id="vacancy-sort"><option value="NEWEST">Newest first</option><option value="OLDEST">Oldest first</option></select>
+      <button id="reset-vacancy-filters" type="button">Reset filters</button>
+      <p id="publication-filter-help">Filters combine with AND. A date range selects known publication dates only; timestamp dates use UTC.
+        Date-only claims have no assumed time. Within a day, timed claims precede date-only claims.
+        Unknown or unresolved dates always come last, ordered by first storage newest first. Relative wording is not converted into a publication instant.</p>
+      <p>Browse filters apply to the vacancy list below; diagnostic sections retain their labeled samples.</p>
+      <p>Counts use distinct vacancy identities matching all selected filters and list scope, not all listings on a platform.
         Unknown salary or eligibility is not a confirmed exclusion. Check the posting or ask the employer about salary and work-country permission; the owner must check personal authorization separately. Job Agent needs further source evidence for unclear roles. Individual cards identify the applicable gaps. Role candidates are not country recommendations.
         Per-vacancy failure history is unavailable: missing assessments do not establish failed or queued work.</p>
     </div>
     <p id="state" role="status">Sign in to view vacancies.</p>
     <button id="retry" hidden>Retry this read</button>
     <section id="enrichment-status" aria-live="polite" hidden></section>
+    <section id="pending-decisions" hidden aria-labelledby="pending-decisions-heading">
+      <h2 id="pending-decisions-heading">Saved request recovery</h2>
+      <p>These saved requests belong to this owner and evaluation profile. Recovery cards are outside the filtered list and its count.
+        Opening a recovery card does not resend, cancel or replace its saved request.</p>
+      <p id="pending-decisions-state" role="status"></p>
+      <div id="pending-decision-controls"></div><div id="pending-decision-card"></div>
+    </section>
     <div id="items"></div>
     <button id="more" hidden>More</button>
     <section id="yield-section" aria-labelledby="yield-heading" hidden>

@@ -137,6 +137,61 @@ function clearResolvedDecision(owner, request) {
   return false;
 }
 
+async function readRecoveryVacancy(owner, selectedProfile, vacancyId) {
+  const requestToken = token;
+  if (!owner || owner!==feedbackOwner || !requestToken) return null;
+  const query = new URLSearchParams({profile:selectedProfile,source:"ALL",status:"ALL",vacancyId:String(vacancyId),limit:"1"});
+  const response = await readFetch("/vacancies?" + query, {headers:{Authorization:"Bearer " + requestToken},cache:"no-store"});
+  if (!response.ok) throw Error("Current context could not be refreshed. The saved request is retained.");
+  const page = await response.json();
+  if (feedbackOwner!==owner || token!==requestToken) return null;
+  if (page.profile!==selectedProfile || page.items.length!==1 || page.items[0].vacancyId!==vacancyId || !page.items[0].reviewContext) {
+    throw Error("The selected vacancy context is unavailable. The saved request is retained for review.");
+  }
+  return page.items[0];
+}
+let pendingReadGeneration = 0;
+function renderPendingDecisions(clearCard = true) {
+  const panel = document.querySelector("#pending-decisions"), controls = document.querySelector("#pending-decision-controls");
+  const recoveryCard = document.querySelector("#pending-decision-card"), message = document.querySelector("#pending-decisions-state");
+  if (clearCard) { ++pendingReadGeneration; recoveryCard.replaceChildren(); }
+  controls.replaceChildren(); message.textContent = "";
+  const owner = feedbackOwner, selectedProfile = profile;
+  if (!owner || !token) { recoveryCard.replaceChildren(); panel.hidden = true; return; }
+  try {
+    const prefix = pendingDecisionPrefix + encodeURIComponent(owner) + ":" + selectedProfile + ":";
+    for (let index = 0; index < sessionStorage.length; index++) {
+      if (index >= maximumPendingDecisions + 4) throw Error("Pending request storage needs review; no requests were discarded.");
+      const key = sessionStorage.key(index);
+      if (!key?.startsWith(prefix)) continue;
+      const suffix = key.slice(prefix.length), vacancyId = Number(suffix);
+      if (!Number.isSafeInteger(vacancyId) || vacancyId<=0 || String(vacancyId)!==suffix) throw Error("Pending request identity needs review; no request was discarded.");
+      const retained = readPendingDecision(owner,selectedProfile,vacancyId);
+      if (!retained) throw Error("Pending request needs review; no replacement was created.");
+      const button = document.createElement("button"); button.type = "button";
+      button.textContent = `Review saved request for vacancy ${vacancyId}`;
+      button.addEventListener("click", async () => {
+        const generation = ++pendingReadGeneration;
+        const stillRetained = () => feedbackOwner===owner && profile===selectedProfile &&
+          JSON.stringify(readPendingDecision(owner,selectedProfile,vacancyId))===JSON.stringify(retained);
+        button.disabled = true;
+        try {
+          if (!stillRetained()) return;
+          message.textContent = "Loading the saved request's current vacancy context…";
+          const item = await readRecoveryVacancy(owner,selectedProfile,vacancyId);
+          if (!item || generation!==pendingReadGeneration || !stillRetained() || selectedView()!=="vacancies") return;
+          recoveryCard.replaceChildren(renderVacancy(item,selectedProfile));
+          message.textContent = "Recovery card loaded independently of the active filters. Retry uses the original saved UUID and payload.";
+        } catch (error) {
+          if (generation===pendingReadGeneration && feedbackOwner===owner) message.textContent = error.message;
+        } finally { button.disabled = false; }
+      });
+      controls.append(button);
+    }
+    panel.hidden = !controls.children.length && !recoveryCard.children.length;
+  } catch (error) { panel.hidden = false; message.textContent = error.message; }
+}
+
 function feedbackEditor(item, selectedProfile, replaceCard) {
   const section = document.createElement("section");
   const heading = document.createElement("h3"); heading.textContent = "Your decision";
@@ -192,17 +247,8 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
     const rejected = rejectedRequest;
     try {
       if (!rejected || !stillPending(rejected)) throw Error("Pending request changed. Reopen this card before recovery.");
-      const refreshToken = token;
-      const query = new URLSearchParams({profile:selectedProfile,source:"ALL",status:"ALL",vacancyId:String(item.vacancyId),limit:"1"});
-      const response = await readFetch("/vacancies?" + query, {headers:{Authorization:"Bearer " + refreshToken},cache:"no-store"});
-      if (!response.ok) throw Error("Current context could not be refreshed. The saved request is retained.");
-      const page = await response.json();
-      if (!stillPending(rejected) || token !== refreshToken) return;
-      if (page.profile !== selectedProfile || page.items.length !== 1 || page.items[0].vacancyId !== item.vacancyId) {
-        throw Error("The selected vacancy context is unavailable. The saved request is retained for review.");
-      }
-      refreshedItem = page.items[0];
-      if (!refreshedItem.reviewContext) throw Error("No current context is available. The saved request is retained for review.");
+      refreshedItem = await readRecoveryVacancy(owner,selectedProfile,item.vacancyId);
+      if (!refreshedItem || !stillPending(rejected)) return;
       latest.textContent = refreshedItem.ownerDecision ?
         `${readable(refreshedItem.ownerDecision)}${refreshedItem.ownerReason ? " — " + readable(refreshedItem.ownerReason) : ""}` +
           (refreshedItem.earlierDecisionContext ? " (recorded for an earlier or legacy context)" : "") : "No owner decision recorded.";
@@ -220,6 +266,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
       if (clearResolvedDecision(owner, rejectedRequest)) {
         if (replaceCard) replaceCard(refreshedItem);
         else section.replaceChildren(renderVacancy(refreshedItem, selectedProfile));
+        renderPendingDecisions(false);
       }
     } catch (error) { status.textContent = error.message; }
   });
@@ -278,50 +325,81 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
       pendingRequest = readPendingDecision(owner, selectedProfile, item.vacancyId);
       if (pendingRequest) restorePending();
       else { lockSelection(false); button.textContent = "Save decision"; }
+      if (!pendingRequest && selectedProfile===profile && selectedView()==="vacancies" &&
+          (vacancySelection().reviewed!=="ALL" || vacancySelection().ownerDecision!=="ALL")) await reloadVacancies();
     } catch (error) {
       if (feedbackOwner !== owner) return;
       status.textContent = error.message;
       if (!error.permanent) status.textContent += " Retry the saved request; reload restores it after sign-in in this tab.";
-    } finally { button.disabled = false; }
+    } finally { button.disabled = false; renderPendingDecisions(false); }
   });
   section.append(choiceLabel, reasonLabel, button, status, refresh, retire);
   return section;
 }
+const vacancyControls = {
+  source: {id:"vacancy-source", initial:"ALL"}, status: {id:"vacancy-status", initial:"CANDIDATES"},
+  publication: {id:"vacancy-publication", initial:"ALL"}, publishedFrom: {id:"vacancy-published-from", initial:""},
+  publishedTo: {id:"vacancy-published-to", initial:""}, reviewed: {id:"vacancy-reviewed", initial:"ALL"},
+  availability: {id:"vacancy-availability", initial:"ALL"}, geography: {id:"vacancy-geography", initial:"ALL"},
+  arrangement: {id:"vacancy-arrangement", initial:"ALL"}, ownerDecision: {id:"vacancy-owner-decision", initial:"ALL"},
+  sort: {id:"vacancy-sort", initial:"NEWEST"},
+};
+let vacancyRequest = 0;
+function vacancySelection() {
+  return Object.fromEntries(Object.entries(vacancyControls).map(([key,control]) => [key,document.querySelector("#"+control.id).value]));
+}
+function publicationRangeState() {
+  const unknown = document.querySelector("#vacancy-publication").value === "UNKNOWN";
+  for (const id of ["vacancy-published-from","vacancy-published-to"]) {
+    const input = document.querySelector("#"+id); input.disabled = unknown;
+    if (unknown) input.value = "";
+  }
+}
+function reloadVacancies() {
+  readRecovery.cancel(); offset = 0; return load();
+}
+function resetVacancyFilters() {
+  for (const control of Object.values(vacancyControls)) document.querySelector("#"+control.id).value = control.initial;
+  publicationRangeState(); return reloadVacancies();
+}
 async function load() {
-  const selectedProfile = profile, requestedOffset = offset;
-  const selectedSource = document.querySelector("#vacancy-source").value;
-  const selectedStatus = document.querySelector("#vacancy-status").value;
+  renderPendingDecisions();
+  const selectedProfile = profile, requestedOffset = offset, selection = vacancySelection();
+  const request = ++vacancyRequest, requestedOwner = feedbackOwner, requestedToken = token;
+  const isCurrent = () => request===vacancyRequest && requestedOwner===feedbackOwner && requestedToken===token &&
+    selectedProfile===profile && JSON.stringify(selection)===JSON.stringify(vacancySelection()) && selectedView()==="vacancies";
+  // Filter/profile changes reset offset to zero. Invalidate old decisions before
+  // awaiting their replacement, but retain matching cards for further-page reads.
+  if (requestedOffset === 0) items.replaceChildren();
   const country = selectedProfile === "alex-de" ? "Germany" : "Austria";
-  document.querySelector("#selected-country").textContent = `${country} vacancy review`;
+  document.querySelector("#selected-country").textContent = `${country} evaluation profile — vacancy review`;
   document.querySelectorAll("[data-profile]").forEach(button =>
     button.setAttribute("aria-pressed", String(button.dataset.profile === profile)));
   state.textContent = "Loading vacancies…";
   more.hidden = true;
   retry.hidden = true;
   try {
-    const query = new URLSearchParams({profile:selectedProfile, source:selectedSource, status:selectedStatus,
-      offset:String(requestedOffset),limit:"20"});
-    const response = await readFetch("/vacancies?" + query, {headers:{Authorization:"Bearer " + token},cache:"no-store"});
+    const query = new URLSearchParams({profile:selectedProfile,...selection,offset:String(requestedOffset),limit:"20"});
+    const response = await readFetch("/vacancies?" + query, {headers:{Authorization:"Bearer " + requestedToken},cache:"no-store"});
     if (response.status === 401 || response.status === 403) throw Error("Access expired or denied. Sign in again.");
+    if (response.status === 400) throw Error("Check the selected filters and the From/To publication-date range, then retry.");
     if (!response.ok) throw Error("Vacancies could not be loaded. Please retry later.");
     const page = await response.json();
-    if (selectedProfile !== profile || requestedOffset !== offset ||
-        selectedSource !== document.querySelector("#vacancy-source").value ||
-        selectedStatus !== document.querySelector("#vacancy-status").value) return;
+    if (!isCurrent()) return;
     const enrichment = document.querySelector("#enrichment-status");
     enrichment.replaceChildren(renderEnrichmentStatus(page.enrichment || {}));
     enrichment.hidden = !token;
-    if (requestedOffset === 0) items.replaceChildren();
     for (const item of page.items) items.append(renderVacancy(item, selectedProfile));
     const scope = document.querySelector("#vacancy-status").selectedOptions[0].textContent;
     state.textContent = page.total ?
-      `${scope}: ${page.total} distinct stored vacancies for the selected source scope; showing ${items.children.length}. ` +
+      `${scope}: ${page.total} distinct stored vacancies matching all selected filters; showing ${items.children.length}. ` +
       `Assessment profile: ${country}. Advertised geography is not work-country eligibility.` :
-      `No stored vacancies match these filters for the ${country} assessment. Other sources or list scopes may contain observations.`;
+      `No stored vacancies match all selected filters for the ${country} assessment. Use Reset filters to widen the selection.`;
+    if (page.pageLimitReached) state.textContent += " Pagination limit reached; narrow the filters to inspect more matches.";
     if (page.nextOffset !== null) { offset = page.nextOffset; more.hidden = false; }
   } catch (error) {
     if (error.name === "AbortError") return;
-    if (selectedProfile !== profile) return;
+    if (!isCurrent()) return;
     state.textContent = `${country} vacancies could not be loaded. ${error.message}`;
     retry.hidden = false;
   }
@@ -384,6 +462,7 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
     }
   }
   card.append(renderVacancyDates(item.dateFacts || {}));
+  card.append(paragraph("Advertised working arrangement: " + ({REMOTE:"Remote",HYBRID:"Hybrid",ONSITE:"On-site"}[item.workingArrangement] || "Unknown or conflicting") + ". This is not work-country eligibility."));
   const explanation = item.explanation;
   card.append(paragraph("Application assessment: " + explanation.decisionLabel),
     paragraph(explanation.assessment), paragraph(explanation.relevance));
@@ -778,6 +857,7 @@ document.querySelector("#signout").addEventListener("click", () => {
   readRecovery.cancel();
   token = undefined;
   feedbackOwner = undefined;
+  renderPendingDecisions();
   items.replaceChildren();
   document.querySelector("#enrichment-status").replaceChildren();
   document.querySelector("#enrichment-status").hidden = true;
@@ -795,11 +875,13 @@ retry.addEventListener("click", load);
 yieldMore.addEventListener("click", loadYield);
 yieldRetry.addEventListener("click", loadYield);
 qualityRetry.addEventListener("click", loadQuality);
-for (const id of ["vacancy-source", "vacancy-status"]) {
-  document.querySelector("#" + id).addEventListener("change", () => {
-    readRecovery.cancel(); offset = 0; load();
+for (const control of Object.values(vacancyControls)) {
+  document.querySelector("#"+control.id).addEventListener("change", () => {
+    publicationRangeState(); return reloadVacancies();
   });
 }
+document.querySelector("#reset-vacancy-filters").addEventListener("click", resetVacancyFilters);
+
 const code = new URL(location.href).searchParams.get("code");
 if (code) exchangeCode(code, new URL(location.href).searchParams.get("state"))
   .catch(error => authState.textContent = error.message);

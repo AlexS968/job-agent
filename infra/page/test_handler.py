@@ -261,6 +261,56 @@ class PageTest(unittest.TestCase):
         self.assertFalse(item["reviewed"])
         self.assertIsNone(item["reviewContext"])
 
+    def test_browse_filters_are_validated_and_parameterized_before_database_access(self):
+        query={"publication":"KNOWN","publishedFrom":"2026-11-01","publishedTo":"2026-11-30",
+               "reviewed":"REVIEWED","ownerDecision":"INTERESTED","availability":"OPEN",
+               "geography":"GERMANY","arrangement":"REMOTE","sort":"OLDEST"}
+        request=event(profile="alex-at");request["queryStringParameters"].update(query)
+        db=FakeDataApi([row()]); result=page.read_page(request,db)
+        self.assertEqual(200,result["statusCode"])
+        call=db.calls[0]; params={item["name"]:page.cell_value(item["value"]) for item in call["parameters"]}
+        self.assertEqual("alex-at",params["profile"])
+        for key in ("publishedFrom","publishedTo","ownerDecision","availability","geography","arrangement"):
+            self.assertEqual(query[key],params[key]); self.assertIn(":"+key,call["sql"])
+        self.assertIn("publication_day ASC NULLS LAST",call["sql"])
+        self.assertIn("feedback_id IS NOT NULL",call["sql"])
+        self.assertIn("publication_day IS NOT NULL",call["sql"])
+        self.assertNotIn("2026-11-01",call["sql"])
+        for name,choices in page.BROWSE_CHOICES.items():
+            for value in choices:
+                request=event();request["queryStringParameters"][name]=value
+                self.assertEqual(200,page.read_page(request,FakeDataApi())["statusCode"])
+        invalid=[{key:"untrusted ' OR true"} for key in page.BROWSE_DEFAULTS]
+        invalid += [{"publishedFrom":"2026-02-30"},{"publishedTo":"20261130"},
+                    {"publishedFrom":"2026-11-30","publishedTo":"2026-11-01"},
+                    {"publication":"UNKNOWN","publishedFrom":"2026-11-01"},
+                    {"sort":None},{"reviewed":["ALL"]},{"publishedTo":True}]
+        for values in invalid:
+            request=event();request["queryStringParameters"].update(values);db=FakeDataApi()
+            self.assertEqual(400,page.read_page(request,db)["statusCode"],values)
+            self.assertEqual([],db.calls)
+
+    def test_browse_filters_keep_owner_authorization_and_exact_recovery_separate(self):
+        request=event(owner=False);request["queryStringParameters"].update({"reviewed":"REVIEWED","ownerDecision":"INTERESTED"})
+        db=FakeDataApi(); self.assertEqual(403,page.read_page(request,db)["statusCode"]);self.assertEqual([],db.calls)
+        request=event();request["queryStringParameters"].update({"vacancyId":"10","status":"ALL"})
+        db=FakeDataApi([row()]);self.assertEqual(200,page.read_page(request,db)["statusCode"])
+        self.assertEqual(page.VACANCY_LOOKUP_SQL,db.calls[0]["sql"])
+        for name,value in {"geography":"AUSTRIA","reviewed":"UNREVIEWED","sort":"OLDEST"}.items():
+            request["queryStringParameters"][name]=value;db=FakeDataApi()
+            self.assertEqual(400,page.read_page(request,db)["statusCode"]);self.assertEqual([],db.calls)
+            del request["queryStringParameters"][name]
+        for decision,expected in (("NONE","feedback_id IS NULL"),("NOT_INTERESTED","owner_decision = :ownerDecision")):
+            sql,_=page.filtered_vacancy_sql(page.browse_filters({"ownerDecision":decision}))
+            self.assertIn(expected,sql)
+        sql,_=page.filtered_vacancy_sql(page.browse_filters({"reviewed":"UNREVIEWED"}))
+        self.assertIn("feedback_id IS NULL",sql)
+
+    def test_pagination_cap_has_no_unrequestable_next_page(self):
+        result=json.loads(page.read_page(event(limit="2",offset=str(page.MAX_OFFSET)),FakeDataApi([row(),row(),row()]))["body"])
+        self.assertIsNone(result["nextOffset"])
+        self.assertTrue(result["pageLimitReached"])
+
     def test_evidence_unknowns_and_unsafe_link(self):
         db = FakeDataApi([row(), row(url="javascript:alert(1)")])
         result = json.loads(page.read_page(event(), db)["body"])
