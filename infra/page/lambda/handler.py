@@ -1,6 +1,7 @@
 """Read-only, owner-gated vacancy projection for API Gateway HTTP API."""
 
 import logging
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -34,6 +35,61 @@ def advertised_location_sql(column):
       WHEN value IN ('remote worldwide','worldwide','remote anywhere') THEN 'REMOTE_WORLDWIDE'
       ELSE 'UNKNOWN' END
       FROM (SELECT lower(btrim(normalize({column}, NFC))) AS value, {label} AS label) role_location)"""
+
+
+def working_arrangement_sql(column):
+    # Dedicated source location labels only; absence or conflicting labels is unknown.
+    return rf"""(SELECT CASE WHEN length(value)<=255
+      AND value !~ '\m(not|no|except|temporary|weeks?|abroad)\M'
+      AND (remote::int+hybrid::int+onsite::int)=1
+      THEN CASE WHEN remote THEN 'REMOTE' WHEN hybrid THEN 'HYBRID' ELSE 'ONSITE' END
+      ELSE 'UNKNOWN' END FROM (
+        SELECT value,value ~ '\m(remote|fernarbeit)\M' AS remote,
+          value ~ '\mhybrid\M' AS hybrid,value ~ '\m(on-site|onsite|vor ort)\M' AS onsite
+        FROM (SELECT lower(btrim({column})) AS value) location
+      ) labels)"""
+
+
+BROWSE_DEFAULTS = {
+    "publication":"ALL", "publishedFrom":"", "publishedTo":"", "reviewed":"ALL",
+    "availability":"ALL", "geography":"ALL", "arrangement":"ALL", "ownerDecision":"ALL", "sort":"NEWEST",
+}
+BROWSE_CHOICES = {
+    "publication":{"ALL","KNOWN","UNKNOWN"}, "reviewed":{"ALL","REVIEWED","UNREVIEWED"},
+    "availability":{"ALL","OPEN","CLOSED","UNVERIFIED"},
+    "geography":{"ALL","GERMANY","AUSTRIA","REMOTE_EUROPE","REMOTE_WORLDWIDE","UNKNOWN"},
+    "arrangement":{"ALL","REMOTE","HYBRID","ONSITE","UNKNOWN"},
+    "ownerDecision":{"ALL","INTERESTED","NOT_INTERESTED","NEED_MORE_INFO","NONE"},
+    "sort":{"NEWEST","OLDEST"},
+}
+
+
+def browse_filters(query, exact=False):
+    filters = {name:query.get(name,default) for name,default in BROWSE_DEFAULTS.items()}
+    for name, choices in BROWSE_CHOICES.items():
+        if not isinstance(filters[name],str) or filters[name] not in choices:
+            raise ValueError("Unsupported vacancy filter")
+    for name in ("publishedFrom","publishedTo"):
+        value = filters[name]
+        if not isinstance(value,str) or (value and (len(value)!=10 or date.fromisoformat(value).isoformat()!=value)):
+            raise ValueError("Invalid publication date")
+    if filters["publishedFrom"] and filters["publishedTo"] and filters["publishedFrom"]>filters["publishedTo"]:
+        raise ValueError("Publication range is reversed")
+    if filters["publication"]=="UNKNOWN" and (filters["publishedFrom"] or filters["publishedTo"]):
+        raise ValueError("Unknown publication cannot have a date range")
+    if exact and filters != BROWSE_DEFAULTS:
+        raise ValueError("Exact recovery lookup must not use browsing filters")
+    return filters
+
+
+def publication_order(direction):
+    # direction is selected exclusively by validated enum branches, never user SQL.
+    order = "ASC" if direction=="OLDEST" else "DESC"
+    return (f"publication_day {order} NULLS LAST, "
+        "CASE WHEN publication_day IS NOT NULL AND date_facts->'publication'->>'kind'='TIMESTAMP' THEN 0 WHEN publication_day IS NOT NULL THEN 1 ELSE 2 END ASC, "
+        "CASE WHEN publication_day IS NOT NULL AND date_facts->'publication'->>'kind'='TIMESTAMP' "
+        f"THEN (date_facts->'publication'->>'value')::timestamptz END {order} NULLS LAST, "
+        "CASE WHEN publication_day IS NULL THEN first_stored_at END DESC NULLS LAST, vacancy_id DESC")
 
 
 LINKEDIN_SQL = """
@@ -198,14 +254,15 @@ CROSS JOIN LATERAL (SELECT jsonb_build_object('version','review-v1','owner',CAST
 
 # Source/status filters apply before pagination and the total is computed from the same rows.
 # Historical evaluations supply existence only; their assessment is never presented as current.
-SQL = f"""
+ROLE_LOCATION_SQL = "CASE WHEN enrichment.vacancy_id IS NOT NULL THEN coalesce(v.location,card.advertised_location) WHEN v.source_namespace='linkedin' THEN card.advertised_location ELSE v.location END"
+SQL_TEMPLATE = f"""
 WITH profile AS (
   SELECT profile_version, criteria_hash FROM evaluation_profiles WHERE profile_id = :profile
   ORDER BY first_seen_at DESC, profile_version DESC LIMIT 1
 ), observed AS MATERIALIZED (
   SELECT v.id AS vacancy_id, v.title, em.name AS employer, si.id AS source_item_id,
          si.source_namespace, si.input_version, i.original_url, i.application_url, i.expires_at,
-         i.input_fingerprint, v.location,
+         i.input_fingerprint, v.location, dates.facts AS date_facts,
          CASE WHEN v.source_namespace = 'linkedin' THEN 'LINKEDIN'
               WHEN v.source_namespace = 'himalayas' THEN 'HIMALAYAS' ELSE 'CAREER_BOARDS' END AS channel,
          e.id, e.decision, e.role_classification, e.reasons, e.unknowns, e.profile_version,
@@ -215,7 +272,10 @@ WITH profile AS (
          CASE WHEN enrichment.vacancy_id IS NOT NULL THEN coalesce(v.location, card.advertised_location) ELSE card.advertised_location END AS advertised_location,
          work.status AS acquisition_status, work.reason AS acquisition_reason,
          enrichment.description_excerpt, enrichment.description_truncated, enrichment.posted_date_reported,
-         enrichment.posted_relative, enrichment.date_precision, enrichment.working_arrangement,
+         enrichment.posted_relative, enrichment.date_precision,
+         CASE WHEN enrichment.working_arrangement IN ('REMOTE','HYBRID','ONSITE') THEN enrichment.working_arrangement
+              ELSE {working_arrangement_sql(ROLE_LOCATION_SQL)}
+         END AS working_arrangement,
          enrichment.availability_status, enrichment.acquired_at, enrichment.description_source,
          CASE WHEN enrichment.vacancy_id IS NOT NULL THEN {advertised_location_sql('coalesce(v.location, card.advertised_location)')}
               WHEN v.source_namespace = 'linkedin' THEN coalesce(card.parsed_direction, card.advertised_direction, 'UNKNOWN')
@@ -228,6 +288,7 @@ WITH profile AS (
                 WHERE history.vacancy_id = v.id AND history.profile_id = :profile) THEN 'STALE'
               ELSE 'NOT_EVALUATED' END AS evaluation_state
   FROM vacancies v JOIN employers em ON em.id = v.employer_id
+  LEFT JOIN vacancy_date_facts dates ON dates.vacancy_id=v.id
   JOIN LATERAL (
     SELECT si.id, si.source_namespace, si.input_version, si.listing_id, si.fetched_at FROM vacancy_sources vs JOIN source_items si ON si.id = vs.source_item_id
     WHERE vs.vacancy_id = v.id AND si.content_digest IS NOT DISTINCT FROM v.content_digest
@@ -265,14 +326,24 @@ WITH profile AS (
      OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1')
      OR (v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
      OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1'))
+), dated AS (
+  SELECT *, CASE WHEN date_facts->'publication'->>'kind' IN ('TIMESTAMP','DATE_ONLY')
+      AND NOT coalesce((date_facts->>'publicationDisagreement')::boolean,false)
+      AND NOT coalesce((date_facts->>'evidenceLimitReached')::boolean,false)
+      AND date_facts->'publication'->>'value' ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}($|T)'
+      AND left(date_facts->'publication'->>'value',4)<>'0000'
+      THEN left(date_facts->'publication'->>'value',10)::date END AS publication_day,
+    (date_facts->>'firstStoredAt')::timestamptz AS first_stored_at
+  FROM observed
 ), classified AS (
   SELECT *, (id IS NOT NULL AND decision IN ('SUITABLE','NEEDS_REVIEW')
       AND role_classification IN ('PREFERRED','RESERVE') AND country_eligibility = 'CONFIRMED'
       AND (expires_at IS NULL OR expires_at > now())) AS recommended
-  FROM observed
+  FROM dated
 ), filtered AS MATERIALIZED (
   SELECT * FROM classified
   WHERE (:source = 'ALL' OR channel = :source)
+    /* browse_filters */
     AND (expires_at IS NULL OR expires_at > now())
     AND (:status = 'ALL'
       OR (:status = 'SHORTLIST' AND recommended)
@@ -293,12 +364,38 @@ SELECT entries.id, entries.vacancy_id,
        entries.description_excerpt, entries.description_truncated, entries.posted_date_reported, entries.posted_relative,
        entries.date_precision, entries.working_arrangement, entries.availability_status, entries.acquired_at::text, entries.description_source,
        (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget, entries.country_evidence,
-       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, dates.facts::text
+       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, entries.date_facts::text
 FROM (SELECT count(*) AS total FROM filtered) totals
-LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY vacancy_id DESC LIMIT :limit OFFSET :offset) entries ON TRUE
+LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY /* publication_order */ LIMIT :limit OFFSET :offset) entries ON TRUE
 LEFT JOIN LATERAL ({review_context_sql('entries.vacancy_id')}) rc ON TRUE
-LEFT JOIN vacancy_date_facts dates ON dates.vacancy_id=entries.vacancy_id
 """
+
+SQL = SQL_TEMPLATE.replace("/* browse_filters */", "").replace("/* publication_order */",publication_order("NEWEST"))
+
+
+def filtered_vacancy_sql(filters):
+    clauses, parameters = [], []
+    if filters["publication"]!="ALL":
+        clauses.append("publication_day IS NOT NULL" if filters["publication"]=="KNOWN" else "publication_day IS NULL")
+    for key, operator in (("publishedFrom",">="),("publishedTo","<=")):
+        if filters[key]:
+            clauses.append(f"publication_day {operator} CAST(:{key} AS date)")
+            parameters.append(parameter(key,filters[key]))
+    if filters["reviewed"]!="ALL":
+        clauses.append("feedback_id IS NOT NULL" if filters["reviewed"]=="REVIEWED" else "feedback_id IS NULL")
+    for key, expression in (("availability","coalesce(date_facts->'availability'->>'status','UNVERIFIED')"),
+                             ("geography","advertised_direction"),("arrangement","working_arrangement")):
+        if filters[key]!="ALL":
+            clauses.append(f"{expression} = :{key}")
+            parameters.append(parameter(key,filters[key]))
+    if filters["ownerDecision"]=="NONE":
+        clauses.append("feedback_id IS NULL")
+    elif filters["ownerDecision"]!="ALL":
+        clauses.append("owner_decision = :ownerDecision")
+        parameters.append(parameter("ownerDecision",filters["ownerDecision"]))
+    predicates = "AND " + " AND ".join(clauses) if clauses else ""
+    return (SQL_TEMPLATE.replace("/* browse_filters */",predicates)
+            .replace("/* publication_order */",publication_order(filters["sort"])), parameters)
 
 # Exact owner/profile recovery uses the same projection, including supported expired
 # observations. It never makes an expired observation a recommendation.
@@ -1082,27 +1179,31 @@ def read_page(event, client):
         limit = integer(query.get("limit", "20"), 1, MAX_PAGE)
         offset = integer(query.get("offset", "0"), 0, MAX_OFFSET)
         vacancy_id = integer(query["vacancyId"], 1, 9007199254740991) if "vacancyId" in query else None
+        filters = browse_filters(query, exact=vacancy_id is not None)
         if vacancy_id is not None:
             if source != "ALL" or status != "ALL" or offset != 0:
                 raise ValueError("Exact lookup requires the full observation scope")
             limit = 1
     except ValueError:
-        return response(400, {"error": "Invalid pagination or vacancy lookup"})
+        return response(400, {"error": "Invalid vacancy filters, date range, pagination or exact lookup"})
     try:
+        sql, filter_parameters = filtered_vacancy_sql(filters)
         result = client.execute_statement(
             resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
-            database="job_agent", sql=VACANCY_LOOKUP_SQL if vacancy_id is not None else SQL,
+            database="job_agent", sql=VACANCY_LOOKUP_SQL if vacancy_id is not None else sql,
             parameters=[{"name": "profile", "value": {"stringValue": profile}},
                         parameter("source", source), parameter("status", status),
                         {"name": "limit", "value": {"longValue": limit + 1}},
                         {"name": "offset", "value": {"longValue": offset}}] + owner_parameters(event)
-                       + ([parameter("vacancy_id", vacancy_id)] if vacancy_id is not None else []))
+                       + ([parameter("vacancy_id", vacancy_id)] if vacancy_id is not None else filter_parameters))
         records = result.get("records", [])
         items = [item for row in records if (item := decode_row(row))]
         total = cell_value(records[0][24]) if records and len(records[0]) >= 25 else len(items)
         body = {"profile": profile, "source": source, "status": status, "total": total, "items": items[:limit],
-                "nextOffset": offset + limit if len(items) > limit else None,
+                "nextOffset": offset + limit if len(items) > limit and offset + limit <= MAX_OFFSET else None,
                 "enrichment": json.loads(cell_value(records[0][36])) if records and len(records[0]) > 36 else {}}
+        if len(items)>limit and offset+limit>MAX_OFFSET:
+            body["pageLimitReached"] = True
         # Keep full excerpts bounded without dropping vacancies or changing pagination counts.
         if len(json.dumps(body).encode("utf-8")) > MAX_BODY:
             for item in body["items"]:

@@ -516,3 +516,117 @@ skips; 205.852417 ms). `git diff --check` passed. Both failed-run logs and all p
 results remain preserved outside Git. No live repair/provider/AWS call, unrelated
 suite, Terraform, Maven repeat, commit, push or deployment was performed. Shared
 release/security gates and required PR CI/Sonar remain pending.
+
+## Phase 9C Step 4: vacancy browsing (locally prepared)
+
+Prepared from merged PR #81 (`05557d4`) on `codex/9c-vacancy-filters`, in an
+isolated worktree. This is a local uncommitted increment, not deployed behavior.
+It changes page/API browsing and tests only: no Java, migration, grant expansion,
+HCL, acquisition, authentication/session change, image build or live repair.
+
+The Germany/Austria buttons still select the evaluation profile. Independent compact
+controls filter the existing list; all predicates combine with AND in PostgreSQL
+**before** the total, ordering and pagination. Existing source choices and list
+scopes/default `CANDIDATES` remain. No default age cutoff is added; existing source
+expiry behavior is preserved. Diagnostics retain their separately labeled samples.
+
+| API query | Values/default and meaning |
+| --- | --- |
+| `source`, `status` | Existing source and list-scope contracts unchanged. |
+| `publication` | `ALL` (default), `KNOWN`, `UNKNOWN`. Known requires usable, resolved TIMESTAMP/DATE_ONLY calendar evidence. Relative-only, unresolved, missing or unsupported-calendar evidence is unknown for browsing. |
+| `publishedFrom`, `publishedTo` | Optional ISO `YYYY-MM-DD` dates (years 0001–9999). Both boundaries are inclusive; timestamp calendar dates are UTC, DATE_ONLY stays a date. An open end is allowed. A range selects known dates only. Reversed/invalid dates or UNKNOWN plus a range return 400 before DB access; the UI clears/disables the range for UNKNOWN. |
+| `reviewed` | `ALL` (default), `REVIEWED`, `UNREVIEWED`: derived solely from the latest applicable successful owner/profile decision, including the explicit legacy-owner binding. Earlier context/reevaluation does not erase reviewed state. |
+| `availability` | `ALL` (default), `OPEN`, `CLOSED`, `UNVERIFIED`, from Step 3 stored evidence. There is no new live check or closure inference; no current production source mapping emits CLOSED. |
+| `geography` | `ALL` (default), `GERMANY`, `AUSTRIA`, `REMOTE_EUROPE`, `REMOTE_WORLDWIDE`, `UNKNOWN`, using the existing page projection. Countries and remote scopes are separate option groups. Other/unclassified or conflicting countries remain Unknown; e.g. France is recognized in the assessment location vocabulary but is not a new page-geography option in this step. No arbitrary text-country expansion or eligibility change. |
+| `arrangement` | `ALL` (default), `REMOTE`, `HYBRID`, `ONSITE`, `UNKNOWN`. Prefer an existing positive normalized enrichment value; otherwise explicit, bounded dedicated-location labels using the established terms (`remote`/`fernarbeit`, `hybrid`, `on-site`/`onsite`/`vor ort`). Conflicting/negative/temporary labels or absent evidence remain Unknown, never implicitly on-site. Raw provider fields not available through the reader remain unavailable; no raw grants are added. |
+| `ownerDecision` | `ALL` (default), `INTERESTED`, `NOT_INTERESTED`, `NEED_MORE_INFO`, `NONE`. Latest applicable owner/profile decision, distinct from the agent assessment. |
+| `sort` | `NEWEST` (default) or `OLDEST`, publication date only. |
+
+For either direction, known publication days come first. Within the same UTC day,
+timestamp claims sort chronologically in the selected direction; date-only claims
+follow them in both directions without inventing a midnight instant. Equal values
+use vacancy ID descending. Unknown/unresolved publication always follows known
+publication and is ordered by first storage descending (missing storage last), then
+vacancy ID descending. Source/provider precision labels are retained; sorting does
+not independently verify a publication claim or recalculate relative age.
+
+Counts and list membership use the same filtered distinct identities. Filter/sort/
+profile changes reset pagination and invalidate older responses, including a filter
+change away and back. Reset filters keeps the selected profile and restores existing
+list/source defaults plus unrestricted browsing/newest order. After a confirmed save,
+active owner-decision/review-state selections reload so the list/count match the new
+saved state. A failed/unconfirmed save does not change reviewed state. The existing
+20-item page and offset-1000 bounds remain; reaching the bound removes More and
+asks the owner to narrow filters instead of requesting an invalid next offset.
+
+### Pending decisions outside the filtered list
+
+A bounded Saved request recovery section lists only existing local pending records
+for the signed-in owner and selected profile (at most the existing 20-record cap).
+Opening one makes a single authorized exact-vacancy read, independent of active
+filters or list position, with no automatic POST. The recovery card is explicitly
+outside the filtered count. Retry sends the original UUID/payload; 409 recovery
+still refreshes current evidence and requires deliberate exact-request retirement
+before a new decision. Filter changes/reset/sign-out never delete pending records.
+No token or new private card content is persisted; only the existing bounded pending
+payload contract is used. Old/other-owner/profile responses cannot replace current
+results. All existing uncertainty, explicit recovery and late-response protections
+remain. Filter state never enters the vacancy review-context hash.
+
+### Focused local checks passed; shared release pending
+
+The approved Python API/real-migration PostgreSQL run executed 44 tests in 13.262 s:
+43 passed and one existing permission fixture failed because the new browse fixture
+left synthetic profile rows behind. A separately approved cleanup/pair rerun executed
+two tests in 6.875 s: browse passed, but the existing fixture then found the reader
+role already present. The test-only cleanup was completed to remove synthetic rows
+and revoke/drop only reader/writer roles actually created by this new fixture,
+including on failure; pre-existing roles are retained. The approved affected SQL
+pair then passed **2/2**, no failures/errors/skips, in 12.576 s. No production code
+or assertions were changed for these corrections. All 44 selected Python cases have
+successful evidence across these runs; no clean full-module rerun is claimed.
+
+The already-approved Node command subsequently passed **29/29**, no failures,
+cancelled or skipped tests, in 245.475042 ms. Coverage includes every filter,
+representative AND selections, owner/profile/legacy isolation, reviewed state after
+reevaluation, UTC/date-range boundaries, timestamp/date-only/unknown ordering both
+ways, equal-date pagination stability, authorization, filter reset/ABA races,
+filtered-out exact recovery, exact uncertain retries and late-response protection.
+Both failed-run logs and successful logs are retained outside Git for review.
+Lightweight checks passed: three affected Python files' AST syntax, 13 HTML labels/
+unique IDs, 35 local documentation file targets and `git diff --check`. An initial
+syntax inspection caught a quoted SQL-expression f-string error, corrected before
+behavioral verification. Maven, Node-unrelated suites, grant/bootstrap suites,
+Terraform, image builds/scans and live calls were not repeated. Cloud behavior and
+required PR CI/Sonar remain unverified.
+
+Use the shared Phase 9C release after review/required CI/Sonar: satisfy the already
+merged V30–V33/runtime and narrow-role dependencies first, then include this page/
+Lambda package in the same fresh reviewed final Terraform plan/apply. This increment
+requires no additional Java image, migration, grants, AWS resource, schedule or
+intermediate deployment. It adds no always-on cost; actual Lambda/Aurora read cost
+and latency still require account-backed observation, not a new monthly-cost claim.
+
+In the shared authenticated acceptance session, verify all filters and AND counts,
+AT profile plus German remote selection, date boundary/order/unknown handling,
+owner review/decision state, pagination/reset/empty/retry states, and pending-card
+exact replay/409 recovery outside filters. Confirm unauthenticated/unauthorized data
+access is denied. Record source/arrangement vocabulary and sample limitations;
+missing facts remain unknown. No acquisition or repair is authorized by these steps.
+Rollback restores the previous page/Lambda package with a fresh reviewed plan,
+retaining V33, all feedback/source history, grants and pending request records. Do
+not clear unresolved requests to force a save. Phase 9C remains open.
+
+
+Step 4 review follow-up (affected Node verification passed): first-page reads
+invalidate the previous list synchronously before awaiting a replacement response.
+Filter/profile changes therefore cannot leave old actionable cards under a new
+heading after an error. Further-page reads of the same selection retain matching
+loaded cards on failure. Pending request records and independently authorized
+exact recovery remain available; existing generation/late-response fences remain.
+The regression exercises populated results, delayed replacement failure, successful
+retry and failed further-page loading for both filter and profile changes. The
+preceding 29-case Node result describes the prior revision. The separately approved
+Node run passed 30/30 tests (0 failures/cancelled/skips; 246.658625 ms), including
+this regression. `git diff --check` passed. Python/API/SQL and Terraform boundaries
+are unchanged and were not repeated. CI/Sonar and AWS acceptance remain pending.

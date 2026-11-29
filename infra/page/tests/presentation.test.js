@@ -11,6 +11,7 @@ class Element {
   set textContent(value) { this._text = value; this.children = []; }
   get textContent() { return this._text + this.children.map(c => c.textContent ?? c).join(" "); }
   setAttribute() {}
+  get selectedOptions() { return [{textContent:this.value}]; }
   addEventListener(name, callback) { this.listeners[name] = callback; }
 }
 class SessionStore {
@@ -35,6 +36,7 @@ function app(storage = new SessionStore(), owner = "synthetic-owner") {
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../lambda/app.js"), "utf8"), context);
   context.sessionOwner = JSON.stringify(["https://synthetic-issuer.test", owner]);
   vm.runInContext("config = {feedbackEnabled: true}; feedbackOwner = sessionOwner; token = 'synthetic-access-token';", context);
+  vm.runInContext('for (const control of Object.values(vacancyControls)) document.querySelector("#"+control.id).value=control.initial;',context);
   return context;
 }
 const vacancy = {vacancyId: 1, title: "Synthetic Java Engineer", employer: "Synthetic employer",
@@ -468,5 +470,203 @@ test("paired provider publication fields explain compatibility, contradiction an
     assert.match(section.textContent,/provider-derived, approximate/);
     assert.match(section.textContent,/2 days ago.*2026-11-29T12:00:00Z/);
     assert.match(section.textContent,/Original absolute date wording: 2026-11-27T12:00:00Z/);
+  }
+});
+
+
+function pageResponse(items=[],total=items.length,nextOffset=null) {
+  return {ok:true,json:async()=>({items,total,nextOffset,enrichment:{}})};
+}
+function useReads(context,read) {
+  context.readRequest=read;vm.runInContext("readRecovery.read = readRequest",context);
+}
+
+test("browse controls send independent profile/filter values and reset pagination", async () => {
+  const context=app(),urls=[];
+  useReads(context,async url=>{urls.push(url);return pageResponse([decisionItem()],50,20);});
+  const values={source:"HIMALAYAS",status:"ALL",publication:"KNOWN",publishedFrom:"2026-11-01",publishedTo:"2026-11-30",
+    reviewed:"UNREVIEWED",availability:"UNVERIFIED",geography:"GERMANY",arrangement:"REMOTE",ownerDecision:"NONE",sort:"OLDEST"};
+  context.selection=values;
+  vm.runInContext('profile="alex-at"; for(const [key,value] of Object.entries(selection)) document.querySelector("#"+vacancyControls[key].id).value=value; offset=40;',context);
+  await vm.runInContext("load()",context);
+  let params=new URL(urls[0],"https://example.test").searchParams;
+  for(const [key,value] of Object.entries(values)) assert.equal(params.get(key),value);
+  assert.equal(params.get("profile"),"alex-at");assert.equal(params.get("offset"),"40");
+  assert.match(context.document.querySelector("#state").textContent,/matching all selected filters/);
+  context.document.querySelector("#vacancy-sort").value="NEWEST";
+  await context.document.querySelector("#vacancy-sort").listeners.change();
+  params=new URL(urls.at(-1),"https://example.test").searchParams;
+  assert.equal(params.get("offset"),"0");assert.equal(params.get("geography"),"GERMANY");
+  await context.document.querySelector("#more").listeners.click();
+  assert.equal(new URL(urls.at(-1),"https://example.test").searchParams.get("offset"),"20");
+});
+
+test("unknown dates clear the range and reset filters preserves an unresolved exact request", async () => {
+  const storage=new SessionStore(),context=app(storage),urls=[];
+  const pending={requestId:uuid(1),profile:"alex-de",vacancyId:1,context:{version:"review-v1",hash:"d".repeat(64)},decision:"INTERESTED",reason:null};
+  context.pending=pending;vm.runInContext("retainPendingDecision(feedbackOwner,pending)",context);
+  useReads(context,async url=>{urls.push(url);return pageResponse([decisionItem({reviewContext:{version:"review-v1",hash:"e".repeat(64)}})]);});
+  context.document.querySelector("#vacancy-published-from").value="2026-11-01";
+  context.document.querySelector("#vacancy-published-to").value="2026-11-30";
+  context.document.querySelector("#vacancy-publication").value="UNKNOWN";
+  await context.document.querySelector("#vacancy-publication").listeners.change();
+  for(const id of ["vacancy-published-from","vacancy-published-to"]) {
+    assert.equal(context.document.querySelector("#"+id).disabled,true);
+    assert.equal(context.document.querySelector("#"+id).value,"");
+  }
+  assert.equal(storage.length,1);
+  await context.document.querySelector("#reset-vacancy-filters").listeners.click();
+  assert.equal(storage.length,1);
+  const params=new URL(urls.at(-1),"https://example.test").searchParams;
+  assert.equal(params.get("publication"),"ALL");assert.equal(params.get("status"),"CANDIDATES");
+  assert.equal(params.get("sort"),"NEWEST");assert.equal(params.get("offset"),"0");
+  assert.equal(context.document.querySelector("#vacancy-published-from").disabled,false);
+  let submitted;
+  context.crypto={randomUUID:()=>{throw Error("Must replay the pending request");}};
+  context.fetch=async(_url,options)=>{submitted=JSON.parse(options.body);return success(submitted);};
+  await click(context.document.querySelector("#items").children[0].children.at(-1));
+  assert.deepEqual(submitted,pending);assert.equal(storage.length,0);
+});
+
+test("filter ABA and late read responses cannot replace the current result", async () => {
+  const context=app();let resolveFirst;let reads=0;
+  useReads(context,async()=>{if(++reads===1)return new Promise(resolve=>{resolveFirst=resolve;});
+    return pageResponse([decisionItem({title:reads===2?"Austria selection":"Current Germany selection"})]);});
+  const geography=context.document.querySelector("#vacancy-geography"); geography.value="GERMANY";
+  const first=vm.runInContext("load()",context);
+  geography.value="AUSTRIA";await geography.listeners.change();
+  geography.value="GERMANY";await geography.listeners.change();
+  resolveFirst(pageResponse([decisionItem({title:"Obsolete Germany response"})]));await first;
+  assert.match(context.document.querySelector("#items").textContent,/Current Germany selection/);
+  assert.doesNotMatch(context.document.querySelector("#items").textContent,/Obsolete|Austria selection/);
+});
+
+test("empty and denied/invalid reads have distinct states and no automatic browser retry", async () => {
+  const context=app();let calls=0;
+  useReads(context,async()=>{calls++;return pageResponse();});await vm.runInContext("load()",context);
+  assert.match(context.document.querySelector("#state").textContent,/No stored vacancies match all selected filters.*Reset filters/);
+  assert.equal(context.document.querySelector("#more").hidden,true);
+  for(const [status,text] of [[403,/Sign in again/],[400,/Check the selected filters/],[503,/Please retry later/]]) {
+    useReads(context,async()=>{calls++;return {ok:false,status};});const before=calls;
+    await vm.runInContext("load()",context);assert.equal(calls,before+1);
+    assert.match(context.document.querySelector("#state").textContent,text);
+    assert.equal(context.document.querySelector("#retry").hidden,false);
+  }
+});
+
+test("a filtered-out pending vacancy recovers by exact identity without sending filter state", async () => {
+  const storage=new SessionStore(),context=app(storage),urls=[],sent=[];
+  const pending={requestId:uuid(1),profile:"alex-de",vacancyId:5000,context:{version:"review-v1",hash:"d".repeat(64)},decision:"INTERESTED",reason:null};
+  context.pending=pending;vm.runInContext("retainPendingDecision(feedbackOwner,pending)",context);
+  context.document.querySelector("#vacancy-geography").value="AUSTRIA";
+  context.document.querySelector("#vacancy-owner-decision").value="NONE";
+  useReads(context,async url=>{urls.push(url);if(new URL(url,"https://example.test").searchParams.has("vacancyId"))
+    return {ok:true,json:async()=>({profile:"alex-de",items:[decisionItem({vacancyId:5000,title:"Pending Germany role",reviewContext:{version:"review-v1",hash:"e".repeat(64)}})]})};
+    return pageResponse();});
+  await vm.runInContext("load()",context);
+  assert.equal(context.document.querySelector("#items").children.length,0);
+  await context.document.querySelector("#pending-decision-controls").children[0].listeners.click();
+  const params=new URL(urls.at(-1),"https://example.test").searchParams;
+  assert.equal(params.get("vacancyId"),"5000");assert.equal(params.get("profile"),"alex-de");
+  for(const key of ["geography","publication","ownerDecision","offset"])assert.equal(params.has(key),false);
+  const card=context.document.querySelector("#pending-decision-card").children[0];
+  assert.match(card.textContent,/Pending Germany role/);
+  assert.equal(storage.length,1);assert.equal(sent.length,0);
+  context.fetch=async(_url,options)=>{sent.push(JSON.parse(options.body));return sent.length===1?{ok:false,status:409}:success(sent.at(-1));};
+  const section=card.children.at(-1);await click(section);
+  assert.deepEqual(sent[0],pending);
+  const buttons=section.children.filter(child=>child.tag==="button");await buttons[1].listeners.click();buttons[2].listeners.click();
+  assert.equal(storage.length,0);assert.match(card.textContent,/Pending Germany role/);
+  context.crypto={randomUUID:()=>uuid(2)};
+  const fresh=card.children.at(-1);choose(fresh);await click(fresh);
+  assert.equal(sent[1].context.hash,"e".repeat(64));assert.equal(sent[1].requestId,uuid(2));
+  assert.equal(context.document.querySelector("#items").children.length,0);
+});
+
+test("saved-request recovery controls remain owner/profile scoped and clear on sign-out", async () => {
+  const storage=new SessionStore(),context=app(storage);
+  context.pending={requestId:uuid(1),profile:"alex-de",vacancyId:5000,context:{version:"review-v1",hash:"d".repeat(64)},decision:"INTERESTED",reason:null};
+  vm.runInContext("retainPendingDecision(feedbackOwner,pending); renderPendingDecisions()",context);
+  assert.equal(context.document.querySelector("#pending-decision-controls").children.length,1);
+  vm.runInContext('profile="alex-at";renderPendingDecisions()',context);
+  assert.equal(context.document.querySelector("#pending-decision-controls").children.length,0);
+  const other=app(storage,"other-owner");vm.runInContext("renderPendingDecisions()",other);
+  assert.equal(other.document.querySelector("#pending-decision-controls").children.length,0);
+  vm.runInContext('feedbackOwner=undefined;token=undefined;renderPendingDecisions()',context);
+  assert.equal(context.document.querySelector("#pending-decisions").hidden,true);
+  assert.equal(storage.length,1);
+});
+
+test("a confirmed decision reloads an active unreviewed filter without replaying the POST", async () => {
+  const context=app(),requests=[];let posted=0;
+  const item=decisionItem();context.crypto={randomUUID:()=>uuid(1)};
+  context.document.querySelector("#vacancy-reviewed").value="UNREVIEWED";
+  useReads(context,async url=>{requests.push(url);return pageResponse(posted?[]:[item]);});
+  context.fetch=async(_url,options)=>{posted++;return success(JSON.parse(options.body));};
+  await vm.runInContext("load()",context);
+  const section=context.document.querySelector("#items").children[0].children.at(-1);
+  choose(section);await click(section);
+  assert.equal(posted,1);assert.equal(requests.length,2);
+  assert.equal(context.document.querySelector("#items").children.length,0);
+  assert.match(context.document.querySelector("#state").textContent,/No stored vacancies match/);
+});
+
+
+test("filter/profile replacement failure clears old actions but failed further-page reads retain matching cards", async () => {
+  for (const change of ["filter","profile"]) {
+    const storage=new SessionStore(),context=app(storage),urls=[];
+    const pending={requestId:uuid(1),profile:"alex-de",vacancyId:42,
+      context:{version:"review-v1",hash:"d".repeat(64)},decision:"INTERESTED",reason:null};
+    context.pending=pending;vm.runInContext("retainPendingDecision(feedbackOwner,pending)",context);
+    let phase="initial",failReplacement;
+    useReads(context,async url=>{
+      urls.push(url);
+      const query=new URL(url,"https://example.test").searchParams;
+      if(query.has("vacancyId")) return {ok:true,json:async()=>({profile:query.get("profile"),
+        items:[decisionItem({vacancyId:42,title:"Independent pending recovery"})]})};
+      if(phase==="initial") return pageResponse([decisionItem({title:"Previous selection"})],50,20);
+      if(phase==="replacement") return new Promise(resolve=>{failReplacement=resolve;});
+      if(phase==="retry") return pageResponse([decisionItem({vacancyId:2,title:"New matching selection"})],50,20);
+      return {ok:false,status:503};
+    });
+    await vm.runInContext("load()",context);
+    const items=context.document.querySelector("#items");
+    assert.equal(items.children.length,1);
+    assert.match(items.textContent,/Previous selection.*Save decision/);
+    const oldCard=items.children[0];phase="replacement";
+    let replacement;
+    if(change==="filter") {
+      context.document.querySelector("#vacancy-geography").value="AUSTRIA";
+      replacement=context.document.querySelector("#vacancy-geography").listeners.change();
+    } else {
+      replacement=vm.runInContext('profile="alex-at";reloadVacancies()',context);
+    }
+    // The old actionable card must be removed synchronously, before read failure.
+    assert.equal(items.children.length,0);assert.equal(items.children.includes(oldCard),false);
+    assert.equal(storage.length,1);
+    failReplacement({ok:false,status:503});await replacement;
+    assert.equal(items.children.length,0);
+    assert.doesNotMatch(items.textContent,/Previous selection|Save decision/);
+    assert.equal(context.document.querySelector("#retry").hidden,false);
+    assert.equal(vm.runInContext('readPendingDecision(feedbackOwner,"alex-de",42).requestId',context),uuid(1));
+    if(change==="filter") {
+      await context.document.querySelector("#pending-decision-controls").children[0].listeners.click();
+      assert.match(context.document.querySelector("#pending-decision-card").textContent,/Independent pending recovery/);
+      const exact=new URL(urls.at(-1),"https://example.test").searchParams;
+      assert.equal(exact.get("vacancyId"),"42");assert.equal(exact.has("geography"),false);
+      assert.equal(items.children.length,0);assert.equal(storage.length,1);
+    }
+    phase="retry";await context.document.querySelector("#retry").listeners.click();
+    assert.equal(items.children.length,1);assert.match(items.textContent,/New matching selection/);
+    const retryQuery=new URL(urls.at(-1),"https://example.test").searchParams;
+    assert.equal(retryQuery.get("offset"),"0");
+    assert.equal(retryQuery.get(change==="filter"?"geography":"profile"),change==="filter"?"AUSTRIA":"alex-at");
+    const matchingCard=items.children[0];phase="further";
+    await context.document.querySelector("#more").listeners.click();
+    assert.equal(new URL(urls.at(-1),"https://example.test").searchParams.get("offset"),"20");
+    assert.equal(items.children.length,1);assert.equal(items.children[0],matchingCard);
+    assert.match(items.textContent,/New matching selection.*Save decision/);
+    assert.equal(context.document.querySelector("#retry").hidden,false);
+    assert.equal(storage.length,1);
   }
 });
