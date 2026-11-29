@@ -273,6 +273,76 @@ INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash)
         finally:
             self.sql("TRUNCATE vacancies,source_items,employers,evaluation_profiles RESTART IDENTITY CASCADE;")
 
+    def test_shared_dates_selection_context_and_column_grants(self):
+        self.sql("""
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader LOGIN; END IF;
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_feedback_writer') THEN CREATE ROLE job_agent_feedback_writer LOGIN; END IF;
+END $$;
+TRUNCATE vacancies,source_items,employers,evaluation_profiles,gmail_alert_messages RESTART IDENTITY CASCADE;
+INSERT INTO employers(source_namespace,external_id,name) VALUES('synthetic','dates','Synthetic employer');
+INSERT INTO vacancies(employer_id,source_namespace,listing_id,title,content_digest)
+ VALUES(1,'himalayas','fixture','Java Engineer',repeat('a',64));
+INSERT INTO source_items(source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,
+ created_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+VALUES('himalayas','one','himalayas','fixture','https://example.test/job','2026-11-20T12:00:00Z',
+ '2026-11-29T12:00:00Z','{}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64)),
+ ('linkedin:gmail','two','linkedin','fixture','https://example.test/job','2026-11-19T12:00:00Z',
+ '2026-11-30T12:00:00Z','{}','linkedin-alert-v1','v1',repeat('a',64),repeat('c',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1,1),(1,2);
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ VALUES(1,1,repeat('b',64),'https://example.test/job');
+INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES('alex-de','v1',repeat('d',64));
+""")
+        self.sql(";".join(reader.GRANTS) + ";GRANT SELECT ("+",".join(feedback.READ_COLUMNS)+") ON review_feedback TO job_agent_page_reader;")
+        for table, columns in feedback.WRITER_SELECT.items():
+            self.sql("GRANT SELECT ("+",".join(columns)+") ON "+table+" TO job_agent_feedback_writer;")
+        self.sql("GRANT USAGE ON SCHEMA public TO job_agent_feedback_writer;")
+
+        def append(at, publication, availability=None):
+            facts = {"version":"vacancy-dates-v1","publication":publication,
+                     "availability":availability or {"status":"UNVERIFIED"}}
+            self.sql("INSERT INTO source_observation_facts(source_item_id,observed_at,facts) VALUES(1,'"+at+"','"+
+                     json.dumps(facts).replace("'","''")+"'::jsonb);")
+        def facts():
+            return json.loads(self.sql("SET ROLE job_agent_page_reader; SELECT facts::text FROM vacancy_date_facts WHERE vacancy_id=1; RESET ROLE;")[0])
+        def context(role="job_agent_page_reader"):
+            statement = page.review_context_sql("1").replace(":profile","'alex-de'")
+            return self.sql("SET ROLE "+role+"; SELECT context_hash FROM ("+statement+") ctx; RESET ROLE;")[0]
+        timestamp={"kind":"TIMESTAMP","precision":"SOURCE_REPORTED","value":"2026-11-20T10:00:00Z",
+                   "day":"2026-11-20","field":"pubDate","wording":"2026-11-20T10:00:00Z"}
+        append("2026-11-29T12:00:00Z",timestamp)
+        baseline=facts(); token=context()
+        self.assertTrue(baseline["firstStoredAt"].startswith("2026-11-29"))
+        self.assertTrue(baseline["firstAlertReceivedAt"].startswith("2026-11-19"))
+        self.assertEqual("TIMESTAMP",baseline["publication"]["kind"])
+        self.assertEqual(token,context("job_agent_feedback_writer"))
+        self.assertEqual(token,context())  # Reading later alone cannot change context.
+        statement = page.review_context_sql("1").replace(":profile","'alex-de'")
+        other_zone = self.sql("SET TIME ZONE 'Europe/Berlin'; SET ROLE job_agent_page_reader; SELECT context_hash FROM ("+statement+") ctx; RESET ROLE;")[0]
+        self.assertEqual(token,other_zone)
+        append("2026-11-30T12:00:00Z",{"kind":"UNKNOWN","precision":"UNKNOWN"})
+        self.assertEqual(token,context())  # No-information retrieval must not erase earlier evidence.
+        self.assertEqual(baseline["firstStoredAt"],facts()["firstStoredAt"])
+        append("2026-12-01T12:00:00Z",{"kind":"DATE_ONLY","precision":"SOURCE_REPORTED","value":"2026-11-20","day":"2026-11-20"},
+               {"status":"OPEN","basis":"SOURCE_PUBLISHED_LIST","checkedAt":"2026-12-01T12:00:00Z"})
+        self.assertEqual("TIMESTAMP",facts()["publication"]["kind"])
+        checked=facts()["availability"]["checkedAt"]
+        append("2026-12-02T12:00:00Z",{"kind":"UNKNOWN","precision":"UNKNOWN"})
+        self.assertEqual(checked,facts()["availability"]["checkedAt"])
+        append("2026-12-03T12:00:00Z",{"kind":"UNKNOWN","precision":"UNKNOWN"},
+               {"status":"CLOSED","basis":"SYNTHETIC_EXPLICIT_STATUS","checkedAt":"2026-12-03T12:00:00Z"})
+        self.assertEqual("CLOSED",facts()["availability"]["status"])
+        self.assertNotEqual(token,context())
+        append("2026-12-04T12:00:00Z",{**timestamp,"value":"2026-11-21T10:00:00Z","day":"2026-11-21"})
+        self.assertEqual("UNKNOWN",facts()["publication"]["kind"])
+        self.assertTrue(facts()["publicationDisagreement"])
+        self.assertEqual(3,len(facts()["publicationEvidence"]))
+        self.assertEqual(["f|f|f"],self.sql("SET ROLE job_agent_page_reader; SELECT "
+            "has_column_privilege(current_user,'source_items','raw_payload','SELECT'), "
+            "has_column_privilege(current_user,'source_observation_facts','facts','SELECT'), "
+            "has_table_privilege(current_user,'vacancy_date_facts','UPDATE'); RESET ROLE;"))
+
     def test_current_profiles_sources_pagination_and_reader_permissions(self):
         self.sql("""
 INSERT INTO employers(source_namespace,external_id,name) VALUES
@@ -316,11 +386,11 @@ CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         self.assertEqual([], before["selectedColumns"])
         self.sql("CREATE ROLE job_agent_migrator LOGIN; GRANT USAGE ON SCHEMA public TO job_agent_migrator;")
         for table in reader.TABLE_COLUMNS:
-            kind = "VIEW" if table == "linkedin_enrichment_owner_status" else "TABLE"
+            kind = "VIEW" if table in ("linkedin_enrichment_owner_status", "vacancy_date_facts") else "TABLE"
             self.sql(f"ALTER {kind} public.{table} OWNER TO job_agent_migrator;")
         # Match V30 ownership: the narrow status view is owned by the migrator, not the reader.
         for table in ("linkedin_enrichment_budget_checkpoints", "linkedin_enrichment_budget_reservations",
-                      "linkedin_enrichment_owner_notices"):
+                      "linkedin_enrichment_owner_notices", "source_observation_facts"):
             self.sql(f"ALTER TABLE public.{table} OWNER TO job_agent_migrator;")
         self.sql("ALTER TABLE public.review_feedback OWNER TO job_agent_migrator;")
         for grant in reader.GRANTS[:2]:

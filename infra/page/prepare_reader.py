@@ -18,6 +18,8 @@ MIGRATOR = "job_agent_migrator"
 SECRET_NAME = "job-agent-p5a-page-reader"
 REGION = "us-east-1"
 DATABASE = "job_agent"
+DATE_GRANTS = {"vacancy_date_facts": ("vacancy_id", "facts")}
+DATE_COLUMNS = {f"{table}.{column}" for table, columns in DATE_GRANTS.items() for column in columns}
 SOURCE_REPORT_GRANTS = {
     "source_items": ("created_at",),
     "vacancy_candidate_assessments": ("source_item_id", "policy_version", "decision"),
@@ -41,6 +43,7 @@ EVALUATION_INPUT_COLUMNS = {f"{table}.{column}" for table, columns in EVALUATION
 COUNTRY_EVIDENCE_GRANTS = {"vacancy_evaluations": ("country_evidence",)}
 COUNTRY_EVIDENCE_COLUMNS = {"vacancy_evaluations.country_evidence"}
 TABLE_COLUMNS = {
+    **DATE_GRANTS,
     **EVALUATION_INPUT_GRANTS,
     **ENRICHMENT_GRANTS,
     "source_items": ("id", "source_namespace", "listing_id", "content_digest", "input_version", "fetched_at"),

@@ -153,8 +153,9 @@ FROM (
         v.source_namespace, si.input_version, v.content_digest,
         encode(sha256(convert_to(jsonb_build_array(v.title,v.location,card.source_item_id,
             card.advertised_title,card.advertised_employer,card.advertised_location,
-            card.direction_evidence,card.parsed_direction,card.advertised_direction)::text,'UTF8')),'hex') AS display_hash
+            card.direction_evidence,card.parsed_direction,card.advertised_direction,dates.facts)::text,'UTF8')),'hex') AS display_hash
  FROM vacancies v
+ LEFT JOIN vacancy_date_facts dates ON dates.vacancy_id=v.id
  JOIN LATERAL (
    SELECT si.id,si.input_version,si.listing_id,si.fetched_at FROM vacancy_sources vs
    JOIN source_items si ON si.id=vs.source_item_id
@@ -292,10 +293,11 @@ SELECT entries.id, entries.vacancy_id,
        entries.description_excerpt, entries.description_truncated, entries.posted_date_reported, entries.posted_relative,
        entries.date_precision, entries.working_arrangement, entries.availability_status, entries.acquired_at::text, entries.description_source,
        (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget, entries.country_evidence,
-       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version
+       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, dates.facts::text
 FROM (SELECT count(*) AS total FROM filtered) totals
 LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY vacancy_id DESC LIMIT :limit OFFSET :offset) entries ON TRUE
 LEFT JOIN LATERAL ({review_context_sql('entries.vacancy_id')}) rc ON TRUE
+LEFT JOIN vacancy_date_facts dates ON dates.vacancy_id=entries.vacancy_id
 """
 
 # Exact owner/profile recovery uses the same projection, including supported expired
@@ -916,6 +918,7 @@ def decode_row(row):
     item["reviewed"] = item.get("feedbackId") is not None
     item["reviewContext"] = {"version": "review-v1", "hash": values[38]} if len(values)>38 and values[38] else None
     item["earlierDecisionContext"] = bool(item["reviewed"] and (len(values)<41 or values[39]!=values[38] or values[40] is None))
+    item["dateFacts"] = json.loads(values[41]) if len(values)>41 and values[41] else {}
     item["applicationUrl"] = safe_link(item.get("applicationUrl"))
     item["explanation"] = explain_vacancy(item)
     for key in ("reasons", "unknowns"):

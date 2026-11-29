@@ -95,7 +95,7 @@ test("summary fallback is labeled rather than advertised as the full posting", (
     acquisitionStatus:"ACQUIRED",acquiredAt:"2026-11-28T12:00:00Z",datePrecision:"UNKNOWN"};
   const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
   assert.match(card.textContent,/full description unavailable/);
-  assert.match(card.textContent,/Posting date is unknown/);
+  assert.match(card.textContent,/Publication date unknown/);
   assert.doesNotMatch(card.textContent,/<script>/);
 });
 
@@ -416,4 +416,57 @@ test("two recoveries rerender the displayed card before saving the second refres
   assert.match(card.textContent,/Second refreshed title/);
   assert.match(card.textContent,/Decision saved/);
   assert.doesNotMatch(card.textContent,/First refreshed title|Original title/);
+});
+
+test("shared dates distinguish timestamp certainty, date-only, fixed relative age and unknowns", () => {
+  const context = app();
+  function render(publication, other = {}) {
+    context.facts = {firstStoredAt:"2026-11-29T10:00:00Z",publication,...other};
+    return vm.runInContext("renderVacancyDates(facts)",context).textContent;
+  }
+  const timestamp = render({kind:"TIMESTAMP",value:"2026-11-28T12:00:00Z",precision:"PROVIDER_APPROXIMATE"});
+  assert.match(timestamp,/provider-derived, approximate/);
+  assert.match(timestamp,/First stored.*2026-11-29/);
+  const date = render({kind:"DATE_ONLY",value:"2026-11-28",precision:"SOURCE_REPORTED"});
+  assert.match(date,/2026-11-28 \(date only; no exact time\)/); assert.doesNotMatch(date,/2026-11-28T00/);
+  const relative = render({kind:"RELATIVE",wording:"2 days ago",referenceTime:"2026-11-28T12:00:00Z"},
+    {firstAlertReceivedAt:"2026-11-29T08:00:00Z",latestAlertReceivedAt:"2026-11-29T09:00:00Z"});
+  assert.match(relative,/2 days ago.*as observed at 2026-11-28T12:00:00Z/);
+  assert.match(relative,/not today's age/); assert.match(relative,/Alert receipt is not publication/);
+  assert.match(render({kind:"UNKNOWN"}),/Publication date unknown/);
+  assert.match(render({kind:"UNKNOWN"}),/availability unverified/);
+});
+
+test("all source cards share evidence labels without changing owner reviewed state", () => {
+  const context=app();
+  for (const source of ["LINKEDIN","HIMALAYAS","CAREER_BOARDS"]) {
+    context.item=decisionItem({source,reviewed:true,ownerDecision:"INTERESTED",dateFacts:{
+      publication:{kind:"UNKNOWN",precision:"CONFLICTING"},publicationDisagreement:true,
+      publicationEvidence:[{namespace:"synthetic",sourceItemId:7,field:"pubDate",wording:"2026-11-28",precision:"SOURCE_REPORTED",observedAt:"2026-11-29T12:00:00Z"}],
+      availability:{status:"OPEN",checkedAt:"2026-11-29T12:00:00Z",namespace:"synthetic",sourceItemId:7,basis:"SOURCE_PUBLISHED_LIST"}}});
+    const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
+    assert.match(card.textContent,/Publication date unknown/);
+    assert.match(card.textContent,/claims cannot be reconciled/);
+    assert.match(card.textContent,/Source-supported open as of 2026-11-29T12:00:00Z/);
+    assert.match(card.textContent,/Source synthetic, observation 7, field pubDate/);
+    assert.equal(context.item.reviewed,true);
+  }
+});
+
+
+test("paired provider publication fields explain compatibility, contradiction and uninterpreted wording", () => {
+  const context=app();
+  for (const [comparisonStatus,label] of [["COMPATIBLE","Compatible with the approximate reported date"],
+      ["CONTRADICTORY","Contradicts the reported date"],["UNINTERPRETED","Wording could not be compared"],
+      ["ABSOLUTE_UNUSABLE","Reported absolute date is unusable"]]) {
+    context.facts={publication:{kind:"TIMESTAMP",precision:"PROVIDER_APPROXIMATE",value:"2026-11-27T12:00:00Z"},
+      publicationEvidence:[{namespace:"linkedin:brightdata",sourceItemId:1,field:"postedDate",precision:"PROVIDER_APPROXIMATE",
+        wording:"2026-11-27T12:00:00Z",reportedWording:"2026-11-27T12:00:00Z",relativeWording:"2 days ago",
+        referenceTime:"2026-11-29T12:00:00Z",comparisonStatus}]};
+    const section=vm.runInContext("renderVacancyDates(facts)",context);
+    assert.ok(section.textContent.includes(label));
+    assert.match(section.textContent,/provider-derived, approximate/);
+    assert.match(section.textContent,/2 days ago.*2026-11-29T12:00:00Z/);
+    assert.match(section.textContent,/Original absolute date wording: 2026-11-27T12:00:00Z/);
+  }
 });

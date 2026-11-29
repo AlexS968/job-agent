@@ -378,14 +378,12 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
       summary.textContent = item.descriptionSource === "SUMMARY_FALLBACK" ? "Source summary (full description unavailable)" : "Provider description (completeness unverified)"; details.append(summary, paragraph(item.descriptionExcerpt));
       if (item.descriptionTruncated) details.append(paragraph("Excerpt only; inspect the original posting for the full text."));
       details.append(paragraph("Acquired: " + item.acquiredAt + ". Provider availability is unverified; this does not establish closure."));
-      const date = item.postedRelative || item.postedDateReported;
-      details.append(paragraph(date ? "Provider-reported posting age/date: " + date + " (approximate or unverified)."
-        : "Posting date is unknown."));
       details.append(paragraph("Working arrangement: " + (item.workingArrangement || "UNKNOWN").toLowerCase() +
         ". Source location is not personal work authorization."));
       card.append(details);
     }
   }
+  card.append(renderVacancyDates(item.dateFacts || {}));
   const explanation = item.explanation;
   card.append(paragraph("Application assessment: " + explanation.decisionLabel),
     paragraph(explanation.assessment), paragraph(explanation.relevance));
@@ -401,6 +399,50 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
     renderVacancy(refreshed, selectedProfile, card);
   }));
   return card;
+}
+
+function renderVacancyDates(facts) {
+  const section = document.createElement("section");
+  const publication = facts.publication || {};
+  let label = "Publication date unknown";
+  if (publication.kind === "TIMESTAMP" && publication.value) {
+    label = `Source-reported publication time: ${publication.value}` +
+      (publication.precision === "PROVIDER_APPROXIMATE" ? " (provider-derived, approximate)" : " (source claim, not independently verified)");
+  } else if (publication.kind === "DATE_ONLY" && publication.value) {
+    label = `Source-reported publication date: ${publication.value} (date only; no exact time)` +
+      (publication.precision === "PROVIDER_APPROXIMATE" ? " (provider-derived, approximate)" : "");
+  } else if (publication.kind === "RELATIVE" && publication.wording) {
+    label = `Source publication wording: “${publication.wording}”` +
+      (publication.referenceTime ? `, as observed at ${publication.referenceTime}` : ", reference time unavailable") +
+      ". Exact publication date unknown; this is not today's age.";
+  }
+  if (publication.explanation && publication.kind === "UNKNOWN") label += ". " + publication.explanation;
+  section.append(paragraph(label), paragraph(facts.firstStoredAt
+    ? `First stored in Job Agent: ${facts.firstStoredAt}` : "First storage time unknown"));
+  if (facts.firstAlertReceivedAt) section.append(paragraph(`First alert received: ${facts.firstAlertReceivedAt}` +
+    (facts.latestAlertReceivedAt !== facts.firstAlertReceivedAt ? `; latest alert received: ${facts.latestAlertReceivedAt}` : "") +
+    ". Alert receipt is not publication."));
+  const availability = facts.availability || {};
+  section.append(paragraph(["OPEN", "CLOSED"].includes(availability.status) && availability.checkedAt
+    ? `Source-supported ${availability.status.toLowerCase()} as of ${availability.checkedAt}; not a live guarantee.`
+    : "Current availability unverified. Retrieval errors, expiry and provider flags do not establish closure."));
+  const details = document.createElement("details"), summary = document.createElement("summary");
+  summary.textContent = "Date and availability evidence"; details.append(summary);
+  for (const evidence of facts.publicationEvidence || []) {
+    details.append(paragraph(`Source ${evidence.namespace || "unknown"}, observation ${evidence.sourceItemId || "unknown"}, field ${evidence.field || "unknown"}: ` +
+      `${evidence.wording || evidence.value || "unknown"}; precision ${readable(evidence.precision || "UNKNOWN")}; observed ${evidence.observedAt || "unknown"}.`));
+    if (evidence.relativeWording) {
+      const comparison = {COMPATIBLE:"Compatible with the approximate reported date",CONTRADICTORY:"Contradicts the reported date",
+        UNINTERPRETED:"Wording could not be compared",ABSOLUTE_UNUSABLE:"Reported absolute date is unusable",RELATIVE_ONLY:"Relative wording only"};
+      details.append(paragraph(`Additional relative wording: ${evidence.relativeWording}; reference ${evidence.referenceTime || "unknown"}. ${comparison[evidence.comparisonStatus] || "Comparison unavailable"}.`));
+    }
+    if (evidence.reportedWording) details.append(paragraph(`Original absolute date wording: ${evidence.reportedWording}. Provider claim, not independently verified.`));
+  }
+  if (availability.sourceItemId) details.append(paragraph(`Availability source ${availability.namespace}, observation ${availability.sourceItemId}; basis ${readable(availability.basis)}.`));
+  if (facts.publicationDisagreement) details.append(paragraph("Stored publication claims cannot be reconciled; no publication update is inferred."));
+  if (facts.evidenceLimitReached) details.append(paragraph("Publication comparison is limited to 50 distinct usable absolute claims; no resolved date is claimed."));
+  section.append(details);
+  return section;
 }
 
 function codes(values) {

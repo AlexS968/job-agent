@@ -28,18 +28,20 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class GreenhouseIngestionService {
     private final AgentRunService runs;
     private final SourceItemRepository sources;
+    private final SourceObservationService observations;
     private final VacancyPersistenceService vacancies;
     private final OutboxService outbox;
     private final GreenhouseVacancyMapper mapper;
     private final SourceContentDigest contentDigest;
     private final TransactionTemplate transaction;
 
-    public GreenhouseIngestionService(AgentRunService runs, SourceItemRepository sources,
+    public GreenhouseIngestionService(AgentRunService runs, SourceItemRepository sources, SourceObservationService observations,
                                      VacancyPersistenceService vacancies, OutboxService outbox,
                                      GreenhouseVacancyMapper mapper, SourceContentDigest contentDigest,
                                      PlatformTransactionManager manager) {
         this.runs = runs;
         this.sources = sources;
+        this.observations = observations;
         this.vacancies = vacancies;
         this.outbox = outbox;
         this.mapper = mapper;
@@ -81,9 +83,11 @@ public class GreenhouseIngestionService {
             if (!digest.equals(sources.liveDigest(namespace, versionId))) {
                 throw new IngestionConflictException("Source version has conflicting content");
             }
+            observations.record(snapshot);
             runs.succeedLive(runId, RunResultDTO.UNCHANGED);
             return VacancyChangeDTO.UNCHANGED;
         }
+        observations.record(snapshot);
         EmployerDTO employer = new EmployerDTO("greenhouse-board", board.token(), board.employerName());
         VacancyPersistenceService.LiveResult stored = vacancies.persistLive(
                 mapper.toVacancy(listing, namespace, employer), sourceId, listing.description(),
