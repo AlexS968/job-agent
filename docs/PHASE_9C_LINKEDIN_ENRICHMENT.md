@@ -168,3 +168,10 @@ Only execution-record/status documentation changed after these successful checks
 ### PR #78 local Sonar correction — 2026-11-29
 
 Published analysis at 4d43ffa reported reliability C and 75.71% new-code coverage. The local correction replaces recursive application-host regex matching with an iterative ASCII validator, expresses nullable transactional reservations as Optional (preserving no-work/no-budget stops), and makes the listed maintainability corrections without changing coverage settings. New synthetic cases cover malformed/final accounting, config/credential boundaries, long/unsafe URLs, provider errors and recovery. One approved clean focused Maven run passed 34 unit + 26 PostgreSQL integration tests, 0 failures/errors/skips, in 13.935 seconds. Fresh JaCoCo full-source-file line/branch combined coverage: BudgetService 93.37%, Config 100%, Adapter 83.67%, EnrichmentService including its nested budget 82.68% (85.55% across these four files). These local full-file metrics are not Sonar PR new-code coverage. The updated remote Quality Gate requires publication/CI analysis and remains unverified. Python/Node/Terraform and broad suites were not repeated because those files/boundaries did not change. No release, cloud or Phase 9C completion is claimed.
+
+Step 5 session work is separately prepared in the
+[protected page guide](PHASE_6A_PAGE.md#phase-9c-step-5-bounded-browser-sessions)
+and [ADR 0011](adr/0011-bounded-browser-sessions.md). It belongs to the same reviewed
+Phase 9C release; it does not authorize provider acquisition, data repair or another
+application image. Focused local session, dependency and Terraform checks passed as
+recorded in the guide; independent review, CI and cloud acceptance remain pending.

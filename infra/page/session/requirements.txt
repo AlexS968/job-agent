@@ -1,0 +1,5 @@
+# Explicit native/transitive pins for Python 3.12 Linux x86_64 Lambda.
+PyJWT==2.15.1
+cryptography==50.0.2
+cffi==2.0.0
+pycparser==2.23

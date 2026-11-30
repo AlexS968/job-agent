@@ -269,3 +269,27 @@ fixture-cleanup pair reruns, plus 29 Node tests. The guide preserves both fixtur
 failures and exact run results; no clean full-suite rerun is claimed. Independent
 review, required CI/Sonar and the existing shared Phase 9C release/cloud acceptance
 remain separate gates. Phase 9C is not complete.
+
+### Phase 9C Step 5: bounded browser session (locally prepared)
+
+The [accepted session boundary](docs/adr/0011-bounded-browser-sessions.md) replaces
+browser-held Cognito tokens with a two-hour absolute Secure/HttpOnly opaque session,
+one session Lambda and an on-demand DynamoDB table. Uncached owner authorization,
+server refresh, transactional callback/logout fencing, CSRF and existing exact
+pending-decision recovery are prepared locally. SQL privileges, evaluation rules,
+schedules and application image are unchanged. Local focused checks passed: 46 Python
+tests (including real DynamoDB conditions), the reused 7 browser-session tests and
+29 presentation tests after a fixture-only correction; scoped Terraform format and
+isolated validation passed. The corrected Linux ZIP imported and its four pinned
+runtime dependencies had no known pip-audit findings on 2026-11-30. Prior failed
+attempts remain recorded. Independent review and CI remain pending. The
+[shared rollout/rollback and acceptance procedure](docs/PHASE_6A_PAGE.md#phase-9c-step-5-bounded-browser-sessions)
+keeps cloud acceptance and Phase 9C closure separate; neither is claimed.
+
+Step 5 consolidated review follow-up corrects Cognito rotation auth-flow
+configuration, browser authority replacement and terminal/busy refresh recovery.
+The preceding check results describe the earlier revision. The affected follow-up
+passed 47 Node tests (including actual client/app integration), three offline
+contracts and scoped Terraform format/isolated validation. No additional session Lambda build or
+dependency audit is needed for unchanged server source/pins. Cloud acceptance and
+Phase 9C closure remain open.

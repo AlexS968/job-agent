@@ -33,3 +33,7 @@ override.tf
 override.tf.json
 *_override.tf
 *_override.tf.json
+
+# Local session Lambda dependency bundle (built and reviewed before plan)
+infra/page/session/.bundle/
+infra/page/session/.session.zip

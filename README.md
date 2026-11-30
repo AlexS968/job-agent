@@ -332,3 +332,8 @@ Phase 9C Step 3 is locally prepared: [shared vacancy dates and availability](doc
 separate publication claims, first storage, alert receipt and source-supported
 availability across channels. V33 and narrow read projections belong to the shared
 Phase 9C release; local checks/review and AWS acceptance are separate gates.
+
+Phase 9C Step 5 prepares [bounded server-side browser sessions](docs/PHASE_6A_PAGE.md#phase-9c-step-5-bounded-browser-sessions)
+with a two-hour HttpOnly cookie and unchanged pending-decision recovery. Focused
+Python/DynamoDB, browser, Linux dependency audit and isolated Terraform checks passed
+locally; independent review, CI and the shared cloud rollout remain pending.

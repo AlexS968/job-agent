@@ -1,0 +1,72 @@
+# ADR 0011: bounded server-side owner sessions
+
+Status: accepted design; implementation locally focused-verified, review/CI and cloud acceptance pending.
+
+## Decision
+
+Use the existing Python page deployment plus one session Lambda and one on-demand,
+encrypted DynamoDB table. Cognito Lite password/TOTP remains the sign-in authority.
+An opaque 256-bit `__Host-` Secure/HttpOnly/SameSite=Lax cookie names a session;
+only its SHA-256 hash is stored. OAuth tokens never reach JavaScript or browser
+storage. The server stores the refresh token and validated minimal access claims;
+the access/ID token bodies are discarded after verification. Session rows and tokens
+are protected by DynamoDB encryption and the session-only IAM role, not SQL roles.
+
+The absolute lifetime is two hours from successful callback completion. Refresh
+and activity do not extend it. DynamoDB TTL only cleans up expired records. Every
+new authorization uses a strongly consistent item read, checks active state and both
+session/access expiry, and requires validated owner membership. API Gateway REQUEST
+caching is disabled. The authorizer performs no OAuth calls or refresh effects.
+It returns only versioned issuer/subject, owner membership and expiry context.
+Reader/writer Lambdas accept this context only; browser identity headers and the
+former JWT-header route are not alternate authorities.
+
+Server-side code+PKCE uses five-minute browser-bound flow state, an atomic callback
+claim and a transaction coupling flow completion to session creation. Cancellation
+fences callback completion; a completed flow retains the resulting session hash so
+logout can revoke a session even after a lost callback response. Callback/code
+exchange is single-use. An uncertain exchange requires a fresh sign-in, never an
+automatic exchange replay. Redirects are fixed; token/JWKS HTTP redirects are denied.
+
+Refresh conditionally claims one owner with a 25-second lease, makes one OAuth
+request and verifies RS256 Cognito access claims with PyJWT/cryptography. Explicit
+issuer, client_id, token_use, signature, time and owner-group checks are required.
+An abandoned lease or uncertain response becomes uncertain and requires sign-in;
+no automatic reuse of a possibly rotated token. Logout/revocation changes the item
+version and removes token material, fencing late refresh. Already admitted requests
+may finish: logout does not cancel a committed feedback write.
+
+All mutations require exact Origin and non-simple headers. Feedback, refresh and
+logout require session-bound CSRF; login requires same-origin explicit login intent.
+Callback instead requires browser-flow binding and state. Session bootstrap works
+while access is expired and returns only identity/expiry/CSRF metadata. Expired,
+refresh-required and temporary storage/provider failures remain distinct. Protected
+reads may recover once after refresh; feedback writes are never automatically
+replayed. Existing issuer/subject pending-decision namespaces, UUIDs, payloads,
+explicit rejected-request retirement and owner isolation are preserved.
+
+## Consequences
+
+One Lambda and one pay-per-request table add billable operations, without Aurora
+authentication wakeups or always-on infrastructure. No free-tier or zero-cost claim.
+Linux native JWT dependencies require a reviewed pinned bundle and artifact checks.
+No DB migration, new SQL grant, schedule change or application image is required.
+A fail-closed shared rollout must switch the authorizer, context consumers, lifecycle
+routes, callback and browser assets together. This is separate from cloud acceptance.
+See the [page release procedure](../PHASE_6A_PAGE.md#phase-9c-step-5-bounded-browser-sessions).
+
+References reviewed once on 2026-11-30:
+[AWS HTTP API authorizers](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-lambda-authorizer.html),
+[Cognito refresh rotation](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-refresh-token.html),
+[DynamoDB transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html).
+The approved PyJWT documentation fetch failed; no second external lookup occurred.
+A separately approved release-note check and final Linux import/dependency audit
+subsequently passed; results and limits are recorded in the page release procedure.
+
+Review clarification: explicitly exclude Cognito `ALLOW_REFRESH_TOKEN_AUTH` when
+rotation is enabled; hosted OAuth code sign-in is unchanged. A new session for the
+same subject is also a new browser authority. Compare existing session-stable
+metadata in memory, fence old operations and restore the app owner namespace via
+an explicit callback. Reconcile terminal refresh results through the authoritative
+session endpoint; bounded concurrent-refresh polls and temporary storage failures
+are not proof of logout. Feedback POST is never replayed automatically.

@@ -1,0 +1,3 @@
+-r requirements.txt
+# Same SDK pin as the existing bootstrap, tests only; Lambda supplies its SDK.
+boto3==1.43.123
