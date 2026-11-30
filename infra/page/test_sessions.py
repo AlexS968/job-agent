@@ -100,6 +100,28 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(old['expires'],new['expires'])
         self.assertGreater(new['accessExpires'],old['accessExpires'])
 
+    def test_access_only_refresh_retains_token_and_absolute_deadline(self):
+        cookies, old = self.signed_in()
+        self.now += 3590
+        self.provider.now = self.now
+        with patch.object(self.provider, 'exchange', return_value={
+                'access_token': 'synthetic-new-access'}) as exchange, patch.object(
+                self.provider, 'verify', wraps=self.provider.verify) as verify:
+            result = self.service.refresh(request('POST', '/auth/refresh', cookies, old['csrf']))
+        exchange.assert_called_once_with({'grant_type': 'refresh_token', 'refresh_token': old['refresh']})
+        verify.assert_called_once_with('synthetic-new-access')
+        current = self.service.read(request(cookies=cookies))
+        self.assertEqual(200, result['statusCode'])
+        self.assertEqual('ACTIVE', json.loads(result['body'])['state'])
+        self.assertEqual(old['refresh'], current['refresh'])
+        self.assertEqual(old['expires'], current['expires'])
+        self.assertGreater(current['accessExpires'], old['accessExpires'])
+        self.assertEqual('IDLE', current['refreshState'])
+        self.assertTrue(self.service.authorize(request(cookies=cookies))['isAuthorized'])
+        self.assertNotIn(old['refresh'], json.dumps(result))
+        self.now = old['expires']
+        self.assertFalse(self.service.authorize(request(cookies=cookies))['isAuthorized'])
+
     def test_logout_during_refresh_cannot_restore_revoked_authority(self):
         cookies, old = self.signed_in()
         self.provider.during = lambda:self.service.logout(request('POST','/logout',cookies,old['csrf']))

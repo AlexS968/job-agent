@@ -25,15 +25,20 @@ class SessionContractTest(unittest.TestCase):
         self.assertNotIn('authorization_scopes',page)
         self.assertNotIn('jwt_configuration',page)
 
-    def test_rotation_explicitly_excludes_legacy_refresh_auth_flow(self):
+    def test_lite_client_uses_nonrotating_hosted_oauth_refresh(self):
         client = block((TF/'vacancy_page.tf').read_text(), 'aws_cognito_user_pool_client', 'page')
         match = re.search(r'explicit_auth_flows\s*=\s*\[([^]]*)\]', client)
-        self.assertIsNotNone(match, 'Provider defaults include incompatible refresh auth')
+        self.assertIsNotNone(match, 'Keep the explicit reviewed auth flows')
         flows = set(re.findall(r'"([^" ]+)"', match[1]))
         self.assertEqual({'ALLOW_USER_SRP_AUTH'}, flows)
         self.assertNotIn('ALLOW_REFRESH_TOKEN_AUTH', flows)
         self.assertRegex(client, r'allowed_oauth_flows\s*=\s*\["code"\]')
-        self.assertRegex(client, r'feature\s*=\s*"ENABLED"')
+        rotation = re.search(r'refresh_token_rotation\s*\{([^}]*)\}', client)
+        self.assertIsNotNone(rotation)
+        self.assertRegex(rotation[1], r'feature\s*=\s*"DISABLED"')
+        pool = block((TF/'vacancy_page.tf').read_text(), 'aws_cognito_user_pool', 'page')
+        self.assertRegex(pool, r'user_pool_tier\s*=\s*"LITE"')
+        self.assertRegex(client, r'allowed_oauth_flows_user_pool_client\s*=\s*true')
         self.assertRegex(client, r'generate_secret\s*=\s*false')
 
     def test_session_role_cannot_read_database_or_scan(self):

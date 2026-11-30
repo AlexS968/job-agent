@@ -77,7 +77,7 @@ resource "aws_cognito_user_pool_client" "page" {
   generate_secret               = false
   prevent_user_existence_errors = "ENABLED"
   supported_identity_providers  = ["COGNITO"]
-  # OAuth hosted code flow uses /oauth2/token; rotation forbids REFRESH_TOKEN_AUTH.
+  # Hosted code+PKCE and /oauth2/token refresh work without paid-tier rotation.
   explicit_auth_flows                  = ["ALLOW_USER_SRP_AUTH"]
   allowed_oauth_flows_user_pool_client = true
   allowed_oauth_flows                  = ["code"]
@@ -88,8 +88,7 @@ resource "aws_cognito_user_pool_client" "page" {
   id_token_validity                    = 1
   refresh_token_validity               = 1
   refresh_token_rotation {
-    feature                    = "ENABLED"
-    retry_grace_period_seconds = 0
+    feature = "DISABLED"
   }
   token_validity_units {
     access_token  = "hours"

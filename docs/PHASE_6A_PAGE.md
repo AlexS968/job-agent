@@ -771,8 +771,8 @@ behavior. No Maven, full PostgreSQL/page suite, image build, Terraform plan/appl
 AWS/provider call or production acceptance was run. Java, schema, SQL and grants did
 not change in this increment; required PR CI and the shared release remain gates.
 
-Step 5 consolidated review corrections (R1–R3, locally verified): Cognito
-refresh rotation now explicitly sets `ALLOW_USER_SRP_AUTH` and omits
+Step 5 historical consolidated review corrections (R1–R3, locally verified): Cognito
+refresh rotation initially explicitly set `ALLOW_USER_SRP_AUTH` and omits
 `ALLOW_REFRESH_TOKEN_AUTH`; the hosted OAuth code flow remains enabled. The affected
 contract checks this combination, but local Terraform validation cannot prove that
 the account's Cognito UpdateUserPoolClient call will succeed.
@@ -1062,7 +1062,7 @@ forbidden. Any different repair/cohort/coordination capability needs separate re
    automatic funding or assumed new month is authorized. Preserve existing holds.
 5. **Fresh final rollout plan.** Review one final Terraform plan from current state
    for compatible runtime digest, DynamoDB table/session IAM/Lambda, OAuth callback
-   and explicit rotation-compatible flows, uncached authorizer and matching page/
+   and explicit Lite-compatible flows with rotation disabled, uncached authorizer and matching page/
    feedback packages/routes. The mixed-version boundary must deny rather than
    accept alternate identity. Page/DB roles get no session-store access. Preserve
    normal weekday 19:00 collection, mailbox cutover, database protections and retired
@@ -1180,3 +1180,52 @@ application/session image build, dependency/final-image scan, Terraform plan/app
 AWS/provider call or production reassessment was performed. Unchanged session
 source matches the reviewed validation ZIP; no redundant bundle build/audit was
 needed. Required PR CI and shared release security/acceptance remain open.
+
+
+### Cognito Lite partial-rollout recovery — 2026-11-30
+
+The final rollout stopped at UpdateUserPoolClient with
+`FeatureUnavailableInTierException`: refresh-token rotation is unavailable in the
+configured LITE tier. The local correction explicitly disables rotation, preserves
+LITE, hosted code+PKCE and the reviewed explicit auth flows. Server-side refresh
+already retains its stored refresh token when Cognito returns only a new access
+token; absolute two-hour expiry, CSRF, revocation and concurrency fences stay intact.
+No runtime source or ZIP/dependency input changes are required.
+
+The retained release checkpoint establishes that V30–V33 and four narrow role
+upgrades succeeded. Runtime task revisions/schedule targets, the restricted manual
+task, session table/IAM and cookie-context feedback Lambda partially applied.
+All seven private routes still require the old JWT authorizer; feedback therefore
+fails closed. Do not describe the cookie boundary or owner acceptance as deployed.
+
+After review, merge and required CI:
+1. Keep the published reviewed image and existing session ZIP. Do not rebuild,
+   republish, rerun migrations/grants or bootstrap credentials for this correction.
+2. The original chat prepares one **fresh** recovery plan from current partial state,
+   explicitly using `AWS_PROFILE=job-agent` and the retained private
+   `release-overrides.tfvars.json`. Never retry `final-release.tfplan`; its state
+   assumptions are stale. Do not print private overrides or owner identity.
+3. Review only remaining client/callback, session Lambda/lifecycle, authorizer,
+   protected routes and page/context-consumer changes. Preserve Lite, schedules,
+   reviewed image digest and the private-route boundary. Apply only with separate
+   authorization. No Terraform plan/apply or AWS call ran for this local correction.
+4. Verify hosted login/TOTP, cookie-only reads/writes with CSRF, server-side refresh
+   without a replacement refresh token, unchanged two-hour deadline, logout and
+   unauthenticated denial. Do not reopen bearer access to work around mixed versions.
+5. Continue the separately approved bounded reassessment and authenticated release
+   acceptance only after the coherent session boundary is restored. Phase 9C remains
+   open. Pausing further rollout is safer than reapplying a stale plan; any rollback
+   must restore matching authorizer and consumers together and remain fail closed.
+
+Local verification: one approved cached Linux Python 3.12 pass exited 0: 16
+lifecycle/contract tests, no failures/errors/skips (0.261 seconds). The access-only
+response regression confirms retention of the existing server-side refresh token,
+validation of the new access token, unchanged absolute deadline and denial at that
+deadline. Existing CSRF, revocation and race regressions passed in the same pass.
+One approved scoped `terraform fmt -check`, backend-disabled isolated init with
+cached providers and `terraform validate` each passed. These checks do not prove
+Cognito API acceptance. Runtime source/dependency inputs did not change; no ZIP
+rebuild, dependency audit, image build, broad suite or AWS operation was repeated.
+Logs: `/private/tmp/job-agent-9c-cognito-lite-tests.log` and
+`/private/tmp/job-agent-9c-cognito-lite-terraform.log`. Saved failure/release evidence
+is retained at `/private/tmp/job-agent-9c-release-387ed82/RELEASE_CHECKPOINT.md`.

@@ -63,10 +63,34 @@ The approved PyJWT documentation fetch failed; no second external lookup occurre
 A separately approved release-note check and final Linux import/dependency audit
 subsequently passed; results and limits are recorded in the page release procedure.
 
-Review clarification: explicitly exclude Cognito `ALLOW_REFRESH_TOKEN_AUTH` when
-rotation is enabled; hosted OAuth code sign-in is unchanged. A new session for the
+Review clarification (superseded for rotation by the Lite correction below): the
+initial design explicitly excluded `ALLOW_REFRESH_TOKEN_AUTH` while enabling
+rotation; hosted OAuth code sign-in is unchanged. A new session for the
 same subject is also a new browser authority. Compare existing session-stable
 metadata in memory, fence old operations and restore the app owner namespace via
 an explicit callback. Reconcile terminal refresh results through the authoritative
 session endpoint; bounded concurrent-refresh polls and temporary storage failures
 are not proof of logout. Feedback POST is never replayed automatically.
+
+
+## Lite compatibility correction — 2026-11-30
+
+The account's UpdateUserPoolClient call rejected refresh-token rotation with
+`FeatureUnavailableInTierException` in Cognito LITE. Keep LITE and explicitly set
+rotation to DISABLED; retain the reviewed `ALLOW_USER_SRP_AUTH` explicit flow and
+hosted OAuth code+PKCE. Server-side refresh uses `/oauth2/token`, not the
+`REFRESH_TOKEN_AUTH` SDK flow. A successful response may omit `refresh_token`;
+the existing runtime retains the previously stored token. Refresh changes access
+expiry, never the absolute two-hour session deadline. No token/client secret is
+added to the browser. CSRF, authoritative revocation, conditional refresh ownership
+and logout/callback fences remain unchanged. An uncertain refresh still requires
+sign-in; disabling rotation does not authorize blind retries.
+
+This is a local compatibility correction, not an AWS-verified recovery. The partial
+rollout left private routes behind the old JWT authorizer while feedback expects
+cookie context and fails closed. After merge/CI, create a fresh recovery plan with
+`AWS_PROFILE=job-agent` and the retained private release overrides; never reuse the
+failed saved plan. Restore the complete cookie boundary and verify hosted login,
+access-only refresh, absolute expiry, logout and denied access. Reuse the reviewed
+image/session ZIP; do not repeat V30–V33 migrations or completed grants. See the
+[recovery record](../PHASE_6A_PAGE.md#cognito-lite-partial-rollout-recovery--2026-11-30).
