@@ -1,6 +1,14 @@
 # Phase 9C: bounded LinkedIn posting enrichment
 
-Status, 2026-11-29: **current-revision focused checks passed; independent planning-chat review and all release/cloud gates remain pending**. The [diagnosis](PHASE_9C_LINKEDIN_DIAGNOSIS.md) records the owner trial, not application acceptance. The [master plan](../MASTER_PLAN.md#bright-data-budget-decision--2026-11-28) governs this increment. No live provider/account API call, production backfill, AWS mutation or paid request is authorized here.
+Shared-release preparation, 2026-11-30: the inspected base is merged main
+`5319dfb77bd3fc7b69a04e73fc2538460d28032d` (PR #83). Historical implementation/check
+snapshots below are not deployment acceptance. The [master plan](../MASTER_PLAN.md)
+and [Step 6 stored-evidence/shared-release procedure](PHASE_6A_PAGE.md#phase-9c-step-6-stored-evidence-repair-and-shared-release)
+govern the current release. Historical vacancies consume no Bright Data allowance:
+no automatic historical enrollment, acquisition or Gmail repair. A provider request
+for an older vacancy needs a specific owner request and confirmed allowance. No
+provider/account call, production inventory/repair, AWS mutation or paid request is
+authorized by this documentation.
 
 ## Superseding owner budget decision
 
@@ -72,7 +80,12 @@ The adapter now prefers cleaned `job_description_formatted`; only when missing, 
 
 Source Report reads the assessment attached to each historical cohort observation. It prefers v3 for that exact source item. Legacy v2 positive/review evidence remains separately versioned because the v3 change affected placeholder negatives; legacy v2 NOT_CANDIDATE is **unknown under the changed policy**, never an unconditional negative fallback. Missing assessment is also unknown. The response includes version/decision observation aggregates and separate candidate-v3, compatible historical-v2, review, explicit current-policy non-candidate and unknown counts. Distinct vacancy categories are prioritized candidate → review → current-policy non-candidate → unknown per report scope; version observation totals can overlap and must not be summed as vacancies. Today's country shortlist still requires current fingerprints/profile/policy. No historical backfill or rewriting is performed.
 
-Candidate-v3/rules-v3/SQS identity preserve historical evaluations/receipts. The next ordinary sweep fills current assessments; until then the page marks stale/missing current evidence honestly. V29 fingerprints are invalidated atomically with acquired content and refreshed through the established evaluation path. Original Gmail evidence and feedback stay intact; later teasers do not overwrite acquired descriptions. **Country-v1 is unchanged: enrichment does not itself fix LinkedIn's zero country shortlist or unavailable feedback. Those remain mandatory next 9C work before Telegram.**
+Candidate-v3/rules-v3/SQS identity preserve historical evaluations/receipts. The next ordinary sweep fills current assessments; until then the page marks stale/missing current evidence honestly. V29 fingerprints are invalidated atomically with acquired content and refreshed through the established evaluation path. Original Gmail evidence and feedback stay intact; later teasers do not overwrite acquired descriptions. At the enrichment milestone country-v1 and LinkedIn feedback were unchanged.
+Subsequent merged steps add source-scoped LinkedIn country policy and independent
+owner decisions; their production rollout is not established here. An existing
+stored-only rules sweep may assess available evidence, but cannot recover absent
+content or imply eligibility merely because enrichment exists. See Step 6 before
+claiming a repaired shortlist or a complete Phase 9C.
 
 ## Private operator handoff
 
@@ -109,7 +122,14 @@ Status shows separate operational and snapshot row counters plus budget/notice s
 
 ## Migration, permissions, release and recovery — proposal only
 
-V30 is still an **unpublished/unapplied production migration draft**. It now includes checkpoints, approvals, reservations, notices, physical-row counters and a migrator-owned security-barrier aggregate status view. V1–V29 are not rewritten. If any non-disposable environment already applied an earlier V30 draft, stop and use a reviewed additive successor rather than Flyway repair/checksum rewriting. No production migration/backfill occurred here.
+Historical V30-only sequence below. The current shared release targets **V30–V33**
+and sessions; use [Step 6](PHASE_6A_PAGE.md#phase-9c-step-6-stored-evidence-repair-and-shared-release)
+for the full order, counts, bounded reassessment command/launcher, remaining gaps
+and rollback. Do not execute the
+historical acquisition step as a stored-only repair or assume that a prior count of
+30 is the latest schema. New-posting provider acceptance is separately authorized.
+
+V30 is present in the merged code; production application is not established by this preparation. It includes checkpoints, approvals, reservations, notices, physical-row counters and a migrator-owned security-barrier aggregate status view. V1–V29 are not rewritten. If any non-disposable environment already applied an earlier V30 draft, stop and use a reviewed additive successor rather than Flyway repair/checksum rewriting. No production migration/backfill occurred here.
 
 Reader additions are column-only: existing acquired metadata/excerpt columns plus `description_source`, and `SELECT(status)` on `linkedin_enrichment_owner_status`. The view intentionally exposes only safe aggregates/notice/checkpoint metadata under its verified migrator owner; it grants no underlying budget-table access. No raw payload, mail, private profile, secret or writer permission is added. The upgrade preflight verifies view ownership, rejects unexpected/writable grants and can complete an interrupted approved subset. Fresh-reader setup includes it. Do not repeat reader bootstrap/rotate its secret.
 
@@ -175,3 +195,11 @@ and [ADR 0011](adr/0011-bounded-browser-sessions.md). It belongs to the same rev
 Phase 9C release; it does not authorize provider acquisition, data repair or another
 application image. Focused local session, dependency and Terraform checks passed as
 recorded in the guide; independent review, CI and cloud acceptance remain pending.
+
+Step 6's stored reassessment uses only the existing DE/AT private JSON configuration
+and EvaluationService. The dedicated task has no provider/mail credentials and no
+enrollment/acquisition path. It is part of the shared final rollout, not a new
+recurring service. Focused Java/PostgreSQL, offline operator/IAM and isolated
+Terraform checks passed as recorded in Step 6. Independent review, required CI and
+all account-backed acceptance remain pending; this operation has no historical
+Bright Data acquisition path.

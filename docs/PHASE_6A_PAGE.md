@@ -88,6 +88,10 @@ LinkedIn parsing additionally recognizes `Deutschland (Remote)`, `Österreich (R
 
 ### Reviewed release and bounded refresh
 
+Historical V29/Gmail-access procedure. For the current shared V30–V33/session
+release and **stored-only** operations, use [Step 6](#phase-9c-step-6-stored-evidence-repair-and-shared-release).
+The Gmail-backed geography repair below is not permitted under that boundary.
+
 1. After focused verification, review and PR CI, build/publish **one immutable Java image**, scan that exact digest and review findings. No image build, publication, AWS call, refresh or repair has occurred in this local task.
 2. Apply V29 using the dedicated migration role **before** switching runtime tasks or the page package. The current Terraform digest controls both migration and runtime definitions; to preserve this order, use a reviewed intermediate plan restricted to registration of the new migrator task definition if no reviewed new-image migrator definition already exists. It must not switch the scheduled runtime. Run that migrator once, stop on nonzero exit and validate history through V29. Never repeat bootstrap or reset history. Refresh the final plan afterward because state changed. This registration-only dependency is the sole possible extra Terraform apply, not an extra image build.
 3. Review the column-only permission update below against the existing reader. It adds SELECT only on `vacancy_evaluation_inputs(vacancy_id, source_item_id, input_fingerprint, original_url, application_url, expires_at)`. It does not grant raw source payloads, descriptions, private profiles, feedback writes or other tables. Existing feedback SELECT columns are preserved. The upgrade probes both profiles using the existing reader before page rollout.
@@ -807,3 +811,372 @@ bundle build or unrelated suite was repeated. Native ZIP/source identity remaine
 unchanged. Syntax, local documentation links and final `git diff --check` passed.
 AWS/Cognito API compatibility and browser acceptance remain separate release checks;
 independent original-chat review and CI are still required.
+
+## Phase 9C Step 6: stored-evidence repair and shared release
+
+Preparation only, traced against merged main `5319dfb77bd3fc7b69a04e73fc2538460d28032d`
+(PR #83). No production inventory, migration, repair, profile selection, release or
+acceptance was executed. The bounded command/launcher below is locally implemented and focused-verified;
+independent review, required CI and account-backed acceptance remain pending. This section supersedes the earlier V29/V30-only release
+examples for the shared V30–V33/session release. It does not reopen completed phases.
+The owner's boundary is **stored evidence only for historical vacancies**: no Gmail
+read, mailbox action, historical enrollment, Bright Data, search or LLM request.
+
+### Existing capabilities and honest gaps
+
+| Layer | What the merged code can do | What it does not establish |
+|---|---|---|
+| Stored role/location evidence | `SourceItemRepository.latestForVacancy` selects a linked observation matching the vacancy digest. An alert uses its own card; acquired content uses the same LinkedIn job identity and newest compatible card at/before acquisition, ordered by email time then source ID. New policy reads supported existing fields. | It cannot recover missing HTML, descriptions or reliable title/employer/location boundaries by refreshing an input. An unrelated later card is not substituted. |
+| Invalidation | V29 invalidates changed vacancy/source/link inputs. V31 adds compatible LinkedIn card insertion/update/removal invalidation, with unchanged-replay guards. | Installing the trigger does not rewrite old cards or refresh every existing projection. Missing projection remains unknown. |
+| Shared dates/availability | V33's `vacancy_date_facts` view derives first storage from minimum retained `source_items.created_at`; alert receipt uses alert `fetched_at`. Existing observation facts and historical acquired wording can be displayed without a backfill. Equivalent publication claims collapse before the 50-distinct-absolute-claim bound; contradictions remain unresolved. Availability follows the latest accepted check, with a published-board fallback. | Old provider date wording can remain `HISTORICAL_UNINTERPRETED`; no missing instant is invented. Neither discovery/receipt nor a failed retrieval establishes publication or closure. No stored-observation backfill CLI is exposed. |
+| Input refresh | `--mode=evaluation-input-refresh` recomputes Java's actual revision and upserts `vacancy_evaluation_inputs`, original/application links and expiry from selected stored evidence. | This is projection maintenance, not content correction, candidate assessment or evaluation. A successful upsert includes an already matching input and advances `refreshed_at`. |
+| Rules reassessment | `--mode=evaluate-rules` registers/validates one private profile, refreshes inputs, obtains missing current candidate assessments where applicable, and creates missing current evaluations plus country evidence. | A sweep recovers no absent source fact. It is neither collection nor a queue replay. It does not make an unknown salary/location/work authorization known. |
+| Historical content correction | No existing operator CLI provides a bounded, stored-only rewrite of old LinkedIn cards or their normalized vacancy fields. | `--mode=linkedin-repair` and `--mode=linkedin-geography-repair` call `GmailReadClient`; both are forbidden for this stored-only operation, even though they were documented in historical release procedures. |
+
+The rules CLI requests `rules-v3`; `RuleEvaluationPolicy.versionFor` selects
+`rules-linkedin-location-v1` for LinkedIn. Country policy is `country-linkedin-v1`
+for LinkedIn, `country-v1` for other sources. Candidate assessment uses the current
+`java-backend-candidate-v3` contract. The legacy file-profile summary's base `policy=rules-v3` is not evidence
+that every row used that version; configured reassessment uses the separately bound
+profile/cursor summary and reviewed artifact identity. Record the actual source-scoped identity during
+approved acceptance. Country CONFIRMED supports the role's work location, never the
+owner's personal immigration/work authorization. Preserve all prior evaluation and
+owner-decision identities; changing criteria requires a new private profile version.
+
+### Bounded manifest, cursor and counts
+
+The selection remains exactly `SELECT id FROM vacancies WHERE id > ? ORDER BY
+id LIMIT ?` (`VacancyRepository.idsAfter`). There is no source/date/ID-list filter,
+dry-run, upper-ID fence or frozen-cohort option. The launcher does not add one. Each invocation permits **1–500**
+examined vacancies; legacy file-profile/refresh CLI defaults are **100**, while
+configured-profile reassessment requires an explicit limit. Evaluation internally pages by at
+most 100; that is not its invocation hard maximum. No command accepts a 100-row
+assumption as a production inventory or guarantees that all selected rows are old.
+
+Before any separately authorized execution, maintain a private reviewed manifest
+using the existing operational evidence/progress practice, not a new runner:
+
+| Manifest item | Required value/evidence |
+|---|---|
+| Authority/artifacts | Reviewed account/region, source commit, app image digest, exact task-definition ARN from current outputs and command overrides; session ZIP SHA-256 separately. No guessed revisions or public identifiers. |
+| Selection | Explicit approval for the global stored-vacancy suffix or a follow-up that can enforce a narrower cohort. Initial cursor, chosen chunk limit ≤500, cumulative row/task budget and allowed invocation count. No production IDs/counts are supplied here. |
+| Streams | Separate input-refresh, DE and AT cursors/counters; current private profile ID/version/criteria identity. Never sum profile evaluations as distinct vacancies. |
+| Safety | Compatible schema/grants; restricted app role/cloud-app startup; provider/collection gates disabled; no secrets in overrides/logs; execution timeout and stop authority. |
+| Progress | Launch intent, one identifiable task ARN, start/end, stopped state/exit code, complete summary or explicit absence of summary, last successfully reviewed cursor and `more_available`. Keep evidence locally with restrictive permissions. |
+| Acceptance | Preserved source/feedback/date identities, residual unknowns, blocked rows and remaining-work decision. Account-backed observations only. |
+
+Use an explicit small approved chunk, not an unbounded loop. Continue from the
+reported `last_vacancy_id` only after exit 0 and count/cursor review, while the
+cumulative budget permits. Stop at `more_available=false`, any failure/unavailable
+row, interruption, identity/schema mismatch or budget exhaustion. New collection
+can extend the suffix; `more_available` is a point-in-time check, not a frozen
+historical inventory. Freezing a historical cohort requires a separately approved
+collection pause or a narrowly scoped selection capability. Do not invent a
+`--before-id`/`--ids` option or silently skip a bad row.
+
+Keep the following counters in separate manifest fields; unavailable instrumentation
+is **not reported**, not zero:
+
+| Counter | Existing evidence and limitation |
+|---|---|
+| Examined | Both CLIs emit actual selected/examined count and cursor on successful completion. |
+| Unchanged | Refresh has no comparison counter. Rewriting an equal projection is included in `refreshed`; do not call it a content change. Evaluation emits `already_current`, scoped to its profile/identity. |
+| Corrected content | Not applicable to the existing stored-only CLI path. No normalization mutation is authorized or implied. |
+| Inputs refreshed | Refresh emits `refreshed`; its `unavailable` means no matching provenance. Evaluation also records inputs, without a separate refresh counter. |
+| Evaluations created/current | Evaluation emits `created` and `already_current`; candidate/country metadata work is not an additional unique vacancy count. |
+| Still unknown | Neither command emits an unknown-fact total. Record supported bounded page evidence during acceptance, without inventing a population count or silently treating missing feedback as a decision. |
+| Failed/unavailable | Refresh emits `unavailable`; exceptions abort either invocation. An aborted run can have earlier committed rows but no final summary, so exact partial counts/cursor can be unavailable. |
+
+### Command and startup side-effect boundary
+
+The stored rules command now accepts the existing protected profile configuration,
+without materializing a private profile file:
+
+```text
+--mode=evaluate-rules --configured-profile=alex-de --after-id=0 --limit=100 --deadline-seconds=300
+--mode=evaluate-rules --configured-profile=alex-at --after-id=0 --limit=100 --deadline-seconds=300
+```
+
+Configured selection requires explicit cursor (0–Long.MAX_VALUE), 1–500 rows and
+60–600 seconds; use 300 seconds initially unless a different bounded value is
+reviewed. Syntax/duplicates/bounds are checked before Spring startup. JSON comes
+only from `JOBAGENT_SCHEDULED_DE_PROFILE_JSON` or
+`JOBAGENT_SCHEDULED_AT_PROFILE_JSON`, through `ProfileFileService.loadJson`. Selected
+ID and DE/AT work country must match, with no implicit profile/version creation.
+Loaded profile validation precedes registration/evaluation mutations. Existing
+`--profile-file` rules calls retain their defaults and summary; file/configured
+selectors are mutually exclusive. Extraction mode is unchanged. Ordinary scheduled
+evaluation still uses its existing defaults.
+
+After a confirmed chunk the launcher pins `--expected-profile-version` and
+`--expected-criteria-hash` on the next task. Both are required together, checked
+before mutations and stored only as validated version/hash metadata. The successful
+`Stored reassessment:` summary includes selected profile, validated version/criteria
+hash, cursor/limit/deadline, examined/created/already-current, last vacancy ID and
+remaining flag. It never includes private criteria or profile JSON.
+
+The dedicated [operator launcher](../infra/batch/reassess_stored.py) prepares one
+task, not the unified collection batch. Future owner command, **not executed here**:
+
+```bash
+python3 infra/batch/reassess_stored.py \
+  --expected-account-id=<reviewed-account> --region=us-east-1 \
+  --profile=alex-de --after-id=0 --limit=100 --deadline-seconds=300 \
+  --max-invocations=1 --progress-file=<private-0700-directory>/de.json
+```
+
+Use a separate private progress file for AT. `--max-invocations` is explicitly
+1–10 for the entire recorded operation, not a loop count. One invocation launches
+at most one task. A repeated identical command resumes/reports the same attempt;
+it does not launch a replacement. For another chunk, review the confirmed summary,
+use `--next --after-id=<confirmed-cursor>`, keep the remaining plan arguments and
+progress path unchanged, and remain within the cumulative budget. Repeating that
+exact next-chunk command again resumes/reports that chunk, not a third task.
+
+Progress binds expected account/region, operation, profile, exact task-definition/
+image/role/network identities and row/deadline/task budgets. The launcher checks
+STS identity before further AWS reads, resolves existing Terraform outputs and
+validates the restricted definition. It uses 0600 atomic/fsynced JSON, an owned 0700
+parent, no-follow/ownership/mode checks, and local file locks. A per-account/region
+local lock and visible running-family check serialize use on one operator host;
+this is **not a distributed lock**. Do not run competing operators from other hosts.
+Provider/mail credentials are rejected; secrets/JSON are never copied to progress.
+
+Launch intent and client token consume an invocation before RunTask. Lost launch
+responses are reconciled against at most 100 running and 100 stopped family tasks;
+zero/multiple matches or missing/expired metadata stop, never cause another RunTask.
+Bounded CLI calls use no automatic pagination. Task identity/overridden command and
+an exact task log stream bind the summary. Exit 0 alone is insufficient: exactly
+one consistent summary must have the correct profile/start/limit/deadline, valid
+counts/cursor and unchanged version/criteria. Summary logs poll at most three times,
+20 filtered events per page and at most three pages per poll (nine log calls total). Only then is the confirmed cursor atomically advanced.
+Nonzero exit, absent/malformed/conflicting summary and changed profile identity keep
+the previous confirmed cursor. A failed chunk requires owner review; there is no
+implicit retry/reset/new-manifest permission. Do not invent partial-row progress.
+
+`executeMode` dispatches one mode. These paths do not invoke the unified batch,
+Gmail intake/repair, enrichment/enrollment, source import/verification, outbox
+publication/dispatch, SQS consumption/receipts or outgoing notifications. Creating
+service/HTTP-client beans is not a call to their external methods; credentials are
+lazy in the inspected Gmail/search/extraction paths. Other enabled bean configuration
+can still fail startup, so use a restricted definition with collection/enrichment,
+SQS and discovery disabled and no provider/mail credentials. Standard ECS execution
+may obtain its DB secret and emit CloudWatch logs; "stored-only" excludes business
+external calls, not required AWS execution plumbing or JDBC.
+
+`cloud-app` runs `StartupConnectionRetry`, Flyway **validation**, and the existing
+`agent_runs` count probe before dispatch. It does not apply missing migrations.
+The no-cloud-app migrator uses normal Flyway migration and must never run a business
+mode. Startup is not a zero-DB/read-only action. Configured reassessment starts its own watchdog before Spring startup; it requests
+exit 124 at the supplied deadline and forces halt after at most 30 further seconds.
+The bounded evaluation path checks deadline/interruption before registration and
+between work, uses remaining-time transaction/query limits and rolls back an expired
+in-flight row where possible. Pool waits and startup are ultimately bounded by the
+process watchdog; this is not a whole-invocation transaction. Earlier committed rows
+can survive timeout/interruption without a final summary. Ordinary scheduled/Gmail
+25-minute watchdogs and unbounded legacy evaluation calls retain their prior defaults.
+
+The external launcher requests StopTask at application deadline +180 seconds from
+saved launch intent (including pull/startup allowance). It records stop intent
+before the call, never blindly repeats an uncertain stop, and waits at most another
+90 seconds for confirmation. It never claims termination without STOPPED. CLI
+network calls have automatic SDK retries disabled, 5/10-second connect/read and a
+20-second subprocess ceiling;
+network failures stop the operator rather than retrying. These bounds do not prove
+that AWS accepted a stop during an outage. Ctrl-C preserves the last confirmed
+cursor/attempt and does not pretend to cancel the task: reconcile immediately with
+the same command. The Java watchdog applies only once the Java process starts.
+
+Both evaluation paths lock each vacancy and commit per vacancy; profile registration
+is an initial transaction. Candidate rows may be inserted and matching country
+metadata is updated only for that evaluation identity. Earlier revisions/decisions
+and feedback remain intact. Logical chunk replay is idempotent, not exactly-once
+process execution; derived input timestamps can advance. No outbox event or SQS
+receipt is added, and evaluation itself refreshes inputs, so no preliminary refresh
+is required for reassessment.
+
+**Restricted manual task and IAM.** [stored_reassessment.tf](../infra/terraform/stored_reassessment.tf)
+adds a manual task only when runtime and the existing two-profile scheduled setup
+are enabled. It uses the shared reviewed image, cloud-app/app DB user, existing
+network/logging, explicit disabled collection gates, 30-second ECS stop grace and
+only DB password + existing DE/AT secrets. The no-arguments default fails preflight.
+Its dedicated execution role can pull that ECR repository, write existing logs and
+read exactly those three secrets. The existing permission-free runtime task role
+gets no provider/mail/SQS/SNS permissions. No schedule is added or modified.
+
+Operator permissions are separate, **not grants to the task**: existing reviewed
+Terraform-output access; STS identity; DescribeTaskDefinition for the resolved
+manual definition; RunTask for that definition/cluster; PassRole for its exact
+execution/runtime role ARNs with `iam:PassedToService=ecs-tasks.amazonaws.com`;
+bounded ListTasks/DescribeTasks and StopTask for the intended cluster/tasks; and
+FilterLogEvents for its log group. ListTasks may need an action-level wildcard with
+an appropriate cluster condition; review IAM support/account policy rather than
+copying a broad execution-role policy to the operator. The launcher does not create
+or update operator IAM. Outputs expose definition and role ARNs, not secret values.
+
+**Remaining gaps (not implemented):** no historical card/date content normalizer,
+no source/date/ID-list/frozen-cohort selector, no recovery of absent original evidence,
+and no distributed multi-operator lease. Existing Gmail-backed repair remains
+forbidden. Any different repair/cohort/coordination capability needs separate review.
+
+### One coordinated shared-release procedure — not executed
+
+1. **Review/security gate.** Publish only after owner review and required CI/Sonar.
+   Review current code/dependency findings and the exact final Linux/amd64 Java
+   image, including OS packages. Prior scans do not describe a new artifact. Record
+   dated findings, applicability/fixes/residual owner decisions, source commit,
+   immutable image tag/digest and app/migrator task-definition identities. Prefer
+   one Java build/push, not a new image per Step 1–6. Record the exact session ZIP
+   bytes/hash and pinned native dependency/import/audit evidence; reuse the earlier
+   `4059116f2734c7ea8ed9d418707a43c383dae18995888f65188e13e6484a1b1e` artifact only if
+   its source/dependency inputs and reviewed bytes still match. A CI test lock does
+   not replace the runtime ZIP/image security gate. No scan was performed here.
+2. **Migration dependency.** Inspect actual history through the established approved
+   procedure; do not assume V30–V33 are applied. Use the reviewed new-image migrator
+   once before app/page switch; validate all 33 versioned migrations without Flyway
+   repair/checksum rewriting. V30 adds budget/evidence state (not historical queue
+   enrollment); V31 invalidation, V32 owner context/history and V33 facts/view are
+   additive. If no correct migrator definition exists, the shared digest variable
+   requires one reviewed migrator-registration-only intermediate plan/apply, then
+   the migration task, then a fresh final plan. This conditional extra apply is not
+   another build and cannot be hidden as a single atomic deployment.
+3. **Narrow grants and identity prerequisites.** Use existing-role upgrades, never
+   fresh bootstrap or password rotation for existing roles. Complete only missing
+   stages: reader `--evaluation-inputs`, `--enrichment`, `--country-evidence`, then
+   `--dates`; writer `--evaluation-inputs`, then `--decisions`. Inspect each helper's
+   strict baseline and probes before its separately approved DB mutation. The dates
+   stage accepts the reviewed seven-column legacy feedback projection; decisions
+   adds the approved three-column reader projection and new writer context grants.
+   See the exact [Step 2 grants](#exact-additive-permissions-and-staged-release)
+   and [Step 3 order](#shared-release-recovery-and-acceptance). Bind legacy feedback
+   only to the explicitly reviewed existing owner subject; preserve issuer/subject
+   namespace and unresolved decision UUIDs. Never grant raw payload/mail/profile
+   access, table-wide SELECT or UPDATE/DELETE to the page roles.
+4. **Accounting and disabled acquisition.** Keep `enable_linkedin_enrichment=false`
+   and historical enrollment disabled. An enrollment boundary must never be moved
+   backwards to admit old vacancies. Budget initialization, if selected for the
+   later provider acceptance, is its own DB-only app task using
+   `--mode=linkedin-enrichment-budget --confirm-budget-reviewed` and a private,
+   current owner-confirmed checkpoint. It neither enrolls work nor submits HTTP.
+   Unknown/expired accounting stays paused; no Admin/Finance key, paid allowance,
+   automatic funding or assumed new month is authorized. Preserve existing holds.
+5. **Fresh final rollout plan.** Review one final Terraform plan from current state
+   for compatible runtime digest, DynamoDB table/session IAM/Lambda, OAuth callback
+   and explicit rotation-compatible flows, uncached authorizer and matching page/
+   feedback packages/routes. The mixed-version boundary must deny rather than
+   accept alternate identity. Page/DB roles get no session-store access. Preserve
+   normal weekday 19:00 collection, mailbox cutover, database protections and retired
+   outgoing email; any temporary schedule pause needs its own approval. Apply only
+   after required migrations/grants and security gates; no Terraform ran here.
+6. **Bounded stored-only work after compatibility.** Require successful focused/CI
+   verification and the restricted task/outputs in the shared rollout. Authorize
+   each bounded input-refresh task and each profile's evaluation tasks using the
+   private manifest; log operation counts separately. Evaluation already refreshes
+   inputs, so omit a standalone refresh if no independent projection acceptance is
+   needed. If projection-only acceptance is requested first, do not mistake it for
+   a completed reassessment. No separate count-only ECS run is necessary: use the
+   successful operation summaries/remaining flag. A later private inventory read
+   is separately approved where selection/unknown/bad-row evidence is missing.
+7. **One coordinated authenticated acceptance window.** Inspect bounded actual cards
+   from available channels, including former stale/unassessed LinkedIn cases;
+   verify source identity, correct geography/profile policy, explicit restrictions,
+   unknown work authorization, original/Apply links, first storage versus receipt/
+   publication, approximate/date-only/conflicting dates, and unknown availability.
+   Exercise filters/counts/pagination, legacy/current owner decisions, reviewed
+   state after reassessment, exact pending retry and explicit stale-context recovery.
+   Verify TOTP, reload/reopen, server refresh, hard two-hour expiry, logout/replacement
+   across tabs, unauthenticated/non-owner and CSRF denial. Verify every task stopped
+   and post-task Aurora 0-ACU observations. None of these cloud results is claimed.
+
+A separately approved **NEW-posting provider acceptance** is not historical repair.
+Current Terraform couples enrichment enablement to both worker settings and secret/
+execution-permission injection. Do not pretend an env override on the disabled,
+credential-free definition is sufficient, or enable ordinary acquisition implicitly.
+If provider acceptance is requested, review its explicit activation, credential/IAM,
+new-only boundary and accounting plan separately (and disclose any extra definition/
+plan/run needed). This preparation authorizes no provider submission/retrieval or
+budget/account API read. A historical posting requires its own specific owner request
+and confirmed allowance, never a general migration/release approval.
+
+### Planned heavy-operation counts and recovery
+
+**Original documentation pass:** zero builds, pushes, suites, scans, Terraform
+operations, DB/AWS/provider calls or production tasks. The subsequent implementation
+has the separately approved focused results below; no cloud execution is claimed.
+
+**Future, separately approved:** one final Java image build/push plus its exact
+artifact scan and dependency/code gates; one session ZIP build only if a matching
+reviewed artifact cannot be reused; one fresh final Terraform plan/apply; optionally
+one necessary migrator-registration-only intermediate plan/apply; one migration ECS
+run; only missing grant-upgrade invocations; optionally one DB-only checkpoint task.
+For chosen chunk size L≤500 and a subsequently established approved global cohort
+of N rows, the planned successful task budget is `I + E_DE + E_AT`, with
+`I = ceil(N/L)` only when independent refresh is requested and each evaluation
+stream `E = ceil(N/L)`. These are estimates conditional on stable selection and
+available evidence, not production counts or a promise of completion. Failure,
+unavailability, changing rows or configuration changes require stop/review, not
+automatic extra runs. Even a small cohort can require three distinct tasks if an
+independent refresh and both profiles are selected; do not call that one run.
+One acceptance window may contain multiple explicitly listed tasks/reads/Aurora
+wakes. New-posting provider acceptance and any historical content correction are
+outside this count until separately designed/approved. No monthly bill or guaranteed
+pause time is inferred; use [Phase 0](../PHASE_0.md) assumptions and measured evidence.
+
+On migration/grant failure stop before runtime/page switch and preserve history,
+failed-task/progress evidence, holds and notifications. Do not rerun fresh bootstrap,
+refund uncertain work, replay old outbox/SQS messages or rewind Flyway. On a bounded
+operation failure preserve the last reviewed cursor and replay only an approved
+chunk after inspection; do not clear unknowns or change dates to pass acceptance.
+Rollback closes data/feedback access where needed and restores a matching reviewed
+runtime/page/session-authorizer/callback set; never mix cookie consumers with a
+bearer fallback. Keep additive V30–V33, source facts, earliest storage, old evaluations,
+owner decisions, legacy binding and pending requests. A prior image may reject the
+forward schema: prefer a compatible forward correction and keep processing paused
+under owner approval rather than bypass validation. Disabling enrollment cannot
+cancel already submitted provider work. Restore collection only through reviewed
+recovery, with retired email still disabled and no hidden historical acquisition.
+
+
+Code trace references (inspection only): [CLI/startup](../src/main/java/com/alexs/jobagent/JobAgentApplication.java),
+[cloud-app validation](../src/main/java/com/alexs/jobagent/config/CloudFlywayConfig.java),
+[evaluation/refresh](../src/main/java/com/alexs/jobagent/evaluation/service/EvaluationService.java),
+[selection](../src/main/java/com/alexs/jobagent/vacancy/repository/VacancyRepository.java),
+[compatible source/card selection](../src/main/java/com/alexs/jobagent/source/repository/SourceItemRepository.java),
+[projection/evaluation writes](../src/main/java/com/alexs/jobagent/evaluation/repository/EvaluationRepository.java),
+[private profile loading](../src/main/java/com/alexs/jobagent/evaluation/service/ProfileFileService.java),
+[V31](../src/main/resources/db/migration/V31__linkedin_card_evaluation_input.sql),
+[V33](../src/main/resources/db/migration/V33__shared_vacancy_dates.sql),
+[Gmail-backed repair](../src/main/java/com/alexs/jobagent/source/service/LinkedInRepairService.java),
+[existing business runner](../infra/batch/run_pipeline.py) and
+[collection task wiring](../infra/terraform/sqs.tf). The follow-up adds the bounded
+Java command and manual launcher/task HCL, not a SQL migration or collection change.
+
+
+### Step 6 focused local verification
+
+All three approved commands ran once, sequentially, on the final Java/Python source:
+
+| Command | Result |
+|---|---|
+| `./mvnw -B -Dtest=StoredReassessmentCommandTest,ScheduledDeadlineTest -Dit.test=RuleEvaluationIT verify` | Exit 0; 9 unit + 24 PostgreSQL integration tests, no failures/errors/skips; Maven total 13.123 s. |
+| `python3 -m unittest infra.batch.tests.test_reassess_stored infra.terraform.tests.test_stored_reassessment` | Exit 0; 14 tests, no failures/errors/skips, 0.006 s. Mocked AWS only. |
+| `bash /private/tmp/job-agent-9c-stored-repair-tf-check.sh` | Exit 0; formatting/check only `stored_reassessment.tf`, isolated backend-disabled init/validate. No plan/state/account API. |
+
+Logs remain outside Git as `job-agent-9c-stored-repair-maven-1.log`,
+`job-agent-9c-stored-repair-python-1.log` and
+`job-agent-9c-stored-repair-terraform-1.log` under `/private/tmp`.
+There were no failed attempts or reruns. Root dispatch/private DE/AT validation,
+legacy file support, expected-criteria guards, watchdog, expired/interrupted work,
+real PostgreSQL lock-timeout behavior, history/feedback preservation and replay have
+focused evidence. Operator tests cover one-task progression, uncertain launch with
+and without a match, interruption, confirmed/unconfirmed stop, nonzero exit, missing/
+malformed/inconsistent summaries, changed identity/artifact/budget, private file
+handling and restricted task/IAM contracts. This is not AWS execution evidence.
+
+Python/YAML syntax, new local file links/anchors and `git diff --check` passed.
+No Java/Python change followed the successful tests; HCL formatting was validated
+by the subsequent Terraform run. No full Maven/CI, unrelated page/Node/SQL suites,
+application/session image build, dependency/final-image scan, Terraform plan/apply,
+AWS/provider call or production reassessment was performed. Unchanged session
+source matches the reviewed validation ZIP; no redundant bundle build/audit was
+needed. Required PR CI and shared release security/acceptance remain open.

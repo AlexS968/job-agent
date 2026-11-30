@@ -33,6 +33,8 @@ jobs:
         run: bash infra/page/session/test-session.sh
       - name: Browser session and pending-decision recovery
         run: node --test infra/page/tests/browser-session.test.js infra/page/tests/session-app.test.js infra/page/tests/presentation.test.js
+      - name: Stored reassessment operator regressions
+        run: python3 -m unittest infra.batch.tests.test_reassess_stored
       - name: Owner page read API and PostgreSQL permission tests
         run: python3 -m unittest discover -s infra/page -p 'test_*.py' -v
       - name: Build linux/amd64 application container
@@ -74,8 +76,8 @@ jobs:
         run: python3 infra/page/session/package.py
       - name: Format
         run: terraform fmt -check -recursive infra/terraform
-      - name: Scheduled task PassRole contract
-        run: python3 -m unittest discover -s infra/terraform/tests -p test_scheduler_pass_roles.py
+      - name: Scheduled and manual task IAM contracts
+        run: python3 -m unittest infra.terraform.tests.test_scheduler_pass_roles infra.terraform.tests.test_stored_reassessment
       - name: Initialize without backend
         working-directory: infra/terraform
         run: terraform init -backend=false -input=false

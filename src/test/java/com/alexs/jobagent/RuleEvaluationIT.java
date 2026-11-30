@@ -528,6 +528,86 @@ class RuleEvaluationIT {
         assertEquals(103, count("vacancy_evaluations"));
     }
 
+    @Test
+    void boundedStoredReplayRefreshesInputsAndPreservesEvaluationAndFeedbackHistory() throws Exception {
+        long id = insert("Backend Engineer", COUNTRY_REMOTE);
+        var de = storedProfile("alex-de", "DE");
+        var at = storedProfile("alex-at", "AT");
+        Instant deadline = Instant.now().plusSeconds(60);
+        assertEquals(1, evaluation.evaluateBounded(de, 0, 10, RuleEvaluationPolicy.VERSION, deadline).created());
+        Long original = jdbc.queryForObject("SELECT id FROM vacancy_evaluations WHERE vacancy_id=?", Long.class, id);
+        jdbc.update("INSERT INTO review_feedback(request_id,vacancy_id,evaluation_id,profile_id,profile_version,"
+                + "vacancy_revision,owner_decision) SELECT ?::uuid,vacancy_id,id,profile_id,profile_version,"
+                + "vacancy_revision,'INTERESTED' FROM vacancy_evaluations WHERE id=?",
+                "00000000-0000-4000-8000-000000000001", original);
+        String feedback = jdbc.queryForObject("SELECT row_to_json(f)::text FROM review_feedback f", String.class);
+        int events = count("outbox_events");
+        jdbc.update("UPDATE vacancies SET title='Senior Backend Engineer' WHERE id=?", id);
+        assertEquals(1, evaluation.evaluateBounded(de, 0, 10, RuleEvaluationPolicy.VERSION, deadline).created());
+        assertEquals(1, evaluation.evaluateBounded(at, 0, 10, RuleEvaluationPolicy.VERSION, deadline).created());
+        var replay = evaluation.evaluateBounded(de, 0, 10, RuleEvaluationPolicy.VERSION, deadline);
+        assertEquals(0, replay.created());
+        assertEquals(1, replay.alreadyCurrent());
+        assertEquals(3, count("vacancy_evaluations"));
+        assertEquals(feedback, jdbc.queryForObject("SELECT row_to_json(f)::text FROM review_feedback f", String.class));
+        assertEquals(original, jdbc.queryForObject("SELECT evaluation_id FROM review_feedback", Long.class));
+        assertEquals(1, count("vacancy_evaluation_inputs"));
+        assertEquals(events, count("outbox_events"));
+        assertEquals(0, count("linkedin_enrichment_work"));
+    }
+
+    @Test
+    void boundedDeadlineAndInterruptionStopBeforeRegistration() throws Exception {
+        var profile = storedProfile("alex-de", "DE");
+        Instant expired = Instant.now().minusSeconds(1);
+        assertThrows(com.alexs.jobagent.evaluation.exception.StoredReassessmentDeadlineException.class,
+                () -> evaluation.evaluateBounded(profile, 0, 10, RuleEvaluationPolicy.VERSION, expired));
+        Instant deadline = Instant.now().plusSeconds(60);
+        try {
+            Thread.currentThread().interrupt();
+            assertThrows(IllegalStateException.class,
+                    () -> evaluation.evaluateBounded(profile, 0, 10, RuleEvaluationPolicy.VERSION, deadline));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals(0, count("evaluation_profiles"));
+        assertEquals(0, count("vacancy_evaluations"));
+    }
+
+    @Test
+    void boundedTransactionDoesNotWaitIndefinitelyForVacancyLock() throws Exception {
+        long id = insert("Backend Engineer", COUNTRY_REMOTE);
+        var profile = storedProfile("alex-de", "DE");
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        var holder = CompletableFuture.runAsync(() -> new TransactionTemplate(manager).executeWithoutResult(status -> {
+            jdbc.queryForObject("SELECT id FROM vacancies WHERE id=? FOR UPDATE", Long.class, id);
+            locked.countDown();
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Fixture lock timeout");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(interrupted);
+            }
+        }));
+        try {
+            assertTrue(locked.await(2, TimeUnit.SECONDS));
+            Instant deadline = Instant.now().plusMillis(200);
+            assertThrows(RuntimeException.class,
+                    () -> evaluation.evaluateBounded(profile, 0, 10, RuleEvaluationPolicy.VERSION, deadline));
+            assertEquals(0, count("vacancy_evaluations"));
+        } finally {
+            release.countDown();
+            holder.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    private LoadedProfileDTO storedProfile(String id, String country) {
+        return profiles.loadJson(json.writeValueAsString(new SearchProfileDTO(id, "v1", country,
+                List.of("Backend Engineer"), List.of(), List.of(), List.of(), List.of(), true, null)));
+    }
+
     private int awaitAndEvaluate(CountDownLatch start, LoadedProfileDTO profile) {
         return awaitAndEvaluate(start, profile, RuleEvaluationPolicy.VERSION);
     }

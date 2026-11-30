@@ -16,6 +16,10 @@ import com.alexs.jobagent.vacancy.dto.VacancyReadDTO;
 import com.alexs.jobagent.vacancy.service.VacancyReadService;
 import com.alexs.jobagent.vacancy.service.CandidateAssessmentService;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.Duration;
+import org.springframework.transaction.support.TransactionCallback;
+import com.alexs.jobagent.evaluation.exception.StoredReassessmentDeadlineException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -68,11 +72,25 @@ public class EvaluationService {
 
     public EvaluationBatchResultDTO evaluate(LoadedProfileDTO profile, long afterId, int maximum,
                                              String policyVersion) {
+        return evaluateInternal(profile, afterId, maximum, policyVersion, null);
+    }
+
+    public EvaluationBatchResultDTO evaluateBounded(LoadedProfileDTO profile, long afterId, int maximum,
+                                                    String policyVersion, Instant deadline) {
+        if (deadline == null) {
+            throw new IllegalArgumentException("A stored reassessment deadline is required");
+        }
+        return evaluateInternal(profile, afterId, maximum, policyVersion, deadline);
+    }
+
+    private EvaluationBatchResultDTO evaluateInternal(LoadedProfileDTO profile, long afterId, int maximum,
+                                                       String policyVersion, Instant deadline) {
         rejectAmbient();
+        checkBound(deadline);
         if (afterId < 0 || maximum < 1 || maximum > MAX_BATCH || !validVersion(policyVersion)) {
             throw new IllegalArgumentException("Invalid evaluation batch arguments");
         }
-        transaction.execute(status -> {
+        evaluationTransaction(deadline, status -> {
             evaluations.registerProfile(profile);
             return null;
         });
@@ -80,20 +98,51 @@ public class EvaluationService {
         int created = 0;
         long cursor = afterId;
         while (examined < maximum) {
+            checkBound(deadline);
             List<Long> ids = vacancies.idsAfter(cursor, Math.min(PAGE_SIZE, maximum - examined));
             if (ids.isEmpty()) {
                 break;
             }
             for (long id : ids) {
-                if (Boolean.TRUE.equals(transaction.execute(status -> evaluateOne(id, profile, policyVersion)))) {
+                if (Boolean.TRUE.equals(evaluationTransaction(deadline, status -> evaluateOne(id, profile, policyVersion)))) {
                     created++;
                 }
                 examined++;
                 cursor = id;
             }
         }
-        return new EvaluationBatchResultDTO(examined, created, examined - created, cursor,
-                !vacancies.idsAfter(cursor, 1).isEmpty());
+        checkBound(deadline);
+        boolean more = !vacancies.idsAfter(cursor, 1).isEmpty();
+        checkBound(deadline);
+        return new EvaluationBatchResultDTO(examined, created, examined - created, cursor, more);
+    }
+
+    private void checkBound(Instant deadline) {
+        if (deadline == null) {
+            return;
+        }
+        if (Thread.currentThread().isInterrupted()) {
+            throw new IllegalStateException("Stored reassessment interrupted");
+        }
+        if (!clock.instant().isBefore(deadline)) {
+            throw new StoredReassessmentDeadlineException();
+        }
+    }
+
+    private <T> T evaluationTransaction(Instant deadline, TransactionCallback<T> action) {
+        if (deadline == null) {
+            return transaction.execute(action);
+        }
+        checkBound(deadline);
+        TransactionTemplate bounded = new TransactionTemplate(transaction.getTransactionManager());
+        long remaining = Duration.between(clock.instant(), deadline).toMillis();
+        bounded.setTimeout((int) Math.max(1, Math.min(600, (remaining + 999) / 1000)));
+        return bounded.execute(status -> {
+            checkBound(deadline);
+            T result = action.doInTransaction(status);
+            checkBound(deadline);
+            return result;
+        });
     }
 
     /** Joins the caller's receipt transaction; the vacancy row lock fences concurrent updates. */

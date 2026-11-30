@@ -293,3 +293,25 @@ passed 47 Node tests (including actual client/app integration), three offline
 contracts and scoped Terraform format/isolated validation. No additional session Lambda build or
 dependency audit is needed for unchanged server source/pins. Cloud acceptance and
 Phase 9C closure remain open.
+
+
+### Phase 9C Step 6: stored-evidence/shared-release preparation
+
+The [bounded stored-only operation manifest and coordinated release procedure](docs/PHASE_6A_PAGE.md#phase-9c-step-6-stored-evidence-repair-and-shared-release)
+is prepared from verified main `5319dfb77bd3fc7b69a04e73fc2538460d28032d` (PR #83).
+Input projection refresh (default 100, hard maximum 500 rows) is distinct from
+content correction and a current per-profile rules sweep. V31 invalidation and
+V33 date/availability projections do not recover missing source facts. Historical
+vacancies must not be automatically enrolled/acquired; Gmail-backed repair and the
+unified business batch are excluded. Existing commands enumerate an unfenced global
+ID suffix without a frozen-cohort selector. The scoped follow-up now adds explicit
+DE/AT JSON-profile selection, command/process/transaction deadlines, a resumable
+one-task operator launcher and restricted manual ECS definition. No stored-only
+content normalizer or source/date selector is added. Approved focused checks passed:
+9 Java unit + 24 PostgreSQL integration tests, 14 offline operator/IAM tests and
+scoped Terraform formatting/isolated validation, with no failures or repeats. The guide records the actual
+counters/limitations, V30–V33/narrow-grant dependencies, one shared image/session
+rollout, conditional extra migrator registration, separately counted maintenance
+operations, pending security gates and recovery preserving history/decisions.
+This is local implementation/preparation: no production inventory, repair,
+accounting initialization, provider acceptance, deployment or Phase 9C closure.
