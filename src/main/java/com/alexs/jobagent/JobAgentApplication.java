@@ -1,6 +1,9 @@
 package com.alexs.jobagent;
 
 import com.alexs.jobagent.source.dto.IngestionResultDTO;
+import com.alexs.jobagent.batch.command.StoredReassessmentCommand;
+import com.alexs.jobagent.evaluation.exception.StoredReassessmentDeadlineException;
+import java.time.Instant;
 import com.alexs.jobagent.source.dto.SyntheticInputDTO;
 import com.alexs.jobagent.source.service.SyntheticIngestionService;
 import com.alexs.jobagent.source.service.GreenhouseBatchService;
@@ -63,11 +66,25 @@ public class JobAgentApplication {
     private static final String EVENT_ID_OPTION = "--event-id=";
 
     public static void main(String[] args) {
-        if (Arrays.asList(args).contains("--mode=scheduled-batch") || Arrays.asList(args).contains(GMAIL_CUTOVER_MODE)) {
-            startScheduledDeadline();
-        }
-        try (ConfigurableApplicationContext context = SpringApplication.run(JobAgentApplication.class, args)) {
-            // Closing the context releases the connection pool before the batch process exits.
+        try {
+            var options = Arrays.asList(args).contains(StoredReassessmentCommand.MODE)
+                    ? StoredReassessmentCommand.parse(args) : null;
+            Instant deadline = options != null && options.deadlineSeconds() != null
+                    ? Instant.now().plusSeconds(options.deadlineSeconds()) : null;
+            if (deadline != null) {
+                startProcessDeadline(Duration.ofSeconds(options.deadlineSeconds()), Duration.ofSeconds(30),
+                        () -> System.exit(124), () -> Runtime.getRuntime().halt(124), "stored-reassessment");
+            } else if (Arrays.asList(args).contains("--mode=scheduled-batch") || Arrays.asList(args).contains(GMAIL_CUTOVER_MODE)) {
+                startScheduledDeadline();
+            }
+            SpringApplication application = new SpringApplication(JobAgentApplication.class);
+            if (deadline != null) {
+                application.addInitializers(context -> context.getBeanFactory()
+                        .registerSingleton(StoredReassessmentCommand.DEADLINE_BEAN, deadline));
+            }
+            try (ConfigurableApplicationContext context = application.run(args)) {
+                // Closing the context releases the connection pool before the batch process exits.
+            }
         } catch (Exception exception) {
             if (hasCause(exception, PartialExtractionException.class)) {
                 LOGGER.error("Job Agent extraction completed partially; inspect preceding rejection diagnostics.");
@@ -90,11 +107,19 @@ public class JobAgentApplication {
     }
 
     static Thread startScheduledDeadline(Duration limit, Duration grace, Runnable orderlyExit, Runnable forcedExit) {
-        return Thread.ofPlatform().daemon().name("scheduled-batch-deadline").start(() -> {
+        return startProcessDeadline(limit, grace, orderlyExit, forcedExit, "scheduled-batch");
+    }
+
+    static Thread startProcessDeadline(Duration limit, Duration grace, Runnable orderlyExit, Runnable forcedExit, String mode) {
+        return Thread.ofPlatform().daemon().name(mode + "-deadline").start(() -> {
             try {
                 Thread.sleep(limit);
-                LOGGER.error("Scheduled batch reached its 25-minute process deadline");
-                Thread.ofPlatform().daemon().name("scheduled-batch-hard-stop").start(() -> {
+                if ("scheduled-batch".equals(mode)) {
+                    LOGGER.error("Scheduled batch reached its 25-minute process deadline");
+                } else {
+                    LOGGER.error("Stored reassessment process deadline reached");
+                }
+                Thread.ofPlatform().daemon().name(mode + "-hard-stop").start(() -> {
                     try {
                         Thread.sleep(grace);
                         forcedExit.run();
@@ -110,6 +135,9 @@ public class JobAgentApplication {
     }
 
     static int exitCode(Throwable exception) {
+        if (hasCause(exception, StoredReassessmentDeadlineException.class)) {
+            return 124;
+        }
         return hasCause(exception, PartialExtractionException.class) ? 2 : 1;
     }
 
@@ -237,7 +265,12 @@ public class JobAgentApplication {
                         refreshed.examined(), refreshed.refreshed(), refreshed.unavailable(),
                         refreshed.lastVacancyId(), refreshed.moreAvailable());
             }
-            case "--mode=evaluate-rules" -> runEvaluateRules(args, profiles, evaluations);
+            case "--mode=evaluate-rules" -> {
+                var options = StoredReassessmentCommand.parse(args);
+                Instant deadline = options.deadlineSeconds() == null ? null
+                        : context.getBean(StoredReassessmentCommand.DEADLINE_BEAN, Instant.class);
+                StoredReassessmentCommand.run(options, context.getEnvironment(), profiles, evaluations, deadline);
+            }
             case "--mode=shortlist" -> runShortlist(args, profiles, evaluations);
             case "--mode=evaluate-extraction" -> runEvaluateExtraction(args, profiles, evaluations);
             case "--mode=shortlist-extraction" -> runShortlistExtraction(args, profiles, evaluations);
@@ -544,10 +577,6 @@ public class JobAgentApplication {
         var de = profiles.loadJson(context.getEnvironment().getProperty("JOBAGENT_SCHEDULED_DE_PROFILE_JSON"));
         var at = profiles.loadJson(context.getEnvironment().getProperty("JOBAGENT_SCHEDULED_AT_PROFILE_JSON"));
         context.getBean(ScheduledBatchService.class).run(List.of(de, at));
-    }
-
-    private void runEvaluateRules(String[] args, ProfileFileService profiles, EvaluationService evaluations) {
-        runEvaluation(args, profiles, evaluations, "--mode=evaluate-rules", RuleEvaluationPolicy.VERSION);
     }
 
     private void runEvaluateExtraction(String[] args, ProfileFileService profiles, EvaluationService evaluations) {
