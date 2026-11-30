@@ -1229,3 +1229,33 @@ rebuild, dependency audit, image build, broad suite or AWS operation was repeate
 Logs: `/private/tmp/job-agent-9c-cognito-lite-tests.log` and
 `/private/tmp/job-agent-9c-cognito-lite-terraform.log`. Saved failure/release evidence
 is retained at `/private/tmp/job-agent-9c-release-387ed82/RELEASE_CHECKPOINT.md`.
+
+
+#### Disabled-rotation provider consistency correction — 2026-11-30
+
+The recovery apply after PR #86 failed because Terraform planned a null
+`refresh_token_rotation.retry_grace_period_seconds`, while Cognito returned zero.
+The retained read-only observation confirms DISABLED rotation, zero grace,
+`ALLOW_USER_SRP_AUTH` and the new `/auth/callback` URL were accepted by Cognito.
+This establishes the client update, not completion of dependent session/page
+resources or authenticated acceptance. The earlier failed-apply evidence remains
+at `/private/tmp/job-agent-9c-release-387ed82/recovery-apply.log` and the private
+`RELEASE_CHECKPOINT.md` in that directory.
+
+Configure `retry_grace_period_seconds = 0` explicitly beside `feature = "DISABLED"`
+to match the returned value. Cognito LITE and all session protections are unchanged;
+no runtime, dependency, ZIP/image, migration or grant input changes are involved.
+One approved offline Linux Python 3.12 contract pass exited 0: 3 tests, no
+failures/errors/skips. Scoped Terraform formatting, isolated backend-disabled init
+with cached providers and validation each passed. Logs are retained separately at
+`/private/tmp/job-agent-9c-cognito-grace-contract.log` and
+`/private/tmp/job-agent-9c-cognito-grace-terraform.log`. These local results do not
+establish recovery apply or AWS acceptance; previous checks remain historical.
+
+After merge/CI, the original chat must prepare a **fresh** recovery plan using
+`AWS_PROFILE=job-agent` and the retained release overrides. **Do not reuse
+`recovery.tfplan` or `final-release.tfplan`: AWS state changed during the failed
+apply.** Review the remaining changes from actual state, preserve fail-closed
+private routes, and complete rollout/acceptance only with separate authorization.
+No AWS call or apply ran for this local correction; do not repeat migrations,
+grants, image publication or ZIP packaging. Phase 9C remains open.

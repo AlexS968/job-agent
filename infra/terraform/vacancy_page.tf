@@ -88,7 +88,8 @@ resource "aws_cognito_user_pool_client" "page" {
   id_token_validity                    = 1
   refresh_token_validity               = 1
   refresh_token_rotation {
-    feature = "DISABLED"
+    feature                    = "DISABLED"
+    retry_grace_period_seconds = 0
   }
   token_validity_units {
     access_token  = "hours"
