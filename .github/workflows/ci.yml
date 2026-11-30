@@ -27,7 +27,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install session verification dependencies
-        run: python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock
+        run: |
+          python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock
       - name: Session lifecycle and real conditional storage
         run: bash infra/page/session/test-session.sh
       - name: Browser session and pending-decision recovery
