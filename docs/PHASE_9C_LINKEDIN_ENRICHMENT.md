@@ -203,3 +203,87 @@ recurring service. Focused Java/PostgreSQL, offline operator/IAM and isolated
 Terraform checks passed as recorded in Step 6. Independent review, required CI and
 all account-backed acceptance remain pending; this operation has no historical
 Bright Data acquisition path.
+
+
+### Shared release image security correction — 2026-11-30
+
+**Local correction verified; owner residual-risk decision and cloud release remain
+pending.** One replacement `linux/amd64` build and one Docker Scout 1.28.0 scan
+completed on 2026-11-30. Neither image was published or deployed by this task.
+Scanner exit 0 means report generation, not security acceptance.
+
+| Artifact | Initial release | Corrected local release |
+| --- | --- | --- |
+| Source | `387ed82`, unchanged archive | `387ed82` plus this Dockerfile correction |
+| Local tag | `job-agent:phase9c-387ed82` | `job-agent:phase9c-387ed82-security` |
+| Config/image ID | `sha256:b8e97ee002b825db6f8ad6812f9a7f4aa24c96e3394f33bbacf6aa1acb844c85` | `sha256:31fc61d7190224ce6a5de7bf5834b61ed7db1f83ced010118139be021721fc04` |
+| Indexed packages | 299 | 299 |
+| Critical / High / Medium / Low entries | 0 / 0 / 54 / 8 | 0 / 0 / 29 / 8 |
+| Scanner-fixable / no-fix entries | 25 / 37 | 0 / 37 |
+
+These are local image identities, not verified ECR manifest digests. Comparison
+by CVE and source-package identity found exactly 25 removed entries and no new
+entries. Future advisory data can change this result.
+
+The targeted upgrade lists now include `libgssapi-krb5-2`, `libk5crypto3`,
+`libkrb5-3`, `libkrb5support0` and `libexpat1` in both stages. Build logs confirm
+both stages installed all four krb5 binaries at `1.19.2-2ubuntu0.12` and
+`libexpat1` at `2.4.7-1ubuntu0.10`. An offline inspection of the exact corrected
+runtime independently confirmed those versions. This removes the 17 fixable
+krb5 entries and 8 fixable expat entries; it does not clear the two remaining
+expat advisories. Applying the correction in the builder protects build-time
+tools too; the final runtime is the scanned release artifact. Pinned base
+digests are unchanged. Runtime UID/GID is `10001`, Java reports Temurin
+`21.0.13+9`, and both the JAR and RDS CA bundle are readable by that user.
+The inspection started Java only, not the application or any database operation.
+
+#### Residual applicability and required decision
+
+All 37 residual entries remain visible and unsuppressed. The following groups
+account for every residual CVE in the retained SARIF. Conditions come from that
+saved advisory evidence; no additional vendor lookup was performed. Source
+inspection found no direct application invocation of these OS tools or explicit
+SQLite/GnuTLS/native-loading integration. The Java launcher `ldd` output lists
+libjli, pthread, dl and libc, but this is not a complete inventory of libraries
+loaded later by the JVM. Absence of an identified route is not proof of absence.
+
+| Source package / residual CVEs | Applicability evidence and remaining limit |
+| --- | --- |
+| shadow: CVE-2024-56433, CVE-2023-29383 | UID/subuid network-account collision and local `chfn` field manipulation require local account/tool access. `newuidmap` was not found on PATH; `chfn` is present. No application account-management path found; tool permissions were not exhaustively audited. |
+| gnupg2: CVE-2026-105712 | `gpgtar` is present; crafted archive extraction into a directory with a pre-existing symlink can overwrite files. No application gpgtar extraction path found. |
+| systemd: CVE-2026-40228, CVE-2026-121876 | Advisories concern journald terminal forwarding and boot-time GPT auto-mounting. `systemd-journald` was not found on PATH; container entrypoint is Java, not systemd. This does not establish package-file absence. |
+| gcc-12: CVE-2022-27943, CVE-2026-95619 | Demangler stack exhaustion and C++ aligned-allocation overflow. `nm` was not found on PATH; installed native C++ library reachability remains unresolved. |
+| ncurses: CVE-2023-50495 | Terminal-entry parsing crash; no application terminal-database processing path identified. Native/tool reachability not exhaustively excluded. |
+| pcre2: CVE-2022-41409 | Advisory names `pcre2test` negative-input overflow; that tool was not found on PATH. Java regex usage does not establish native PCRE2 exposure. |
+| libzstd: CVE-2022-4899 | Advisory names CLI empty-argument overflow; `zstd` was not found on PATH. Shared-library reachability remains unverified. |
+| dash: CVE-2026-102473, CVE-2026-102474 | Shell pattern recursion and Unicode printf/echo overflow require attacker-controlled shell input. Runtime entrypoint is Java and no application shell invocation was found; shell remains in the image. |
+| cyrus-sasl2: CVE-2026-107161 | Crafted DIGEST-MD5 challenge quoting can overflow a heap buffer. No application SASL path identified; presence/use of the affected plugin is not established by this inspection. |
+| openssl: CVE-2026-107493 | Requires an existing stack passed to `PEM_X509_INFO_read_bio_ex` and continued use after failed reading. Java-launcher dependencies do not show OpenSSL; later native/provider use remains unverified. |
+| sqlite3: CVE-2026-119371, CVE-2026-119372, CVE-2026-119373, CVE-2026-119375, CVE-2026-119376, CVE-2026-119378, CVE-2026-119379, CVE-2026-119586 | Crafted SQL/databases/WAL/changesets or CLI `.recover` can crash, disclose memory or execute commands. Application uses PostgreSQL, no SQLite integration found, and `sqlite3` was not found on PATH. Installed library exposure through other tools remains unverified. |
+| expat: CVE-2026-137992, CVE-2025-66382 | XML denial-of-service advisories remain after the targeted upgrade. Expat is installed; no explicit native parser integration found. Saved description for CVE-2026-137992 is incomplete, so its detailed applicability remains unresolved. |
+| tar: CVE-2026-18477, CVE-2026-18508 | `tar` is present. Vulnerabilities require specific restore/extraction workflows, attacker-controlled directories or archives. No application tar invocation found. Build-time extraction is a separate trust boundary, not cleared by the runtime scan. |
+| perl: CVE-2026-48959, CVE-2026-48962, CVE-2026-7017, CVE-2026-9538 | `perl` is present, but imports of IO::Uncompress::Unzip, IO::Compress, File::GlobMapper, HTTP::Tiny and Archive::Tar failed under the runtime user. These advisories name those modules; no affected module path was demonstrated in this artifact. |
+| gnutls28: CVE-2026-67693, CVE-2026-88647, CVE-2026-88648, CVE-2026-95184, CVE-2026-95209, CVE-2026-95210 | Saved advisories describe certificate-validation conditions and supplier threat-model disputes; CVE-2026-95209 explicitly says the candidate was withdrawn as not a security issue. Retain all scanner entries. Potential native-tool TLS use and vendor applicability still require review; severity alone does not resolve it. |
+| wget: CVE-2021-31879 | `wget` is present; credentials may cross origins on redirects. No application wget invocation found. Use by an operator or later tooling is not cleared. |
+
+**Owner decision required:** review these residuals and unresolved native/tool
+routes before authorizing publication/phase closure; request further vendor or
+artifact investigation where needed. No temporary or permanent waiver is implied,
+and this record does not recommend deployment before that decision. Do not rerun
+a successful build/scan without a concrete new risk and separate approval.
+
+Original evidence remains under `/private/tmp/job-agent-9c-release-387ed82/`.
+Replacement evidence is retained separately:
+`/private/tmp/job-agent-9c-security-build.log`,
+`/private/tmp/job-agent-9c-security-build-metadata.json`,
+`/private/tmp/job-agent-9c-security-scout.log`,
+`/private/tmp/job-agent-9c-security-scout.sarif.json` and
+`/private/tmp/job-agent-9c-security-runtime-inspection.log`.
+Ubuntu fix references: [krb5](https://ubuntu.com/security/CVE-2026-107364) and
+[expat](https://ubuntu.com/security/CVE-2026-115506).
+
+No standalone Maven/test suite, Python/Node/Terraform checks, dependency reinstall,
+AWS call, image publication or deployment was performed for this Dockerfile-only
+correction. The existing Docker build packaged Java with tests skipped. Required
+PR CI and subsequent exact published-artifact/account acceptance remain separate.
+Phase 9C is not closed.
