@@ -8,19 +8,24 @@ import sys
 import types
 import unittest
 import uuid
+import time
 from unittest.mock import patch
 
-sys.modules.setdefault("boto3", types.SimpleNamespace(client=lambda _: None))
+try:
+    import boto3
+except ModuleNotFoundError:
+    sys.modules.setdefault("boto3", types.SimpleNamespace(client=lambda _: None))
 spec = importlib.util.spec_from_file_location("page_handler", Path(__file__).parent / "lambda" / "handler.py")
 page = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(page)
 
 
 def event(profile="alex-de", limit="20", offset="0", owner=True):
-    claims = {"sub": "synthetic-owner", "cognito:groups": "[job-agent-owner]"} if owner else {}
+    claims = {"authVersion":"cookie-v1", "sub":"synthetic-owner", "issuer":"https://synthetic-issuer.test",
+              "owner":"true", "sessionExpires":int(time.time())+600, "accessExpires":int(time.time())+300} if owner else {}
     return {"rawPath": "/vacancies", "queryStringParameters":
             {"profile": profile, "limit": limit, "offset": offset},
-            "requestContext": {"authorizer": {"jwt": {"claims": claims}}}}
+            "requestContext": {"authorizer": {"lambda": claims}}}
 
 
 def row(url="https://jobs.example.test/posting/1", reasons=None, unknowns=None):
@@ -48,7 +53,8 @@ class FakeDataApi:
 class PageTest(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {"DB_CLUSTER_ARN": "cluster-test",
-                                           "DB_READER_SECRET_ARN": "secret-test"})
+                                           "DB_READER_SECRET_ARN": "secret-test",
+                                           "COGNITO_ISSUER":"https://synthetic-issuer.test"})
         self.env.start()
         self.addCleanup(self.env.stop)
 
@@ -87,9 +93,21 @@ class PageTest(unittest.TestCase):
         Failure.response["Error"]["Code"] = "AccessDeniedException"
         self.assertEqual("READ_FAILED", json.loads(page.read_failure(Failure())["body"])["code"])
 
+    def test_session_context_rejects_bearer_forgery_and_expiry(self):
+        forged = event()
+        forged["requestContext"]["authorizer"] = {"jwt":{"claims":{"sub":"synthetic-owner", "cognito:groups":["job-agent-owner"]}}}
+        self.assertFalse(page.authorized(forged))
+        expired = event()
+        expired["requestContext"]["authorizer"]["lambda"]["sessionExpires"] = 1
+        self.assertFalse(page.authorized(expired))
+        wrong_issuer = event()
+        wrong_issuer["requestContext"]["authorizer"]["lambda"]["issuer"] = "https://wrong.test"
+        self.assertFalse(page.authorized(wrong_issuer))
+        self.assertTrue(page.authorized(event()))
+
     def test_market_analysis_denies_non_owner_before_database_access(self):
         request = {**event(owner=False), "rawPath": "/market-analysis"}
-        request["requestContext"]["authorizer"]["jwt"]["claims"] = {
+        request["requestContext"]["authorizer"]["lambda"] = {
             "sub": "synthetic-user", "cognito:groups": "[another-group]"}
         with patch.object(page.boto3, "client") as factory:
             result = page.handler(request, None)
@@ -450,7 +468,7 @@ class PageTest(unittest.TestCase):
     def test_feedback_auth_and_decision_reason_contract(self):
         db = FakeDataApi()
         denied = self.feedback_event()
-        denied["requestContext"]["authorizer"]["jwt"]["claims"] = {}
+        denied["requestContext"]["authorizer"]["lambda"] = {}
         self.assertEqual(403, page.write_feedback(denied, db)["statusCode"])
         self.assertEqual([], db.calls)
         valid = self.feedback_event(decision="NOT_INTERESTED", reason="SALARY")

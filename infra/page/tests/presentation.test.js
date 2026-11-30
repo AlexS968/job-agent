@@ -31,11 +31,14 @@ function app(storage = new SessionStore(), owner = "synthetic-owner") {
   const context = vm.createContext({document, URL, URLSearchParams, sessionStorage: storage,
     atob: value => Buffer.from(value,"base64").toString("binary"),
     location: {href: "https://example.test/", hash: ""}, window: {addEventListener() {}},
-    fetch: async () => ({ok: true, json: async () => ({feedbackEnabled: false})}),
+    fetch: async () => ({ok: true, json: async () => ({feedbackEnabled: true})}),
+    createBrowserSession: () => ({ensure:async()=>null,
+      read:(url, options, read)=>read(url, {...options,credentials:"same-origin"}),
+      write:(url, payload)=>context.fetch(url,{method:"POST",body:payload}), owner:()=>context.sessionOwner}),
     createReadRecovery: () => ({cancel() {}, read() { throw Error("Unexpected read"); }})});
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../lambda/app.js"), "utf8"), context);
   context.sessionOwner = JSON.stringify(["https://synthetic-issuer.test", owner]);
-  vm.runInContext("config = {feedbackEnabled: true}; feedbackOwner = sessionOwner; token = 'synthetic-access-token';", context);
+  vm.runInContext("config = {feedbackEnabled: true}; feedbackOwner = sessionOwner; sessionEpoch = 'synthetic-session-epoch';", context);
   vm.runInContext('for (const control of Object.values(vacancyControls)) document.querySelector("#"+control.id).value=control.initial;',context);
   return context;
 }
@@ -263,14 +266,7 @@ test("bounded storage never evicts unresolved decisions or sends before retainin
   assert.match(second.textContent,/no request was sent/);
 });
 
-test("pending owner namespace comes from issuer and subject without retaining the token", () => {
-  const context=app();
-  context.jwt="header."+Buffer.from(JSON.stringify({iss:"https://synthetic-issuer.test",sub:"owner-a"})).toString("base64url")+".signature";
-  const owner=vm.runInContext('pendingOwnerFromToken(jwt)',context);
-  assert.deepEqual(JSON.parse(owner),["https://synthetic-issuer.test","owner-a"]);
-  assert.equal(context.sessionStorage.length,0);
-  assert.throws(()=>vm.runInContext('pendingOwnerFromToken("not-a-token")',context),/Sign-in identity/);
-});
+
 
 
 test("a late success cannot clear a different pending UUID created by another editor", async () => {
@@ -313,7 +309,7 @@ test("409 refreshes context and latest decision before explicit exact-request re
     descriptionExcerpt:"Refreshed description",url:"https://example.test/new",applicationUrl:"https://example.test/new-apply"});
   context.currentPage = {profile:"alex-de",items:[current],nextOffset:null}; const reads = [];
   context.readRequest = async (url, options) => {
-    reads.push(url); assert.match(options.headers.Authorization, /^Bearer /);
+    reads.push(url); assert.equal(options.credentials, "same-origin"); assert.equal(options.headers?.Authorization, undefined);
     return {ok:true,json:async()=>context.currentPage};
   };
   vm.runInContext("readRecovery.read = readRequest",context);
@@ -592,7 +588,7 @@ test("saved-request recovery controls remain owner/profile scoped and clear on s
   assert.equal(context.document.querySelector("#pending-decision-controls").children.length,0);
   const other=app(storage,"other-owner");vm.runInContext("renderPendingDecisions()",other);
   assert.equal(other.document.querySelector("#pending-decision-controls").children.length,0);
-  vm.runInContext('feedbackOwner=undefined;token=undefined;renderPendingDecisions()',context);
+  vm.runInContext('feedbackOwner=undefined;sessionEpoch=undefined;renderPendingDecisions()',context);
   assert.equal(context.document.querySelector("#pending-decisions").hidden,true);
   assert.equal(storage.length,1);
 });

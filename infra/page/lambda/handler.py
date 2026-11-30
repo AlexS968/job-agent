@@ -2,6 +2,7 @@
 
 import logging
 from datetime import date
+import time
 import json
 import os
 from pathlib import Path
@@ -951,31 +952,39 @@ def read_failure(error):
 
 def response(status, body, content_type="application/json"):
     payload = body if isinstance(body, str) else json.dumps(body, separators=(",", ":"))
-    auth_origin = os.environ.get("COGNITO_DOMAIN", "")
     return {"statusCode": status, "headers": {
         "Content-Type": content_type, "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-                                   f"connect-src 'self' {auth_origin}; form-action 'none'; "
+                                   "connect-src 'self'; form-action 'none'; "
                                    "base-uri 'none'; frame-ancestors 'none'"
     }, "body": payload}
 
 
+def session_context(event):
+    context = event.get("requestContext", {}).get("authorizer", {}).get("lambda", {})
+    if (context.get("authVersion") != "cookie-v1" or context.get("owner") != "true"
+            or not isinstance(context.get("issuer"), str)
+            or context["issuer"] != os.environ.get("COGNITO_ISSUER")):
+        raise ValueError("Invalid authenticated owner")
+    try:
+        if min(int(context["sessionExpires"]), int(context["accessExpires"])) <= time.time():
+            raise ValueError()
+    except (KeyError, ValueError, TypeError):
+        raise ValueError("Invalid authenticated owner") from None
+    return context
+
+
 def authorized(event):
-    claims = (event.get("requestContext", {}).get("authorizer", {}).get("jwt", {})
-              .get("claims", {}))
-    groups = claims.get("cognito:groups", "")
-    if isinstance(groups, str):
-        groups = groups.strip("[]").replace('"', "").split(",")
     try:
         owner_subject(event)
+        return True
     except ValueError:
         return False
-    return "job-agent-owner" in {g.strip() for g in groups}
 
 
 def owner_subject(event):
-    subject = event.get("requestContext", {}).get("authorizer", {}).get("jwt", {}).get("claims", {}).get("sub")
+    subject = session_context(event).get("sub")
     if not isinstance(subject, str) or not 1 <= len(subject) <= 128 or not all(
             c.isascii() and (c.isalnum() or c in "_-") for c in subject):
         raise ValueError("Invalid authenticated owner")
@@ -1444,15 +1453,14 @@ def handler(event, _context):
         return response(200, Path(__file__).with_name("index.html").read_text(), "text/html; charset=utf-8")
     if path == "/read-recovery.js":
         return response(200, Path(__file__).with_name("read-recovery.js").read_text(), "text/javascript; charset=utf-8")
+    if path == "/browser-session.js":
+        return response(200, Path(__file__).with_name("browser-session.js").read_text(), "text/javascript; charset=utf-8")
     if path == "/app.js":
         return response(200, Path(__file__).with_name("app.js").read_text(), "text/javascript; charset=utf-8")
     if path == "/style.css":
         return response(200, Path(__file__).with_name("style.css").read_text(), "text/css; charset=utf-8")
     if path == "/config":
-        return response(200, {"clientId": os.environ["COGNITO_CLIENT_ID"],
-                              "domain": os.environ["COGNITO_DOMAIN"],
-                              "redirect": os.environ["PAGE_URL"],
-                              "feedbackEnabled": os.environ.get("PAGE_FEEDBACK_ENABLED") == "true"})
+        return response(200, {"feedbackEnabled": os.environ.get("PAGE_FEEDBACK_ENABLED") == "true"})
     if path == "/market-analysis":
         if not authorized(event):
             return response(403, {"error": "Owner access required"})

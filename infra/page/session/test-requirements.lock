@@ -1,0 +1,49 @@
+# CPython 3.12 / Linux x86_64 CI verification environment.
+# All direct and enabled transitive dependencies pinned; no optional extras.
+# Wheel SHA-256 values verified against PyPI release metadata.
+# Runtime versions match requirements.txt; SDK versions reuse the verified baseline.
+# Install with --only-binary=:all: --require-hashes; source archives are forbidden.
+
+# boto3-1.43.123-py3-none-any.whl
+boto3==1.43.123 \
+    --hash=sha256:d18d66e1e13faa0c25d0b1b8c5ce946e29fb5fc0b6456b655a93a678ff4cc313
+
+# botocore-1.43.127-py3-none-any.whl
+botocore==1.43.127 \
+    --hash=sha256:aa0e3188679a2164a2098a14ea9b59520520cb573aaee9999d852480691e134a
+
+# cffi-2.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+cffi==2.0.0 \
+    --hash=sha256:3e17ed538242334bf70832644a32a7aae3d83b57567f9fd60a26257e992b79ba
+
+# cryptography-50.0.2-cp311-abi3-manylinux_2_28_x86_64.whl
+cryptography==50.0.2 \
+    --hash=sha256:4061c0079120205fb760c58acab6443e217307dcf05e3702cf970e0689972856
+
+# jmespath-1.1.0-py3-none-any.whl
+jmespath==1.1.0 \
+    --hash=sha256:a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64
+
+# pycparser-2.23-py3-none-any.whl
+pycparser==2.23 \
+    --hash=sha256:e5c6e8d3fbad53479cab09ac03729e0a9faf2bee3db8208a550daf5af81a5934
+
+# pyjwt-2.15.1-py3-none-any.whl
+pyjwt==2.15.1 \
+    --hash=sha256:42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193
+
+# python_dateutil-2.9.0.post0-py2.py3-none-any.whl
+python-dateutil==2.9.0.post0 \
+    --hash=sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427
+
+# s3transfer-0.19.3-py3-none-any.whl
+s3transfer==0.19.3 \
+    --hash=sha256:24eb7535804306355e31c952a90022bf5b2f9d760f9a11062c7493a217c08553
+
+# six-1.17.0-py2.py3-none-any.whl
+six==1.17.0 \
+    --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
+
+# urllib3-2.8.0-py3-none-any.whl
+urllib3==2.8.0 \
+    --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3

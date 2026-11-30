@@ -630,3 +630,180 @@ preceding 29-case Node result describes the prior revision. The separately appro
 Node run passed 30/30 tests (0 failures/cancelled/skips; 246.658625 ms), including
 this regression. `git diff --check` passed. Python/API/SQL and Terraform boundaries
 are unchanged and were not repeated. CI/Sonar and AWS acceptance remain pending.
+
+### Phase 9C Step 5: bounded browser sessions
+
+Locally prepared and focused-verified on 2026-11-30; independent review, CI and AWS
+acceptance remain pending. [ADR 0011](adr/0011-bounded-browser-sessions.md) records the accepted
+boundary. No live account/provider call, deployment or database change was performed.
+
+The site restores an active server session on reload without keeping Cognito tokens
+in JavaScript. An opaque Secure/HttpOnly `__Host-` cookie expires after an absolute
+two hours. API Gateway uses an uncached REQUEST authorizer with authoritative
+DynamoDB reads; all six protected reads and feedback use its versioned owner context.
+No reader/writer SQL role or IAM DB role gains session-table privileges.
+
+| Route | Boundary |
+|---|---|
+| GET `/vacancies`, `/linkedin`, `/yield`, `/quality`, `/source-report`, `/market-analysis` | Cookie authorizer; owner group and both deadlines |
+| POST `/feedback` | Same authorizer plus exact Origin/session CSRF; one attempt |
+| POST `/auth/login` | Exact Origin plus non-simple login intent; server PKCE/state |
+| GET `/auth/callback` | Browser-flow cookie, state, single-use conditional claim |
+| GET `/session` | Strong session read; no tokens; expired access can request refresh |
+| POST `/auth/refresh`, `/logout` | Exact Origin and session/flow-bound CSRF |
+| Assets and `/config` | Public; no private identity or token contents |
+
+Absent, duplicate or malformed session cookies cannot authorize. Forged browser
+identity headers are ignored. Private data is cleared on confirmed expiry/logout;
+shared-cookie logout notifies other open tabs without exposing identity. The next
+authoritative check also enforces revocation. Pending decision records remain in
+sessionStorage under the existing validated issuer/subject namespace. They are never
+cleared for another owner, silently replaced or automatically POSTed after refresh.
+Logout cannot undo a feedback operation already admitted and committed.
+
+Session/bootstrap storage failures return `SESSION_UNAVAILABLE` rather than claiming
+expiry. A live but access-expired session reports `REFRESH_REQUIRED`. One conditional
+refresh owner performs the OAuth request, outside the store transaction. Concurrent
+browser recovery checks at most four times; an abandoned 25-second claim or ambiguous
+provider result requires new sign-in, not refresh replay. Session HTTP attempts have
+a 22-second browser timeout; server token/JWKS socket timeouts are 10/5 seconds and
+Lambda's final bound is 30 seconds. Socket timeouts are not total download guarantees;
+a killed invocation leaves an abandoned claim, which fails closed. No provider SDK
+retry is enabled. Logout is acknowledged only after authoritative revocation; an
+uncertain logout offers retry and does not pretend the browser cookie alone revoked
+access. A fresh explicit login cancels its previous browser-bound flow/session. Application
+logout does not claim to terminate Cognito's separate managed-login SSO cookie.
+
+Dependency packaging is separate from the Java image. `session/requirements.txt`
+pins PyJWT, cryptography and native transitive dependencies; `package.py` requires
+Python 3.12 and downloads binary Linux x86_64 wheels only. It produces the ignored
+`.session.zip` consumed by Terraform. The final Linux imports and pinned-dependency
+audit passed as recorded below; this is not a managed Lambda runtime/OS scan or a
+guarantee against future findings. CI prepares that same ZIP before Terraform validation and tests conditional
+transitions against DynamoDB Local. No production secret belongs in the bundle.
+
+Release order (one shared Phase 9C rollout, not executed):
+
+1. Independently review the complete patch; execute approved focused checks, CI and
+   dependency/artifact security checks. Build the session ZIP once and retain its
+   SHA-256/dependency evidence. This does not require another Java image build.
+2. Prepare one fresh reviewed Terraform plan including the session table, scoped
+   role/Lambda, callback update, lifecycle routes, uncached authorizer and updated
+   page/feedback packages. Apply is not atomic across API Gateway/Lambda updates:
+   old JWT consumers reject new cookie context, and new consumers reject old JWT
+   context. A mixed-version transition can deny access; it must not gain a bearer
+   bypass. Review the paired context change and all invoke permissions in the plan.
+3. Apply only after owner approval. There must be no leftover JWT-header protected
+   route, function URL, cross-origin permission or unprotected data integration.
+   Verify function invoke permissions, uncached authorizer and native dependency
+   imports. If an interrupted rollout cannot converge safely, close data/feedback
+   routes using the existing rollout flags through a separately approved recovery;
+   do not silently expose mixed packages or add another deployment.
+4. In one approved authenticated session verify TOTP sign-in, all views, reload,
+   server refresh, hard expiry, logout/other-tab denial, duplicate/malformed cookies,
+   unauthenticated/non-owner denial, CSRF rejection and pending-decision exact replay
+   plus explicit 409 recovery. Inspect only safe error categories. Do not export
+   tokens, cookies or private vacancy data as evidence.
+
+Rollback closes data/feedback access first, then restores a reviewed matching
+browser/handler/authorizer/callback package set. Do not switch back to a JWT authorizer
+while cookie consumers are still live. Do not delete pending decisions, source data
+or feedback. Revoke affected sessions before reopening; token-table deletion is not
+a safe substitute for understanding in-flight operations. No table scans or routine
+cleanup job is added. TTL removal is asynchronous and never authorizes access.
+
+Illustrative cost driver, not a monthly estimate: `/session` and three initial data
+reads use four strong session reads plus their Lambda/API invocations. A refresh
+adds a session read and two conditional writes, plus one Cognito token request and
+one bounded JWKS fetch. Transaction preparation/commit, item size, contention and
+retries affect billed units. Measure account-backed usage in the agreed acceptance;
+no zero-cost or free-tier guarantee is made. Session storage does not wake Aurora.
+
+Step 5 dependency verification, 2026-11-30: the initial Linux x86_64/Python 3.12.16
+ZIP imported successfully, but pip-audit 2.10.1 returned exit 1: 35 entries across
+PyJWT 2.10.1 and cryptography 46.0.3 (24 distinct report IDs; duplicates/aliases are
+not additional independently established vulnerabilities). The initial artifact,
+JSON report and failure log remain local. Python/DynamoDB and Terraform did not run
+past this failure. Official release notes subsequently confirmed PyJWT 2.15.1 and
+cryptography 50.0.2 as released corrective targets; 51 is unreleased. Pins are now
+updated, with explicit RSA minimum-key enforcement and a synthetic weak-key test.
+Packaging permits x86_64 manylinux 2.28 and manylinux2014 binary wheels for the
+Python 3.12 runtime; no source build is allowed. At that checkpoint, replacement imports/audit and Python/Terraform checks were
+pending; the superseding results are recorded below.
+The application accepts RS256 only and does not use HMAC verification, PyJWKClient
+network fetching or PKCS7 decryption; that reduces applicability of some entries,
+but does not justify retaining the superseded dependencies. PYSEC-2025-183's
+supplier dispute is preserved in the initial report, not suppressed.
+[PyJWT release notes](https://pyjwt.readthedocs.io/en/stable/changelog.html) and
+[cryptography release notes](https://cryptography.io/en/latest/changelog/) were
+reviewed in one separately approved read-only pass. No live provider call occurred.
+
+
+Step 5 verification completion, 2026-11-30 (local only):
+
+| Check | Observed result |
+|---|---|
+| Initial combined Node command | Exit 1; 36 tests, 28 passed/8 failed, 0 skipped. All 7 browser-session tests passed. Presentation fixture bootstrap overwrote its enabled-feedback config. |
+| Affected presentation rerun after fixture-only correction | Exit 0; 29 passed, 0 failed/skipped, 247.146667 ms. The successful 7 browser-session cases were reused, not rerun. |
+| Initial Linux packaging/import + audit | Imports passed; audit exit 1, 35 entries in two packages. Original artifact SHA-256 `da95f04e6be5635d640fff1d42f4c9629b41781665e6ed5423739f943ff8f24a` is superseded. |
+| Corrected Linux packaging/import + audit | Exit 0; Python 3.12.16/Linux x86_64 imported the actual ZIP modules and native bindings. pip-audit 2.10.1 reported no known vulnerabilities in PyJWT 2.15.1, cryptography 50.0.2, cffi 2.0.0 and pycparser 2.23. |
+| Python lifecycle/JWT, real DynamoDB Local, page authorization and route/IAM contracts | Exit 0; 46 tests, no failures/errors/skips, 0.589 s test runtime. Local containers/network cleaned up. |
+| Scoped Terraform format/check; isolated init/validate | Exit 0; only the two changed HCL files formatted, backend disabled, configuration valid. No plan/state/AWS API. |
+
+Final session ZIP SHA-256:
+`4059116f2734c7ea8ed9d418707a43c383dae18995888f65188e13e6484a1b1e`.
+The ignored ZIP contains the current session source plus the four pinned runtime
+dependencies; boto3 is supplied by Lambda, with the existing bootstrap SDK pin used
+only for local tests. Initial/successful logs and both audit JSON reports are retained
+outside Git in the local review package. No source descriptions, mail, credentials
+or usable session identifiers are included.
+
+Real DynamoDB tests establish conditional claim exclusivity, atomic callback fencing
+and rejection of late refresh completion after revocation. Lifecycle tests cover
+callback replay/cancellation, refresh ownership and uncertainty, absolute expiry,
+CSRF, RS256/issuer/client/token-use/owner checks and weak RSA rejection. They do not
+establish AWS IAM enforcement, Cognito interoperability, billing or deployed browser
+behavior. No Maven, full PostgreSQL/page suite, image build, Terraform plan/apply,
+AWS/provider call or production acceptance was run. Java, schema, SQL and grants did
+not change in this increment; required PR CI and the shared release remain gates.
+
+Step 5 consolidated review corrections (R1–R3, locally verified): Cognito
+refresh rotation now explicitly sets `ALLOW_USER_SRP_AUTH` and omits
+`ALLOW_REFRESH_TOKEN_AUTH`; the hosted OAuth code flow remains enabled. The affected
+contract checks this combination, but local Terraform validation cannot prove that
+the account's Cognito UpdateUserPoolClient call will succeed.
+
+Ordinary session reconciliation compares issuer/subject, the immutable absolute
+expiry and the session-stable CSRF value in memory. That comparison is a replacement
+fence, never authorization. A different owner or a fresh session for the same owner
+invalidates old reads, response bodies and decision editors, clears private views,
+restores the correct owner namespace and reloads from the first page. It does not
+remove previous owners' pending records or retarget an existing POST. Integrated
+browser tests use the actual session client and app identity state rather than the
+presentation pass-through mock.
+
+After refresh, one authoritative session read resolves terminal responses or a lost
+response. Confirmed ENDED/REAUTHENTICATE clears private UI and offers Sign In; failed
+storage/status checks remain temporary. REFRESH_IN_PROGRESS causes at most three
+additional status polls (500 ms apart), with no repeated refresh POST, and reports
+that another tab is busy rather than claiming permanent sign-in failure. A failed
+or mismatched-authority feedback write is never automatically replayed.
+
+No session Lambda source or dependency pin changed in this review package. The
+previous Linux ZIP/import/audit evidence therefore remains applicable; only the
+page assets/archive and the Cognito client configuration require updated rollout
+review. Source/ZIP identity is checked locally; no duplicate bundle build or audit
+is added. The separately approved affected verification passed:
+
+| Command | Result / retained local log |
+|---|---|
+| `node --test infra/page/tests/browser-session.test.js infra/page/tests/session-app.test.js infra/page/tests/presentation.test.js` | Exit 0; 47 tests, 0 failed/cancelled/skipped, 257.057292 ms. `job-agent-9c-session-review-node-1.log` |
+| `python3 -m unittest infra.page.test_session_contract` | Exit 0; 3 tests, 0 failures/errors/skips, 0.001 s. `job-agent-9c-session-review-contract-1.log` |
+| `bash /private/tmp/job-agent-9c-session-verify-terraform.sh` | Exit 0; formatting/check limited to `vacancy_page.tf`, isolated backend-disabled init/validate passed. `job-agent-9c-session-review-terraform-1.log` |
+
+All logs remain outside Git under `/private/tmp`; earlier failures and successful
+results are preserved. No lifecycle/DynamoDB, SQL, Maven, dependency audit, Linux
+bundle build or unrelated suite was repeated. Native ZIP/source identity remained
+unchanged. Syntax, local documentation links and final `git diff --check` passed.
+AWS/Cognito API compatibility and browser acceptance remain separate release checks;
+independent original-chat review and CI are still required.

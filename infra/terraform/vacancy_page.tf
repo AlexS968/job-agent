@@ -15,6 +15,10 @@ data "archive_file" "vacancy_page" {
     filename = "read-recovery.js"
   }
   source {
+    content  = file("${path.module}/../page/lambda/browser-session.js")
+    filename = "browser-session.js"
+  }
+  source {
     content  = file("${path.module}/../page/lambda/app.js")
     filename = "app.js"
   }
@@ -67,20 +71,26 @@ resource "aws_apigatewayv2_api" "page" {
 }
 
 resource "aws_cognito_user_pool_client" "page" {
-  count                                = var.enable_vacancy_page ? 1 : 0
-  name                                 = "${var.name_prefix}-browser"
-  user_pool_id                         = aws_cognito_user_pool.page[0].id
-  generate_secret                      = false
-  prevent_user_existence_errors        = "ENABLED"
-  supported_identity_providers         = ["COGNITO"]
+  count                         = var.enable_vacancy_page ? 1 : 0
+  name                          = "${var.name_prefix}-browser"
+  user_pool_id                  = aws_cognito_user_pool.page[0].id
+  generate_secret               = false
+  prevent_user_existence_errors = "ENABLED"
+  supported_identity_providers  = ["COGNITO"]
+  # OAuth hosted code flow uses /oauth2/token; rotation forbids REFRESH_TOKEN_AUTH.
+  explicit_auth_flows                  = ["ALLOW_USER_SRP_AUTH"]
   allowed_oauth_flows_user_pool_client = true
   allowed_oauth_flows                  = ["code"]
   allowed_oauth_scopes                 = ["openid"]
-  callback_urls                        = ["${aws_apigatewayv2_api.page[0].api_endpoint}/"]
+  callback_urls                        = ["${aws_apigatewayv2_api.page[0].api_endpoint}/auth/callback"]
   logout_urls                          = ["${aws_apigatewayv2_api.page[0].api_endpoint}/"]
   access_token_validity                = 1
   id_token_validity                    = 1
   refresh_token_validity               = 1
+  refresh_token_rotation {
+    feature                    = "ENABLED"
+    retry_grace_period_seconds = 0
+  }
   token_validity_units {
     access_token  = "hours"
     id_token      = "hours"
@@ -131,6 +141,7 @@ resource "aws_lambda_function" "vacancy_page" {
     variables = {
       DB_CLUSTER_ARN            = aws_rds_cluster.db.arn
       DB_READER_SECRET_ARN      = var.page_reader_secret_arn
+      COGNITO_ISSUER            = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.page[0].id}"
       COGNITO_CLIENT_ID         = aws_cognito_user_pool_client.page[0].id
       COGNITO_DOMAIN            = "https://${aws_cognito_user_pool_domain.page[0].domain}.auth.${var.aws_region}.amazoncognito.com"
       PAGE_URL                  = "${aws_apigatewayv2_api.page[0].api_endpoint}/"
@@ -150,82 +161,76 @@ resource "aws_apigatewayv2_integration" "page" {
 }
 
 resource "aws_apigatewayv2_authorizer" "page" {
-  count            = var.enable_vacancy_page ? 1 : 0
-  api_id           = aws_apigatewayv2_api.page[0].id
-  authorizer_type  = "JWT"
-  name             = "owner-pool"
-  identity_sources = ["$request.header.Authorization"]
-  jwt_configuration {
-    audience = [aws_cognito_user_pool_client.page[0].id]
-    issuer   = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.page[0].id}"
-  }
+  count                             = var.enable_vacancy_page ? 1 : 0
+  api_id                            = aws_apigatewayv2_api.page[0].id
+  authorizer_type                   = "REQUEST"
+  name                              = "owner-session"
+  authorizer_uri                    = aws_lambda_function.page_session[0].invoke_arn
+  authorizer_payload_format_version = "2.0"
+  enable_simple_responses           = true
+  authorizer_result_ttl_in_seconds  = 0
+  identity_sources                  = ["$request.header.Cookie"]
 }
 
 resource "aws_apigatewayv2_route" "page_assets" {
-  for_each  = var.enable_vacancy_page ? toset(["/", "/app.js", "/read-recovery.js", "/style.css", "/config"]) : toset([])
+  for_each  = var.enable_vacancy_page ? toset(["/", "/app.js", "/read-recovery.js", "/browser-session.js", "/style.css", "/config"]) : toset([])
   api_id    = aws_apigatewayv2_api.page[0].id
   route_key = "GET ${each.value}"
   target    = "integrations/${aws_apigatewayv2_integration.page[0].id}"
 }
 
 resource "aws_apigatewayv2_route" "vacancies" {
-  count                = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
-  api_id               = aws_apigatewayv2_api.page[0].id
-  route_key            = "GET /vacancies"
-  target               = "integrations/${aws_apigatewayv2_integration.page[0].id}"
-  authorization_type   = "JWT"
-  authorizer_id        = aws_apigatewayv2_authorizer.page[0].id
-  authorization_scopes = ["openid"]
+  count              = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
+  api_id             = aws_apigatewayv2_api.page[0].id
+  route_key          = "GET /vacancies"
+  target             = "integrations/${aws_apigatewayv2_integration.page[0].id}"
+  authorization_type = "CUSTOM"
+  authorizer_id      = aws_apigatewayv2_authorizer.page[0].id
 }
 
 resource "aws_apigatewayv2_route" "linkedin_observations" {
-  count                = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
-  api_id               = aws_apigatewayv2_api.page[0].id
-  route_key            = "GET /linkedin"
-  target               = "integrations/${aws_apigatewayv2_integration.page[0].id}"
-  authorization_type   = "JWT"
-  authorizer_id        = aws_apigatewayv2_authorizer.page[0].id
-  authorization_scopes = ["openid"]
+  count              = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
+  api_id             = aws_apigatewayv2_api.page[0].id
+  route_key          = "GET /linkedin"
+  target             = "integrations/${aws_apigatewayv2_integration.page[0].id}"
+  authorization_type = "CUSTOM"
+  authorizer_id      = aws_apigatewayv2_authorizer.page[0].id
 }
 
 resource "aws_apigatewayv2_route" "vacancy_yield" {
-  count                = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
-  api_id               = aws_apigatewayv2_api.page[0].id
-  route_key            = "GET /yield"
-  target               = "integrations/${aws_apigatewayv2_integration.page[0].id}"
-  authorization_type   = "JWT"
-  authorizer_id        = aws_apigatewayv2_authorizer.page[0].id
-  authorization_scopes = ["openid"]
+  count              = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
+  api_id             = aws_apigatewayv2_api.page[0].id
+  route_key          = "GET /yield"
+  target             = "integrations/${aws_apigatewayv2_integration.page[0].id}"
+  authorization_type = "CUSTOM"
+  authorizer_id      = aws_apigatewayv2_authorizer.page[0].id
 }
 
 resource "aws_apigatewayv2_route" "vacancy_quality" {
-  count                = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
-  api_id               = aws_apigatewayv2_api.page[0].id
-  route_key            = "GET /quality"
-  target               = "integrations/${aws_apigatewayv2_integration.page[0].id}"
-  authorization_type   = "JWT"
-  authorizer_id        = aws_apigatewayv2_authorizer.page[0].id
-  authorization_scopes = ["openid"]
+  count              = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
+  api_id             = aws_apigatewayv2_api.page[0].id
+  route_key          = "GET /quality"
+  target             = "integrations/${aws_apigatewayv2_integration.page[0].id}"
+  authorization_type = "CUSTOM"
+  authorizer_id      = aws_apigatewayv2_authorizer.page[0].id
 }
 
 resource "aws_apigatewayv2_route" "source_report" {
-  count                = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
-  api_id               = aws_apigatewayv2_api.page[0].id
-  route_key            = "GET /source-report"
-  target               = "integrations/${aws_apigatewayv2_integration.page[0].id}"
-  authorization_type   = "JWT"
-  authorizer_id        = aws_apigatewayv2_authorizer.page[0].id
-  authorization_scopes = ["openid"]
+  count              = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
+  api_id             = aws_apigatewayv2_api.page[0].id
+  route_key          = "GET /source-report"
+  target             = "integrations/${aws_apigatewayv2_integration.page[0].id}"
+  authorization_type = "CUSTOM"
+  authorizer_id      = aws_apigatewayv2_authorizer.page[0].id
 }
 
 resource "aws_apigatewayv2_route" "market_analysis" {
-  count                = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
-  api_id               = aws_apigatewayv2_api.page[0].id
-  route_key            = "GET /market-analysis"
-  target               = "integrations/${aws_apigatewayv2_integration.page[0].id}"
-  authorization_type   = "JWT"
-  authorizer_id        = aws_apigatewayv2_authorizer.page[0].id
-  authorization_scopes = ["openid"]
+  count              = var.enable_vacancy_page && var.page_access_enabled ? 1 : 0
+  api_id             = aws_apigatewayv2_api.page[0].id
+  route_key          = "GET /market-analysis"
+  target             = "integrations/${aws_apigatewayv2_integration.page[0].id}"
+  authorization_type = "CUSTOM"
+  authorizer_id      = aws_apigatewayv2_authorizer.page[0].id
 }
 
 resource "aws_cloudwatch_log_group" "vacancy_feedback" {
@@ -270,6 +275,7 @@ resource "aws_lambda_function" "vacancy_feedback" {
   environment {
     variables = {
       DB_CLUSTER_ARN         = aws_rds_cluster.db.arn
+      COGNITO_ISSUER         = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.page[0].id}"
       DB_FEEDBACK_SECRET_ARN = var.page_feedback_secret_arn
     }
   }
@@ -285,13 +291,12 @@ resource "aws_apigatewayv2_integration" "vacancy_feedback" {
 }
 
 resource "aws_apigatewayv2_route" "vacancy_feedback" {
-  count                = var.enable_vacancy_feedback ? 1 : 0
-  api_id               = aws_apigatewayv2_api.page[0].id
-  route_key            = "POST /feedback"
-  target               = "integrations/${aws_apigatewayv2_integration.vacancy_feedback[0].id}"
-  authorization_type   = "JWT"
-  authorizer_id        = aws_apigatewayv2_authorizer.page[0].id
-  authorization_scopes = ["openid"]
+  count              = var.enable_vacancy_feedback ? 1 : 0
+  api_id             = aws_apigatewayv2_api.page[0].id
+  route_key          = "POST /feedback"
+  target             = "integrations/${aws_apigatewayv2_integration.vacancy_feedback[0].id}"
+  authorization_type = "CUSTOM"
+  authorizer_id      = aws_apigatewayv2_authorizer.page[0].id
 }
 
 resource "aws_lambda_permission" "vacancy_feedback" {

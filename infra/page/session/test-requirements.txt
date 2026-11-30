@@ -1,0 +1,5 @@
+# Direct input specification; CI installs test-requirements.lock with hashes.
+# Update the complete CPython 3.12/Linux wheel closure deliberately; keep runtime pins.
+-r requirements.txt
+# Same SDK pin as the existing bootstrap, tests only; Lambda supplies its SDK.
+boto3==1.43.123

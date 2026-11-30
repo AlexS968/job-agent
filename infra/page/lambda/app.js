@@ -4,8 +4,9 @@ const readRecovery = createReadRecovery({status: (active, waking) => {
   loadingIndicator.hidden = !active;
   loadingText.textContent = waking ? "The database is waking up…" : "Loading data…";
 }});
-const readFetch = (url, options) => readRecovery.read(url, options);
-let config, token, feedbackOwner, profile = "alex-de", offset = 0;
+const browserSession = createBrowserSession({ended: clearPrivateViews, restored: restoreAuthority});
+const readFetch = (url, options) => browserSession.read(url, options, (u, o) => readRecovery.read(u, o));
+let config, sessionEpoch, feedbackOwner, profile = "alex-de", offset = 0;
 const state = document.querySelector("#state");
 const items = document.querySelector("#items");
 const more = document.querySelector("#more");
@@ -18,50 +19,55 @@ const qualityState = document.querySelector("#quality-state");
 const qualityDetails = document.querySelector("#quality-details");
 const qualityRetry = document.querySelector("#quality-retry");
 let yieldOffset = 0;
-const base64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const configPromise = fetch("/config", {cache: "no-store"}).then(r => { if (!r.ok) throw Error(); return r.json(); });
+const configPromise = fetch("/config", {cache:"no-store"}).then(r => { if (!r.ok) throw Error(); return r.json(); });
 async function signIn() {
-  config = await configPromise;
-  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
   sessionStorage.setItem("sign-in-view", selectedView());
-  sessionStorage.setItem("pkce", verifier);
-  const stateValue = base64url(crypto.getRandomValues(new Uint8Array(24)));
-  sessionStorage.setItem("oauth-state", stateValue);
-  const url = new URL(config.domain + "/oauth2/authorize");
-  url.search = new URLSearchParams({response_type:"code",client_id:config.clientId,redirect_uri:config.redirect,
-    scope:"openid",code_challenge_method:"S256",code_challenge:challenge,state:stateValue});
-  location.assign(url);
+  clearPrivateViews();
+  location.assign(await browserSession.login());
 }
-async function exchangeCode(code, returnedState) {
+async function restoreSession() {
   config = await configPromise;
-  const verifier = sessionStorage.getItem("pkce");
-  const expectedState = sessionStorage.getItem("oauth-state");
-  sessionStorage.removeItem("pkce");
-  sessionStorage.removeItem("oauth-state");
-  history.replaceState(null, "", "/");
-  if (!verifier || !expectedState || expectedState !== returnedState)
-    throw Error("Sign-in session expired. Please sign in again.");
-  const body = new URLSearchParams({grant_type:"authorization_code",client_id:config.clientId,
-    redirect_uri:config.redirect,code,code_verifier:verifier});
-  const result = await fetch(config.domain + "/oauth2/token", {method:"POST",
-    headers:{"Content-Type":"application/x-www-form-urlencoded"},body});
-  if (!result.ok) throw Error("Sign-in failed. Please try again.");
-  token = (await result.json()).access_token;
-  feedbackOwner = pendingOwnerFromToken(token);
-  items.replaceChildren();
-  document.querySelector("#signin").hidden = true;
-  document.querySelector("#signout").hidden = false;
-  document.querySelector("#profiles").hidden = false;
-  document.querySelector("#vacancy-filters").hidden = false;
-  document.querySelector("#quality-section").hidden = false;
-  document.querySelector("#yield-section").hidden = false;
-  document.querySelector("#source-report-filters").hidden = false;
+  const metadata = await browserSession.ensure();
+  if (!metadata) return;
   const returnView = sessionStorage.getItem("sign-in-view");
   sessionStorage.removeItem("sign-in-view");
-  const returnPath = pageViews.includes(returnView) && returnView !== "vacancies" ? "#" + returnView : "/";
-  history.replaceState(null, "", returnPath);
+  if (pageViews.includes(returnView)) history.replaceState(null,"",returnView === "vacancies" ? "/" : "#"+returnView);
   return selectView();
+}
+function restoreAuthority(metadata, {replaced = false} = {}) {
+  const owner = JSON.stringify([metadata.issuer, metadata.subject]);
+  if (!sessionEpoch || feedbackOwner !== owner) {
+    sessionEpoch = crypto.randomUUID();
+    authState.textContent = "Signed in.";
+  }
+  feedbackOwner = owner;
+  document.querySelector("#signin").hidden = true;
+  document.querySelector("#signout").hidden = false;
+  for (const id of ["profiles", "vacancy-filters", "quality-section", "yield-section", "source-report-filters"])
+    document.querySelector("#"+id).hidden = false;
+  if (replaced) {
+    const restoredEpoch = sessionEpoch;
+    // The read/write that detected the replacement is fenced, not retargeted.
+    queueMicrotask(() => { if (sessionEpoch === restoredEpoch) selectView(); });
+  }
+}
+function clearPrivateViews(reason) {
+  readRecovery.cancel();
+  sessionEpoch = undefined; feedbackOwner = undefined;
+  vacancyRequest++; reportRequest++; marketRequest++;
+  offset = 0; yieldOffset = 0;
+  for (const id of ["items", "yield-items", "quality-details", "source-report-rows", "source-report-boards", "market-analysis-rows", "market-analysis-boards", "enrichment-status"])
+    document.querySelector("#"+id)?.replaceChildren();
+  for (const id of ["profiles", "vacancy-filters", "quality-section", "yield-section", "source-report-filters", "signout"])
+    document.querySelector("#"+id).hidden = true;
+  document.querySelector("#source-report-results").hidden = true;
+  document.querySelector("#market-analysis-results").hidden = true;
+  document.querySelector("#signin").hidden = false;
+  for (const id of ["state", "yield-state", "quality-state", "source-report-state", "market-analysis-state"])
+    document.querySelector("#"+id).textContent = "Sign in to view stored data.";
+  if (reason === "REAUTHENTICATE") authState.textContent = "Sign in again to restore access. Pending decisions are retained.";
+  else if (reason === "ENDED") authState.textContent = "Session ended. Sign in again; pending decisions are retained.";
+  renderPendingDecisions();
 }
 function line(label, values) {
   const p = document.createElement("p");
@@ -76,17 +82,6 @@ const decisionReasons = {
     "ROLE_DETAILS_UNKNOWN", "OTHER"]
 };
 const readable = value => value.replaceAll("_", " ").toLowerCase();
-// Only an issuer/subject namespace is derived here. API Gateway still validates
-// the JWT and the endpoint authorizes every replay; this is not authentication.
-function pendingOwnerFromToken(accessToken) {
-  try {
-    const part = accessToken.split(".")[1].replaceAll("-", "+").replaceAll("_", "/");
-    const claims = JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, "=")));
-    if (typeof claims.iss !== "string" || !claims.iss.startsWith("https://") || claims.iss.length > 256
-        || typeof claims.sub !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(claims.sub)) throw Error();
-    return JSON.stringify([claims.iss, claims.sub]);
-  } catch { throw Error("Sign-in identity is unavailable. Please sign in again."); }
-}
 const pendingDecisionPrefix = "job-agent-pending-decision-v1:";
 const maximumPendingDecisions = 20;
 function pendingDecisionKey(owner, selectedProfile, vacancyId) {
@@ -138,13 +133,13 @@ function clearResolvedDecision(owner, request) {
 }
 
 async function readRecoveryVacancy(owner, selectedProfile, vacancyId) {
-  const requestToken = token;
+  const requestToken = sessionEpoch;
   if (!owner || owner!==feedbackOwner || !requestToken) return null;
   const query = new URLSearchParams({profile:selectedProfile,source:"ALL",status:"ALL",vacancyId:String(vacancyId),limit:"1"});
-  const response = await readFetch("/vacancies?" + query, {headers:{Authorization:"Bearer " + requestToken},cache:"no-store"});
+  const response = await readFetch("/vacancies?" + query, {cache:"no-store"});
   if (!response.ok) throw Error("Current context could not be refreshed. The saved request is retained.");
   const page = await response.json();
-  if (feedbackOwner!==owner || token!==requestToken) return null;
+  if (feedbackOwner!==owner || sessionEpoch!==requestToken) return null;
   if (page.profile!==selectedProfile || page.items.length!==1 || page.items[0].vacancyId!==vacancyId || !page.items[0].reviewContext) {
     throw Error("The selected vacancy context is unavailable. The saved request is retained for review.");
   }
@@ -157,7 +152,7 @@ function renderPendingDecisions(clearCard = true) {
   if (clearCard) { ++pendingReadGeneration; recoveryCard.replaceChildren(); }
   controls.replaceChildren(); message.textContent = "";
   const owner = feedbackOwner, selectedProfile = profile;
-  if (!owner || !token) { recoveryCard.replaceChildren(); panel.hidden = true; return; }
+  if (!owner || !sessionEpoch) { recoveryCard.replaceChildren(); panel.hidden = true; return; }
   try {
     const prefix = pendingDecisionPrefix + encodeURIComponent(owner) + ":" + selectedProfile + ":";
     for (let index = 0; index < sessionStorage.length; index++) {
@@ -202,7 +197,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
     "No owner decision recorded.";
   section.append(heading, latest);
   if (!config.feedbackEnabled) return section;
-  const owner = feedbackOwner;
+  const owner = feedbackOwner, editorEpoch = sessionEpoch;
   let pendingRequest;
   try { pendingRequest = readPendingDecision(owner, selectedProfile, item.vacancyId); }
   catch (error) { section.append(paragraph(error.message)); return section; }
@@ -240,7 +235,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
   retire.textContent = "Retire this rejected request and enter a new decision"; retire.hidden = true;
   let rejectedRequest, refreshedItem;
   function stillPending(request) {
-    return feedbackOwner === owner && token && JSON.stringify(readPendingDecision(owner, selectedProfile, item.vacancyId)) === JSON.stringify(request);
+    return feedbackOwner === owner && sessionEpoch === editorEpoch && sessionEpoch && JSON.stringify(readPendingDecision(owner, selectedProfile, item.vacancyId)) === JSON.stringify(request);
   }
   refresh.addEventListener("click", async () => {
     refresh.disabled = true; retire.hidden = true; refreshedItem = null;
@@ -272,7 +267,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
   });
   if (pendingRequest) restorePending();
   button.addEventListener("click", async () => {
-    if (!owner || feedbackOwner !== owner || !token) {
+    if (!owner || feedbackOwner !== owner || !sessionEpoch || sessionEpoch !== editorEpoch) {
       status.textContent = "Sign in as the original owner before resolving this decision."; return;
     }
     button.disabled = true;
@@ -290,9 +285,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
       rejectedRequest = null; refreshedItem = null; refresh.hidden = true; retire.hidden = true;
       restorePending(); status.textContent = "Saving decision…";
       const submitted = pendingRequest;
-      const response = await fetch("/feedback", {method: "POST", cache: "no-store",
-        headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
-        body: JSON.stringify(submitted)});
+      const response = await browserSession.write("/feedback", JSON.stringify(submitted));
       if (!response.ok) {
         if (response.status === 409 && stillPending(submitted)) {
           rejectedRequest = submitted; refresh.hidden = false;
@@ -365,8 +358,8 @@ function resetVacancyFilters() {
 async function load() {
   renderPendingDecisions();
   const selectedProfile = profile, requestedOffset = offset, selection = vacancySelection();
-  const request = ++vacancyRequest, requestedOwner = feedbackOwner, requestedToken = token;
-  const isCurrent = () => request===vacancyRequest && requestedOwner===feedbackOwner && requestedToken===token &&
+  const request = ++vacancyRequest, requestedOwner = feedbackOwner, requestedToken = sessionEpoch;
+  const isCurrent = () => request===vacancyRequest && requestedOwner===feedbackOwner && requestedToken===sessionEpoch &&
     selectedProfile===profile && JSON.stringify(selection)===JSON.stringify(vacancySelection()) && selectedView()==="vacancies";
   // Filter/profile changes reset offset to zero. Invalidate old decisions before
   // awaiting their replacement, but retain matching cards for further-page reads.
@@ -380,7 +373,7 @@ async function load() {
   retry.hidden = true;
   try {
     const query = new URLSearchParams({profile:selectedProfile,...selection,offset:String(requestedOffset),limit:"20"});
-    const response = await readFetch("/vacancies?" + query, {headers:{Authorization:"Bearer " + requestedToken},cache:"no-store"});
+    const response = await readFetch("/vacancies?" + query, {cache:"no-store"});
     if (response.status === 401 || response.status === 403) throw Error("Access expired or denied. Sign in again.");
     if (response.status === 400) throw Error("Check the selected filters and the From/To publication-date range, then retry.");
     if (!response.ok) throw Error("Vacancies could not be loaded. Please retry later.");
@@ -388,7 +381,7 @@ async function load() {
     if (!isCurrent()) return;
     const enrichment = document.querySelector("#enrichment-status");
     enrichment.replaceChildren(renderEnrichmentStatus(page.enrichment || {}));
-    enrichment.hidden = !token;
+    enrichment.hidden = !sessionEpoch;
     for (const item of page.items) items.append(renderVacancy(item, selectedProfile));
     const scope = document.querySelector("#vacancy-status").selectedOptions[0].textContent;
     state.textContent = page.total ?
@@ -529,16 +522,18 @@ function codes(values) {
   return entries.length ? entries.map(([code, count]) => `${code.replaceAll("_", " ").toLowerCase()}: ${count}`).join("; ") : "none recorded";
 }
 async function loadQuality() {
+  const selectedEpoch = sessionEpoch;
+  if (!selectedEpoch) return;
   const selectedProfile = profile;
   const country = selectedProfile === "alex-de" ? "Germany" : "Austria";
   qualityState.textContent = `Loading ${country} explanation…`;
   qualityDetails.replaceChildren(); qualityRetry.hidden = true;
   try {
     const result = await readFetch("/quality?" + new URLSearchParams({profile:selectedProfile}),
-      {headers:{Authorization:"Bearer " + token},cache:"no-store"});
+      {cache:"no-store"});
     if (!result.ok) throw Error("Explanation is temporarily unavailable.");
     const data = await result.json();
-    if (selectedProfile !== profile) return;
+    if (selectedProfile !== profile || selectedEpoch !== sessionEpoch) return;
     qualityState.textContent = data.stored === 0 ?
       `No vacancies are stored from active verified sources in this sample for ${country}.` :
       `Of ${data.stored} distinct stored vacancies, ${data.roleRelevant} have a relevant role and ` +
@@ -582,22 +577,24 @@ async function loadQuality() {
     }
   } catch (error) {
     if (error.name === "AbortError") return;
-    if (selectedProfile !== profile) return;
+    if (selectedProfile !== profile || selectedEpoch !== sessionEpoch) return;
     qualityState.textContent = `${country} explanation could not be loaded. ${error.message}`;
     qualityRetry.hidden = false;
   }
 }
 async function loadYield() {
+  const selectedEpoch = sessionEpoch;
+  if (!selectedEpoch) return;
   const selectedProfile = profile;
   yieldState.textContent = "Loading source counts…";
   yieldMore.hidden = true;
   yieldRetry.hidden = true;
   try {
     const query = new URLSearchParams({profile:selectedProfile,offset:String(yieldOffset),limit:"20"});
-    const result = await readFetch("/yield?" + query, {headers:{Authorization:"Bearer " + token},cache:"no-store"});
+    const result = await readFetch("/yield?" + query, {cache:"no-store"});
     if (!result.ok) throw Error("Source counts are temporarily unavailable. Use Retry source counts.");
     const data = await result.json();
-    if (selectedProfile !== profile) return;
+    if (selectedProfile !== profile || selectedEpoch !== sessionEpoch) return;
     if (yieldOffset === 0) yieldItems.replaceChildren();
     for (const entry of data.rows) {
       const card = document.createElement("article");
@@ -617,7 +614,7 @@ async function loadYield() {
     if (data.nextOffset !== null) { yieldOffset = data.nextOffset; yieldMore.hidden = false; }
   } catch (error) {
     if (error.name === "AbortError") return;
-    if (selectedProfile !== profile) return;
+    if (selectedProfile !== profile || selectedEpoch !== sessionEpoch) return;
     yieldState.textContent = error.message; yieldRetry.hidden = false;
   }
 }
@@ -649,7 +646,7 @@ function selectView() {
   }
   const title = {"vacancies": "vacancies", "source-report": "Source Report", "market-analysis": "Market Analysis"};
   document.title = "Job Agent " + title[view];
-  if (!token) return;
+  if (!sessionEpoch) return;
   if (view === "source-report") return loadSourceReport();
   if (view === "market-analysis") return loadMarketAnalysis();
   {
@@ -702,7 +699,7 @@ function renderSourceReport(data) {
 }
 
 async function loadSourceReport() {
-  if (!token) return;
+  if (!sessionEpoch) return;
   const request = ++reportRequest;
   const results = document.querySelector("#source-report-results");
   const notes = document.querySelector("#source-report-notes");
@@ -713,7 +710,7 @@ async function loadSourceReport() {
   try {
     const query = new URLSearchParams({days: reportDays.value, geography: reportGeography.value});
     const result = await readFetch("/source-report?" + query,
-      {headers: {Authorization: "Bearer " + token}, cache: "no-store"});
+      {cache: "no-store"});
     if (request !== reportRequest || selectedView() !== "source-report") return;
     if (result.status === 401 || result.status === 403) {
       reportState.textContent = "Access expired or denied. Sign in again.";
@@ -810,7 +807,7 @@ function renderMarketAnalysis(months) {
 }
 
 async function loadMarketAnalysis() {
-  if (!token) return;
+  if (!sessionEpoch) return;
   const request = ++marketRequest;
   const results = document.querySelector("#market-analysis-results");
   results.hidden = true;
@@ -818,7 +815,7 @@ async function loadMarketAnalysis() {
   marketState.textContent = "Loading market analysis…";
   try {
     const result = await readFetch("/market-analysis", {
-      headers: {Authorization: "Bearer " + token}, cache: "no-store"
+      cache: "no-store"
     });
     if (request !== marketRequest || selectedView() !== "market-analysis") return;
     if (result.status === 401 || result.status === 403) {
@@ -853,18 +850,18 @@ reportGeography.addEventListener("change", () => { readRecovery.cancel(); loadSo
 reportRetry.addEventListener("click", loadSourceReport);
 selectView();
 document.querySelector("#signin").addEventListener("click", () => signIn().catch(() => authState.textContent = "Sign-in unavailable."));
-document.querySelector("#signout").addEventListener("click", () => {
-  readRecovery.cancel();
-  token = undefined;
-  feedbackOwner = undefined;
-  renderPendingDecisions();
-  items.replaceChildren();
-  document.querySelector("#enrichment-status").replaceChildren();
-  document.querySelector("#enrichment-status").hidden = true;
-  const url = new URL(config.domain + "/logout");
-  url.search = new URLSearchParams({client_id:config.clientId,logout_uri:config.redirect});
-  location.assign(url);
+document.querySelector("#signout").addEventListener("click", async () => {
+  clearPrivateViews();
+  try {
+    await browserSession.logout();
+    authState.textContent = "Signed out. Pending decisions are retained for this owner.";
+    sessionChannel?.postMessage("ended");
+  } catch { authState.textContent = "Sign-out is not confirmed. Retry sign-out before leaving a shared browser.";
+    document.querySelector("#signout").hidden = false; }
 });
+const sessionChannel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("job-agent-session");
+sessionChannel?.addEventListener("message", event => { if (event.data === "ended") browserSession.invalidate(); });
+window.addEventListener("focus", () => { if (sessionEpoch) restoreSession().catch(() => authState.textContent = "Session temporarily unavailable."); });
 document.querySelectorAll("[data-profile]").forEach(button => button.addEventListener("click", () => {
   readRecovery.cancel();
   profile = button.dataset.profile; offset = 0; yieldOffset = 0;
@@ -882,6 +879,4 @@ for (const control of Object.values(vacancyControls)) {
 }
 document.querySelector("#reset-vacancy-filters").addEventListener("click", resetVacancyFilters);
 
-const code = new URL(location.href).searchParams.get("code");
-if (code) exchangeCode(code, new URL(location.href).searchParams.get("state"))
-  .catch(error => authState.textContent = error.message);
+restoreSession().catch(error => authState.textContent = error.message);
