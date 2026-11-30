@@ -36,6 +36,7 @@ class SessionContractTest(unittest.TestCase):
         rotation = re.search(r'refresh_token_rotation\s*\{([^}]*)\}', client)
         self.assertIsNotNone(rotation)
         self.assertRegex(rotation[1], r'feature\s*=\s*"DISABLED"')
+        self.assertRegex(rotation[1], r'retry_grace_period_seconds\s*=\s*0\b')
         pool = block((TF/'vacancy_page.tf').read_text(), 'aws_cognito_user_pool', 'page')
         self.assertRegex(pool, r'user_pool_tier\s*=\s*"LITE"')
         self.assertRegex(client, r'allowed_oauth_flows_user_pool_client\s*=\s*true')
