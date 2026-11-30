@@ -4,23 +4,19 @@ from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 from pathlib import Path
-import sys
-import types
 import unittest
 from unittest.mock import patch
 
 
-class FakeClientError(Exception):
-    def __init__(self, code):
-        self.response = {"Error": {"Code": code}}
-
-
-sys.modules.setdefault("boto3", types.SimpleNamespace(Session=None))
-sys.modules.setdefault("botocore", types.ModuleType("botocore"))
-sys.modules.setdefault("botocore.exceptions", types.SimpleNamespace(ClientError=FakeClientError))
 spec = importlib.util.spec_from_file_location("reader_bootstrap", Path(__file__).with_name("prepare_reader.py"))
 reader = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reader)
+
+
+class FakeClientError(reader.ClientError):
+    """Use the exact SDK exception contract caught by the isolated reader module."""
+    def __init__(self, code):
+        super().__init__({"Error": {"Code": code, "Message": "synthetic failure"}}, "DescribeSecret")
 
 ACCOUNT = "123456789012"
 CLUSTER = f"arn:aws:rds:us-east-1:{ACCOUNT}:cluster:synthetic-test"

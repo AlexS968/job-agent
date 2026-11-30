@@ -2,13 +2,9 @@
 
 from pathlib import Path
 import sys
-import types
 import unittest
 from unittest.mock import Mock, patch
 
-sys.modules.setdefault("boto3", types.SimpleNamespace(Session=Mock()))
-sys.modules.setdefault("botocore", types.ModuleType("botocore"))
-sys.modules.setdefault("botocore.exceptions", types.SimpleNamespace(ClientError=Exception))
 sys.path.insert(0, str(Path(__file__).parent))
 import upgrade_reader as upgrade
 

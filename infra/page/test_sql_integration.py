@@ -8,12 +8,8 @@ import re
 import subprocess
 import sys
 import time
-import types
 import unittest
 
-sys.modules.setdefault("boto3", types.SimpleNamespace(client=lambda _: None))
-sys.modules.setdefault("botocore", types.ModuleType("botocore"))
-sys.modules.setdefault("botocore.exceptions", types.SimpleNamespace(ClientError=Exception))
 # Match the helper imports used by standalone scripts and the other page tests.
 # Reuse cached canonical modules rather than replacing another test's dependencies.
 sys.path.insert(0, str(Path(__file__).parent))
