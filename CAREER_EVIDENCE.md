@@ -139,3 +139,105 @@ Do not include private documents, employer-confidential information, real mailbo
 
 - Scope: Owner-supplied evidence records one controlled 2026-11-11 batch exiting 0 and one 2026-11-12 EventBridge Scheduler RunTask invocation at 19:00:49 Europe/Berlin. Both produced DE/AT `PUBLISHED` markers and two received emails; Aurora returned to 0 ACU. The launch DLQ was empty after the reviewed historical PassRole message was deleted and its alarm reset with an explicit reason. See the [Phase 5 runbook](docs/PHASE_5_SQS_RUNBOOK.md#phase-5-aws-delivery-closure-2026-11-12).
 - Limits: The stopped-task record for 2026-11-12 was unavailable, so its exit code was not independently checked. The latest ECR basic scan reported one reviewed HIGH residual finding, CVE-2026-82560 (`perl-base` present; `Pod::Text` absent), rather than a clean scan or permanent waiver. Country-specific eligibility, novel-opportunity email selection, exception-cause preservation and next-image reassessment are Phase 6A follow-ups. This does not establish old-Sheet cutover, personal suitability, measured cost or sustained reliability. Career Board/Narrative synchronization follows the post-merge process and is not claimed here.
+
+## Verified milestone — budgeted LinkedIn content enrichment, 2026-11-29
+
+- Scope: [PR #78](https://github.com/AlexS968/job-agent/pull/78) merged as `528a843a8683f32cba7a9c41692422a178f3533b`: optional async Bright Data posting enrichment, durable reservations/reconciliation, owner-confirmed accounting and separately bounded paid approvals, description provenance, protected-page notices and immutable history preservation. Disabled by default.
+- Evidence: final focused local Java run passed 34 unit + 26 PostgreSQL integration tests, including application-role budget permissions and recovery boundaries. [PR-head CI run 46251618596](https://github.com/AlexS968/job-agent/actions/runs/46251618596) succeeded. [Sonar PR analysis](https://sonarcloud.io/dashboard?id=AlexS968_job-agent&pullRequest=78) passed with 87.2% new-code coverage, zero new security hotspots and one remaining new issue. Earlier failed attempts and bounded page/infrastructure verification are recorded in the [implementation guide](docs/PHASE_9C_LINKEDIN_ENRICHMENT.md).
+- Limits: merged code is not deployed or accepted against the live provider. Production migration/grants/accounting setup, exact release-image/dependency security checks and cloud acceptance remain pending. Country eligibility, LinkedIn feedback and other Phase 9C browsing requirements remain open. These checks do not establish zero vulnerabilities, a guaranteed invoice cap, live account-balance discovery or post-merge main CI status. Existing AI Career Board/Narrative synchronization remains unverified; this local evidence entry does not replace it.
+- Public-safe interview material: Implemented bounded asynchronous vacancy-content acquisition with PostgreSQL work claims, conservative spending reservations, explicit uncertain-request recovery and provenance-preserving updates; validated the local integration paths and passed the PR's remote quality gate.
+
+## Verified milestone — LinkedIn work-country evidence, 2026-11-29
+
+- Scope: [PR #79](https://github.com/AlexS968/job-agent/pull/79), merged as `d947d119b0d553353af38c443dac07df5547d5bd`, adds dedicated role-location interpretation, explicit restriction/conflict explanations, source-specific evaluation identities, compatible card provenance and V31 input invalidation. Advertised geography remains separate from personal authorization; historical results and non-LinkedIn semantics are preserved.
+- Evidence: [final PR-head CI run 46273042799](https://github.com/AlexS968/job-agent/actions/runs/46273042799) succeeded. [PR Sonar Quality Gate](https://sonarcloud.io/dashboard?id=AlexS968_job-agent&pullRequest=79) passed with 94.3% new-code coverage, zero new security hotspots and one remaining new issue. Focused Java, PostgreSQL, page and presentation evidence and earlier failed attempts are recorded in the [diagnosis guide](docs/PHASE_9C_LINKEDIN_DIAGNOSIS.md); subsequent Sonar correction passed 30 unit + 35 integration tests and the affected SQL regression.
+- Limits: no production migration/deployment, evaluation sweep or live geographic acceptance established. LinkedIn feedback is still disabled. Full phase security/image and cloud acceptance remain pending; PR gate success is not a zero-vulnerability claim. Post-merge main CI and AI Career Board/Narrative synchronization are not verified here.
+- Public-safe interview material: Added provenance-backed location assessment with source-scoped versioning and transactional input invalidation, preserving historical evaluations while distinguishing source-supported work location from personal authorization.
+
+## Verified milestone — independent owner vacancy decisions, 2026-11-29
+
+- Scope: [PR #80](https://github.com/AlexS968/job-agent/pull/80), merged as `3dc8f768d38b57e2b0f8d351f021f1ce7aa5ad09`, separates owner decisions from automatic suitability, supports source-context decisions without fabricated evaluations, preserves append-only history and explicitly binds new writes to authenticated owner/profile/context. V32 and narrow grants accompany same-tab uncertain-request replay and explicit conflict recovery.
+- Evidence: [PR-head CI run 46284210490](https://github.com/AlexS968/job-agent/actions/runs/46284210490) succeeded. [Sonar PR Quality Gate](https://sonarcloud.io/dashboard?id=AlexS968_job-agent&pullRequest=80) passed with zero new issues and zero security hotspots; this is not a claim of measured Python/JavaScript coverage or zero vulnerabilities. Local focused Python/PostgreSQL/permission results, 19 final Node tests and isolated Terraform formatting/validation are recorded in the [page guide](docs/PHASE_6A_PAGE.md), with failed attempts distinguished from successful reruns.
+- Limits: no production migration, grants, rollout or authenticated AWS acceptance established. Recovery is limited to the same browser tab/session, legacy ownership requires explicit configuration, and remaining Phase 9C dates/browsing/session/release work stays open. Exact release-image/dependency security, post-merge main CI and AI Career Board/Narrative synchronization are not verified here.
+- Public-safe interview material: Implemented source-context optimistic concurrency and owner-scoped append-only decisions, including safe retry after a lost response and explicit stale-context recovery, while preserving least-privilege database access and independent automatic assessments.
+
+## Verified milestone — shared vacancy dates and availability, 2026-11-29
+
+- Scope: [PR #81](https://github.com/AlexS968/job-agent/pull/81) merged as `05557d46f6930a6d04acc795396222348163b121`. Shared date provenance distinguishes publication precision, first storage and alert receipt; V33 observation facts and scoped grants support consistent cards and review contexts across sources. Availability remains evidence-backed without treating expiry or provider flags as confirmed closure.
+- Evidence: final [PR-head CI run 46298497518](https://github.com/AlexS968/job-agent/actions/runs/46298497518) succeeded for `70b593d`. Focused local Java/PostgreSQL, Python and Node verification, fixture/helper/import corrections and Sonar-finding corrections are recorded in the implementation handoffs. Sonar metrics and post-merge main CI were not independently inspected in this milestone update.
+- Limits: merged code is not a production rollout. V33/grants, phase security and authenticated cloud acceptance remain pending; no live closure detection or historical provider backfill is established. AI Career Board/Narrative synchronization remains unverified.
+- Public-safe interview material: Implemented provenance-preserving date normalization and observation aggregation across heterogeneous vacancy sources, with conservative conflict handling, stable discovery timestamps and least-privilege database views.
+
+## Verified milestone — shared vacancy filters and sorting, 2026-11-29
+
+- Scope: [PR #82](https://github.com/AlexS968/job-agent/pull/82) merged as `f476cbc`: independent filters before database pagination/counts, provenance-aware publication sorting, owner/profile separation and exact unresolved-request recovery outside the selected list.
+- Evidence: final [PR-head CI run 46315971708](https://github.com/AlexS968/job-agent/actions/runs/46315971708) succeeded for `fd56ac4`; consolidated review closed the stale-list finding and the affected Node run passed 30 tests. All 44 selected Python cases have successful evidence across approved runs; two fixture-isolation failures remain recorded.
+- Limits: no production rollout, new live acquisition or phase closure. Sonar metrics, post-merge main CI, shared release security/cloud acceptance and Career Board/Narrative synchronization were not verified in this update.
+- Public-safe interview material: Built server-side combined filters and stable date ordering across heterogeneous vacancy sources, preserving uncertain-decision recovery and isolating profile-specific owner history.
+
+## Verified milestone — bounded server-side browser sessions, 2026-11-30
+
+- Scope: [PR #83](https://github.com/AlexS968/job-agent/pull/83), merged as `5319dfb77bd3fc7b69a04e73fc2538460d28032d`, replaces browser-memory bearer access with opaque HttpOnly sessions, a two-hour absolute deadline, server-side OAuth refresh, CSRF checks and revocation/concurrency fencing in DynamoDB.
+- Evidence: final [PR-head CI run 46432961269](https://github.com/AlexS968/job-agent/actions/runs/46432961269) succeeded for `ae3dcec`. Consolidated review closed R1–R3; affected browser/app verification passed 47 tests. Subsequent real-SDK fixture correction passed 39 focused cases; wheel-only hash-locked installation/imports and 80 focused tests passed. Earlier failures remain separately recorded.
+- Limits: no live Cognito, IAM or browser acceptance, deployment or phase closure. Sonar metrics, post-merge main CI and AI Career Board/Narrative synchronization were not independently verified in this update. Dependency audit findings concern the previously reviewed pins, not the complete managed AWS runtime.
+- Public-safe interview material: Implemented bounded server-side browser sessions with conditional refresh/logout transitions, atomic OAuth callback fencing and owner-scoped recovery of uncertain decisions; secured CI dependency installation with verified wheel hashes.
+
+## Verified milestone — bounded stored vacancy reassessment, 2026-11-30
+
+- Scope: [PR #84](https://github.com/AlexS968/job-agent/pull/84), merged as `387ed82`, adds configured private DE/AT selection, bounded process/transaction evaluation, an operator launcher with counted launch intent and confirmed cursor advancement, and a restricted manual ECS task without acquisition credentials.
+- Evidence: final [PR-head CI run 46462849488](https://github.com/AlexS968/job-agent/actions/runs/46462849488) succeeded for `4d6cee8`. Consolidated review found no actionable issues. Focused local checks passed 9 unit + 24 integration tests, 14 offline launcher/IAM cases and isolated Terraform validation.
+- Limits: no deployment, production reassessment or cloud IAM/timeout acceptance established. Exact artifact security gates and shared release remain pending. Sonar metrics, post-merge main CI and AI Career Board/Narrative synchronization were not independently verified here.
+- Public-safe interview material: Implemented bounded, resumable operational reassessment with private-profile validation, idempotent evaluation reuse, uncertain ECS launch reconciliation and conservative progress confirmation.
+
+## Verified milestone — targeted release-image security remediation, 2026-11-30
+
+- Scope: [PR #85](https://github.com/AlexS968/job-agent/pull/85), merged as `81b33f8`, upgrades existing Kerberos and Expat libraries in both Docker stages without changing pinned bases or application behavior.
+- Evidence: [PR-head CI run 46484436755](https://github.com/AlexS968/job-agent/actions/runs/46484436755) succeeded. One corrected local image build/scan removed 25 fixable findings with no additions; offline runtime inspection confirmed fixed package versions and non-root Java startup.
+- Limits: 29 MEDIUM and 8 LOW no-fix entries remain documented, unsuppressed and unaccepted. No publication/deployment or phase closure established. Local image identity is not a published registry digest; post-merge main CI and Career Board/Narrative synchronization were not verified here.
+- Public-safe interview material: Remediated release-container OS vulnerabilities through targeted package updates, exact-artifact scanning and documented residual-risk assessment while preserving immutable base references and non-root execution.
+
+Owner decision, 2026-11-30: temporarily accepted the documented 29 MEDIUM/8 LOW no-fix residuals for local image `sha256:31fc61d7190224ce6a5de7bf5834b61ed7db1f83ced010118139be021721fc04`, with reassessment/remediation due at the end of Phase 10. This supersedes the pending-acceptance status at the PR #85 milestone, not its deployment/registry-verification limits. No general or permanent security waiver.
+
+Cloud evidence, 2026-11-30: exact corrected image publication verified; one migration task exited 0 and applied V30–V33, and four missing narrow-role upgrades passed. Final rollout partially applied and failed on Cognito LITE refresh-rotation availability. Cookie sessions, reassessment and phase closure are not accepted; feedback currently fails closed under the old JWT routes. Preserve this limitation in public claims. Detailed private release checkpoint retained separately.
+
+
+## Verified milestone — Cognito Lite session deployment recovery, 2026-11-30
+
+- Scope: merged PRs #86 and #87 correct Lite compatibility and the provider's returned zero grace period. PR #87 head CI run 46520908865 succeeded.
+- Evidence: a fresh reviewed recovery plan applied with 14 additions, 9 changes and no deletions. Seven private routes use cookie authorization and deny anonymous access; deployed session JavaScript matches source, and anonymous session status is ENDED. Reviewed image/ZIP reused without repeated migrations or grants.
+- Limits: authenticated login, refresh, decision saving, logout, cache behavior and production reassessment remain pending. Two diagnostic-script failures and affected successful follow-up are retained. Phase 9C is open; AI Career Board/Narrative synchronization is not verified.
+- Public-safe interview material: Recovered a partially applied authentication deployment while retaining a protected access boundary and reusing verified immutable artifacts.
+
+
+Owner browser observation, 2026-12-01: All current observations displayed stored vacancies, and the owner confirmed persistence of a Needs clarification / salary unknown decision, supported by before/after screenshots. This is a narrow owner-observed acceptance result, not verification of every decision/authentication path, two-hour expiry or Phase 9C closure. Page landing scope, explicit pagination and readability changes are recorded for Phase 10.2 in MASTER_PLAN.md. Board/Narrative synchronization remains unverified.
+
+
+## Verified milestone — stored-only production reassessment, 2026-12-01
+
+- Scope: executed the merged restricted reassessment launcher for both configured DE/AT profiles without acquisition credentials or external vacancy collection.
+- Evidence: one task per profile reached STOPPED/exit 0; each validated summary reports 317 examined and 317 created current evaluations, with no remaining rows. Reader-role aggregates confirm 29 Germany shortlist vacancies (27 LinkedIn, 2 company-board) and 2 Austria shortlist vacancies (LinkedIn). Existing history/owner decisions were retained by the evaluation path.
+- Limits: 317 rows include one synthetic record; current shortlist results do not prove personal work authorization or current vacancy availability. Provider/session acceptance and Phase 9C closure remain pending; post-run Aurora zero ACU and Career Board/Narrative synchronization were not verified.
+- Public-safe interview material: Executed bounded, resumable reassessment against retained source evidence, reconciled task completion with current database identities and demonstrated country-specific LinkedIn recommendations without acquiring historical postings.
+
+
+## Verified milestone — one real LinkedIn description acquisition, 2026-12-01
+
+- Scope: connected the owner-supplied provider secret and exercised the existing enrichment path with exactly one free-only allocated input, without historical acquisition or a new image build.
+- Evidence: the scheduled task stopped with exit 0; summary reports 1 submitted/1 acquired, 5 HTTP calls and no provider failures. Database evidence confirms one APPLIED batch/result, a complete stored 1,903-character provider description and matching current DE/AT evaluation fingerprints.
+- Limits: actual provider billing/remaining allowance has not been reconciled; the one-record hold remains. Earlier intake exited 1 for unsupported links while persisting recognized cards. Salary present in text is not normalized by the current evaluator; relative dates and availability remain uncertain. Authenticated post-acquisition display and remaining session checks, Phase 9C closure, zero-ACU follow-up and Career Board/Narrative synchronization are unverified.
+- Public-safe interview material: Verified a real asynchronous provider acquisition through durable budget reservation, provenance-preserving content storage and versioned assessment refresh, with a bounded free-only trial and honest accounting limits.
+
+
+Accounting evidence update, 2026-12-01: the owner confirmed free credits decreased from 5,000 to 4,999 after the single acquired record. The DB-only import reconciled its exact completed snapshot, and a reader-role SELECT confirmed remaining 4,999 with temporary reservations zero. No additional provider request or paid allowance was installed. This closes the trial's accounting gap; other recorded acceptance limits and unverified Board/Narrative synchronization remain.
+
+
+Closeout evidence update, 2026-12-01: an owner-authorized working free-only checkpoint replaced the one-record trial allocation; confirmed balance is 4,999, held records zero, with the existing two-credit margin and a December 30 manual-review cutoff. New-only weekday operation is configured; automatic monthly renewal and push notifications remain tracked bugs for Phase 10.2. Browser observations verified reload retention, unchanged absolute deadline on reload, logout/denial and successful re-login. Live forced OAuth refresh and the requested independent Claude Code audit remain pending, so Phase 9C closure is not claimed. No new code deployment, scan or broad suite was run; Board/Narrative synchronization remains unverified.
+
+
+Live authentication evidence, 2026-12-01: the owner's Chrome console screenshot confirms real refresh HTTP 200, session ACTIVE and unchanged absolute expiry. This completes the previously pending live refresh item alongside observed reload retention, logout/denial and re-login. No two-hour elapsed wait was claimed. Separate authenticated vacancy-list HTTP 502 failures remain open as BUG-007 for the independent Phase 9 audit. This is not whole-Phase-9 closure or a claim that list loading is fixed; Board/Narrative synchronization remains unverified.
+
+
+Documentation-only transfer preparation, 2026-12-01: prepared docs/PROJECT_HANDOVER.md as a single entry point for the agreed Architect/Implementation/Reviewer transition. It links authoritative requirements and records verified release facts, open bugs, current free-budget limits, the unverified 9A acceptance chain and the pending whole-Phase-9 audit. This is not a new software capability, completed role migration, published handover or official Phase 9 closure. No external Board/Narrative synchronization occurred.
+
+
+Documentation-only workflow preparation, 2026-12-01: prepared docs/MULTI_AI_WORKFLOW.md, aligned shared AGENTS.md and added role-specific CLAUDE.md for the owner-agreed Architect/Implementation/Reviewer arrangement. Shared approvals, privacy, Git ownership and phase security gates remain in force. Files are local and uncommitted; no role environments, independent audit, Phase 9 closure, deployment or external career synchronization are established by this change. Preparation checks passed: 34 local link references (19 unique targets), English-only entry files, retained shared Git/privacy/quota/security guardrails and consistent review/activation boundaries; git diff --check passed. No test suite, build, scan or cloud/provider operation was run.
