@@ -1209,19 +1209,32 @@ def read_page(event, client):
         items = [item for row in records if (item := decode_row(row))]
         total = cell_value(records[0][24]) if records and len(records[0]) >= 25 else len(items)
         body = {"profile": profile, "source": source, "status": status, "total": total, "items": items[:limit],
-                "nextOffset": offset + limit if len(items) > limit and offset + limit <= MAX_OFFSET else None,
+                "nextOffset": None,
                 "enrichment": json.loads(cell_value(records[0][36])) if records and len(records[0]) > 36 else {}}
-        if len(items)>limit and offset+limit>MAX_OFFSET:
-            body["pageLimitReached"] = True
-        # Keep full excerpts bounded without dropping vacancies or changing pagination counts.
-        if len(json.dumps(body).encode("utf-8")) > MAX_BODY:
+        # Preserve the existing excerpt cap before reducing the number of cards.
+        if len(response(200, body)["body"].encode("utf-8")) > MAX_BODY:
             for item in body["items"]:
                 excerpt = item.get("descriptionExcerpt")
                 if excerpt and len(excerpt) > 600:
                     item["descriptionExcerpt"] = excerpt[:600]
                     item["descriptionTruncated"] = True
-        if len(json.dumps(body).encode("utf-8")) > MAX_BODY:
-            return response(502, {"error": "Page is too large; choose fewer entries"})
+        if len(response(200, {**body, "items": []})["body"].encode("utf-8")) > MAX_BODY:
+            return response(413, {"error": "Vacancy response metadata exceeds the byte limit",
+                                  "code": "VACANCY_METADATA_TOO_LARGE"})
+        while body["items"]:
+            returned = len(body["items"])
+            has_more = len(items) > returned
+            body["nextOffset"] = offset + returned if has_more and offset + returned <= MAX_OFFSET else None
+            if has_more and body["nextOffset"] is None:
+                body["pageLimitReached"] = True
+            else:
+                body.pop("pageLimitReached", None)
+            if len(response(200, body)["body"].encode("utf-8")) <= MAX_BODY:
+                return response(200, body)
+            body["items"].pop()
+        if items:
+            return response(413, {"error": "A vacancy card exceeds the byte limit",
+                                  "code": "VACANCY_CARD_TOO_LARGE"})
         return response(200, body)
     except Exception as error:
         return read_failure(error)

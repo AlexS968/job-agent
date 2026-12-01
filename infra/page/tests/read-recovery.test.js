@@ -26,10 +26,12 @@ test("retry budget expires with generic failures", async () => {
 });
 
 test("auth validation and permanent database failures stop", async () => {
-  for (const [code, body] of [[401, ""], [403, ""], [400, ""], [422, ""], [500, "READ_FAILED"]]) {
+  for (const [code, body] of [[401, ""], [403, ""], [400, ""], [413, "VACANCY_CARD_TOO_LARGE"],
+                             [413, "VACANCY_METADATA_TOO_LARGE"], [422, ""], [500, "READ_FAILED"],
+                             [502, "VACANCY_CARD_TOO_LARGE"]]) {
     let attempts = 0;
     const recovery = createReadRecovery({fetcher: async () => { attempts++; return reply(code, body); }});
-    assert.equal((await recovery.read("/yield")).status, code);
+    assert.equal((await recovery.read("/vacancies")).status, code);
     assert.equal(attempts, 1);
   }
 });

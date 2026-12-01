@@ -97,9 +97,10 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-007 — Authenticated vacancy-list requests return repeated HTTP 502
 
-- Status: open; root cause and closure impact untriaged. Include in the independent
-  Phase 9 audit; do not assume the previous owner deferral automatically accepts a
-  new security/data-integrity finding or that the issue is only cosmetic.
+- Status: open for production verification. F1 identifies and locally corrects a
+  deterministic response-size defect, but its connection to the observed production
+  HTTP 502 is unproven. Independent review, deployment and authenticated acceptance
+  remain separate gates.
 - Evidence: the owner-provided 2026-12-01 19:58:01 Chrome screenshot shows Signed in
   and repeated GET /vacancies failures with HTTP 502, including read-recovery
   attempts. The in-app check also observed a vacancy-list loading timeout while
@@ -108,10 +109,25 @@ those to the owner rather than assuming this deferral accepts them.
 - Expected: authenticated supported vacancy-list requests load bounded results or
   return an honest bounded recoverable error. A successful session refresh must
   not be represented as fixing this separate list-read failure.
-- Root cause is unknown: no AWS log diagnosis or code correction was performed for
-  this report. Preserve request/error evidence; investigate handler/integration,
-  timeout/query behavior and recovery without guessing that Aurora resume caused it.
+- The handler could return HTTP 502 when 20 serialized cards exceeded its 64,000-byte
+  bound even after excerpt truncation, and the browser retried that response until
+  its recovery deadline. F1 locally shortens excerpts to 600 characters when needed,
+  then removes trailing cards until the serialized body fits, with `nextOffset`
+  based on the number returned. Other card fields remain intact. A card or response metadata
+  that cannot fit yields a terminal HTTP 413 with a distinct safe code. Preserve
+  production request/error evidence; investigate other handler, integration and
+  timeout behavior if the observed failure remains after deployment.
+- Limitation pending owner decision: a single oversized card can prevent paging
+  beyond its position. This is not recorded as an accepted residual risk.
 - Fixing scope/phase is for Architect/owner triage during the agreed audit cycle.
+
+## BUG-008 — Other protected reads can still return size-related HTTP 502
+
+- Status: open; target phase and owner disposition not assigned.
+- The `/linkedin`, `/yield` and `/quality` handlers still return HTTP 502 when
+  their serialized responses exceed `MAX_BODY`. F1 changes only `/vacancies`;
+  these routes need separate investigation and disposition. No production occurrence
+  on these routes is established by the vacancy-list screenshot.
 
 ## Related accepted security follow-up
 

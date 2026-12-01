@@ -542,7 +542,8 @@ test("empty and denied/invalid reads have distinct states and no automatic brows
   useReads(context,async()=>{calls++;return pageResponse();});await vm.runInContext("load()",context);
   assert.match(context.document.querySelector("#state").textContent,/No stored vacancies match all selected filters.*Reset filters/);
   assert.equal(context.document.querySelector("#more").hidden,true);
-  for(const [status,text] of [[403,/Sign in again/],[400,/Check the selected filters/],[503,/Please retry later/]]) {
+  for(const [status,text] of [[403,/Sign in again/],[400,/Check the selected filters/],
+    [413,/response limit.*oversized card may block later pages/],[503,/Please retry later/]]) {
     useReads(context,async()=>{calls++;return {ok:false,status};});const before=calls;
     await vm.runInContext("load()",context);assert.equal(calls,before+1);
     assert.match(context.document.querySelector("#state").textContent,text);
