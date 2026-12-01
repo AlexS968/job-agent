@@ -80,6 +80,129 @@ class PageTest(unittest.TestCase):
         self.assertLessEqual(len(item["descriptionExcerpt"]), 600)
         self.assertLessEqual(len(result["body"].encode()), page.MAX_BODY)
 
+    def test_rich_vacancies_shrink_to_serialized_byte_bound_without_skipping(self):
+        def rich_row(number):
+            cells = row(url=f"https://jobs.example.test/posting/{number}")
+            cells[1] = {"longValue": number}
+            cells[2] = {"stringValue": "München 工程 " + "α" * 700}
+            extra = ["LINKEDIN", "CURRENT", "UNKNOWN", "CANDIDATE", False, None,
+                     "München", "GERMANY", "München", 27, "ACQUIRED", None,
+                     "Description " * 1000, False, None, None, "UNKNOWN", "REMOTE",
+                     "UNVERIFIED", None, "ACQUIRED",
+                     json.dumps({"pending": 2, "notices": [{"reason": "BUDGET_EXHAUSTED"}]}),
+                     "country evidence " * 100, "c" * 64, "c" * 64, "review-v1",
+                     json.dumps({"publication": {"kind": "UNKNOWN"}})]
+            cells += [{"isNull": True} if value is None else {"booleanValue": value}
+                      if isinstance(value, bool) else {"longValue": value}
+                      if isinstance(value, int) else {"stringValue": value} for value in extra]
+            return cells
+
+        records = [rich_row(number) for number in range(1, 28)]
+
+        class PagedDataApi(FakeDataApi):
+            def execute_statement(self, **kwargs):
+                self.calls.append(kwargs)
+                params = {p["name"]: next(iter(p["value"].values())) for p in kwargs["parameters"]}
+                return {"records": records[params["offset"]:params["offset"] + params["limit"]]}
+
+        db = PagedDataApi()
+        seen, offset, page_sizes = [], 0, []
+        while True:
+            result = page.read_page(event(offset=str(offset)), db)
+            self.assertEqual(200, result["statusCode"])
+            self.assertLessEqual(len(result["body"].encode("utf-8")), page.MAX_BODY)
+            payload = json.loads(result["body"])
+            self.assertEqual(27, payload["total"])
+            self.assertEqual(2, payload["enrichment"]["pending"])
+            self.assertTrue(all(item["reviewContext"]["hash"] == "c" * 64
+                                and item["dateFacts"]["publication"]["kind"] == "UNKNOWN"
+                                and item["countryEvidence"] for item in payload["items"]))
+            seen.extend(item["vacancyId"] for item in payload["items"])
+            page_sizes.append(len(payload["items"]))
+            if payload["nextOffset"] is None:
+                break
+            self.assertEqual(offset + len(payload["items"]), payload["nextOffset"])
+            self.assertGreater(payload["nextOffset"], offset)
+            offset = payload["nextOffset"]
+        self.assertLess(page_sizes[0], 20)
+        self.assertEqual(list(range(1, 28)), seen)
+        self.assertLess(page_sizes[-1], 20)
+
+    def test_single_oversized_card_and_metadata_are_terminal(self):
+        huge_card = row()
+        huge_card[2] = {"stringValue": "Ω" * page.MAX_BODY}
+        oversized = page.read_page(event(limit="1"), FakeDataApi([huge_card]))
+        self.assertEqual(413, oversized["statusCode"])
+        self.assertEqual("VACANCY_CARD_TOO_LARGE", json.loads(oversized["body"])["code"])
+        self.assertLessEqual(len(oversized["body"].encode()), page.MAX_BODY)
+
+        metadata = row()
+        metadata += [{"isNull": True}] * 22
+        metadata[36] = {"stringValue": json.dumps({"notice": "Ω" * page.MAX_BODY})}
+        oversized = page.read_page(event(limit="1"), FakeDataApi([metadata]))
+        self.assertEqual(413, oversized["statusCode"])
+        self.assertEqual("VACANCY_METADATA_TOO_LARGE", json.loads(oversized["body"])["code"])
+        self.assertLessEqual(len(oversized["body"].encode()), page.MAX_BODY)
+
+    def test_exact_lookup_preserves_decision_context_and_rejects_oversized_card(self):
+        cells = row()
+        cells += [{"isNull": True}] * 27
+        cells[36] = {"stringValue": "{}"}
+        cells[38] = {"stringValue": "c" * 64}
+        cells[41] = {"stringValue": json.dumps({"publication": {"kind": "UNKNOWN"}})}
+        request = event()
+        request["queryStringParameters"]["vacancyId"] = "10"
+        db = FakeDataApi([cells])
+        result = page.read_page(request, db)
+        payload = json.loads(result["body"])
+        self.assertEqual(200, result["statusCode"])
+        self.assertIsNone(payload["nextOffset"])
+        self.assertEqual(10, payload["items"][0]["vacancyId"])
+        self.assertEqual("c" * 64, payload["items"][0]["reviewContext"]["hash"])
+        self.assertEqual("UNKNOWN", payload["items"][0]["dateFacts"]["publication"]["kind"])
+        self.assertEqual(page.VACANCY_LOOKUP_SQL, db.calls[0]["sql"])
+        self.assertEqual(2, next(p["value"]["longValue"] for p in db.calls[0]["parameters"]
+                                 if p["name"] == "limit"))
+
+        cells[2] = {"stringValue": "Ω" * page.MAX_BODY}
+        oversized = page.read_page(request, FakeDataApi([cells]))
+        self.assertEqual(413, oversized["statusCode"])
+        self.assertEqual("VACANCY_CARD_TOO_LARGE", json.loads(oversized["body"])["code"])
+
+    def test_shrunk_page_without_sql_lookahead_advances_by_returned_count(self):
+        records = []
+        for number in range(1, 4):
+            cells = row(url=f"https://jobs.example.test/posting/{number}")
+            cells[1] = {"longValue": number}
+            cells[2] = {"stringValue": "T" * 25000}
+            records.append(cells)
+        db = FakeDataApi(records)
+        first = json.loads(page.read_page(event(limit="3"), db)["body"])
+        self.assertEqual(3, len(records))  # Exactly the requested rows; no SQL look-ahead row.
+        self.assertEqual(2, len(first["items"]))
+        self.assertEqual(2, first["nextOffset"])
+        self.assertEqual([1, 2], [item["vacancyId"] for item in first["items"]])
+        db.records = records[2:]
+        last = json.loads(page.read_page(event(limit="3", offset="2"), db)["body"])
+        self.assertEqual([3], [item["vacancyId"] for item in last["items"]])
+        self.assertIsNone(last["nextOffset"])
+
+    def test_shrunk_page_respects_max_offset(self):
+        cells = []
+        for number in (1001, 1002):
+            item = row(url=f"https://jobs.example.test/posting/{number}")
+            item[1] = {"longValue": number}
+            item[2] = {"stringValue": "T" * 32000}
+            cells.append(item)
+        db = FakeDataApi(cells)
+        at_boundary = json.loads(page.read_page(event(limit="2", offset="999"), db)["body"])
+        self.assertEqual([1001], [item["vacancyId"] for item in at_boundary["items"]])
+        self.assertEqual(1000, at_boundary["nextOffset"])
+        beyond_boundary = json.loads(page.read_page(event(limit="2", offset="1000"), db)["body"])
+        self.assertEqual([1001], [item["vacancyId"] for item in beyond_boundary["items"]])
+        self.assertIsNone(beyond_boundary["nextOffset"])
+        self.assertTrue(beyond_boundary["pageLimitReached"])
+
     def test_read_failures_identify_only_confirmed_resume_without_private_details(self):
         class Failure(Exception):
             response = {"Error": {"Code": "DatabaseResumingException", "Message": "private SQL secret"}}

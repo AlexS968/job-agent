@@ -73,7 +73,8 @@
             const diagnostic = result.clone();
             try {
               const body = await diagnostic.json();
-              if (body.code === "READ_FAILED") return result;
+              if (body.code === "READ_FAILED" || body.code === "VACANCY_CARD_TOO_LARGE" ||
+                  body.code === "VACANCY_METADATA_TOO_LARGE") return result;
               waking = body.code === "DATABASE_RESUMING";
             } catch { /* Gateway errors may be text. */ }
           }

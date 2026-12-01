@@ -376,6 +376,7 @@ async function load() {
     const response = await readFetch("/vacancies?" + query, {cache:"no-store"});
     if (response.status === 401 || response.status === 403) throw Error("Access expired or denied. Sign in again.");
     if (response.status === 400) throw Error("Check the selected filters and the From/To publication-date range, then retry.");
+    if (response.status === 413) throw Error("The vacancy list exceeds the response limit. Note the selected filters and arrange a code fix; an oversized card may block later pages.");
     if (!response.ok) throw Error("Vacancies could not be loaded. Please retry later.");
     const page = await response.json();
     if (!isCurrent()) return;

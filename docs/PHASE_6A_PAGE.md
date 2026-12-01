@@ -68,6 +68,20 @@ Latest owner choices and fixed reasons are counted over distinct stored vacancie
 
 ## Automatic read recovery
 
+**F1 local correction (pending review and deployment):** `/vacancies` keeps the
+64,000-byte limit on its actual serialized JSON body. If a requested page would
+exceed it, the handler may first shorten description excerpts to 600 characters,
+then remove trailing cards until the body fits. Other card fields remain intact;
+`nextOffset` advances by exactly the returned count. The existing 1–20 request
+limit and 0–1,000 offset limit remain. A single card or response metadata that
+cannot fit returns HTTP 413 with `VACANCY_CARD_TOO_LARGE` or
+`VACANCY_METADATA_TOO_LARGE`; the browser stops automatic recovery for this
+deterministic error. Other transient reads retain their bounded retry behavior.
+An oversized single card can prevent paging beyond its position; owner disposition
+of this limitation is pending, not accepted.
+The confirmed defect does not establish the cause of the earlier production 502;
+authenticated acceptance after a separately approved release is still required.
+
 Prepared locally. All six protected read views share a 60-second loading budget per read, including time queued behind another section. Each request has a 25-second limit covering response consumption. Only one read attempt runs at a time across sections. Transient HTTP and transport failures retry with a two-second pause. Authentication, authorization, invalid filter responses and explicit permanent database errors stop recovery. Feedback writes retain their existing manual confirmation and retry behavior.
 
 Only a Data API `DatabaseResumingException` produces `DATABASE_RESUMING` and the text “The database is waking up…”. Other transient failures use general loading text. Logs contain safe error categories. A visible live status and reduced-motion-aware spinner remain during loading. Exhaustion exposes the view's error and Retry button. Navigation, profile/filter changes and sign-out abort obsolete reads and waits. Results carry a generation check before JSON reaches a view.
