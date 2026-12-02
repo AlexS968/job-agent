@@ -413,6 +413,11 @@ SELECT CAST(:request AS uuid),ctx.vacancy_id,ctx.evaluation_id,:profile,ctx.prof
 FROM (""" + review_context_sql(":vacancy") + """) ctx WHERE ctx.context_hash=:context_hash
 ON CONFLICT(request_id) DO NOTHING
 """
+INSERT_FEEDBACK_ACCOUNT_SQL = INSERT_FEEDBACK_SQL.replace(
+    "WHERE ctx.context_hash=:context_hash",
+    "WHERE ctx.context_hash=:context_hash AND EXISTS (SELECT 1 FROM "
+    "public.account_actor_for_cognito(:issuer,:subject,:profile,'DECIDE') actor "
+    "WHERE actor.feedback_namespace=:owner)")
 READ_FEEDBACK_SQL = """
 SELECT id,vacancy_id,profile_id,context_hash::text,owner_decision,owner_reason,evaluation_id
 FROM review_feedback WHERE request_id=CAST(:request AS uuid) AND owner_subject=:owner
@@ -991,8 +996,27 @@ def owner_subject(event):
     return subject
 
 
-def owner_parameters(event):
-    return [parameter("owner", owner_subject(event)),
+ACCOUNT_ACTOR_SQL = """SELECT feedback_namespace FROM public.account_actor_for_cognito(
+    :issuer, :subject, :profile, :capability)"""
+
+
+def feedback_namespace(event, client, secret, profile, capability):
+    subject = owner_subject(event)  # Requires the verified cookie-authorizer context.
+    if os.environ.get("ACCOUNT_FOUNDATION_ENABLED") != "true":
+        return subject
+    result = client.execute_statement(
+        resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=secret, database="job_agent",
+        sql=ACCOUNT_ACTOR_SQL, parameters=[
+            parameter("issuer", session_context(event)["issuer"]), parameter("subject", subject),
+            parameter("profile", profile), parameter("capability", capability)])
+    records = result.get("records", [])
+    if len(records) != 1 or cell_value(records[0][0]) != subject:
+        raise PermissionError("Owner account or profile grant unavailable")
+    return subject
+
+
+def owner_parameters(event, client, secret, profile):
+    return [parameter("owner", feedback_namespace(event, client, secret, profile, "BROWSE")),
             parameter("legacy_owner", os.environ.get("LEGACY_FEEDBACK_OWNER_SUB", ""))]
 
 
@@ -1203,7 +1227,8 @@ def read_page(event, client):
             parameters=[{"name": "profile", "value": {"stringValue": profile}},
                         parameter("source", source), parameter("status", status),
                         {"name": "limit", "value": {"longValue": limit + 1}},
-                        {"name": "offset", "value": {"longValue": offset}}] + owner_parameters(event)
+                        {"name": "offset", "value": {"longValue": offset}}] + owner_parameters(
+                            event, client, os.environ["DB_READER_SECRET_ARN"], profile)
                        + ([parameter("vacancy_id", vacancy_id)] if vacancy_id is not None else filter_parameters))
         records = result.get("records", [])
         items = [item for row in records if (item := decode_row(row))]
@@ -1236,6 +1261,8 @@ def read_page(event, client):
             return response(413, {"error": "A vacancy card exceeds the byte limit",
                                   "code": "VACANCY_CARD_TOO_LARGE"})
         return response(200, body)
+    except PermissionError:
+        return response(403, {"error": "Owner account or profile grant unavailable"})
     except Exception as error:
         return read_failure(error)
 
@@ -1334,7 +1361,8 @@ def read_quality(event, client):
         result = client.execute_statement(
             resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
             database="job_agent", sql=QUALITY_SQL,
-            parameters=[{"name": "profile", "value": {"stringValue": profile}}] + owner_parameters(event))
+            parameters=[{"name": "profile", "value": {"stringValue": profile}}] + owner_parameters(
+                event, client, os.environ["DB_READER_SECRET_ARN"], profile))
         values = [cell_value(cell) for cell in result["records"][0]]
         keys = ("stored", "roleRelevant", "shortlisted", "stages", "exclusions", "unknowns",
                 "feedbackVacancies", "feedback", "examples", "crossSourceOverlap", "profileVersion",
@@ -1380,6 +1408,8 @@ def read_quality(event, client):
         if len(json.dumps(body).encode("utf-8")) > MAX_BODY:
             return response(502, {"error": "Diagnostic response is too large"})
         return response(200, body)
+    except PermissionError:
+        return response(403, {"error": "Owner account or profile grant unavailable"})
     except Exception as error:
         return read_failure(error)
 
@@ -1440,12 +1470,20 @@ def write_feedback(event, client):
     try:
         connection = {"resourceArn": os.environ["DB_CLUSTER_ARN"],
                       "secretArn": os.environ["DB_FEEDBACK_SECRET_ARN"], "database": "job_agent"}
-        inserted = client.execute_statement(**connection, sql=INSERT_FEEDBACK_SQL, parameters=[
+        namespace = feedback_namespace(event, client, connection["secretArn"], data["profile"], "DECIDE")
+        account_enabled = os.environ.get("ACCOUNT_FOUNDATION_ENABLED") == "true"
+        parameters = [
             request, parameter("profile", data["profile"]),
             parameter("vacancy", data["vacancyId"]), parameter("context_hash", data["context"]["hash"]),
-            parameter("owner", owner_subject(event)),
-            parameter("decision", data["decision"]), parameter("reason", data["reason"])])
-        found = client.execute_statement(**connection, sql=READ_FEEDBACK_SQL, parameters=[request, parameter("owner", owner_subject(event))])
+            parameter("owner", namespace),
+            parameter("decision", data["decision"]), parameter("reason", data["reason"])]
+        if account_enabled:
+            parameters += [parameter("issuer", session_context(event)["issuer"]),
+                           parameter("subject", owner_subject(event))]
+        inserted = client.execute_statement(**connection,
+            sql=INSERT_FEEDBACK_ACCOUNT_SQL if account_enabled else INSERT_FEEDBACK_SQL,
+            parameters=parameters)
+        found = client.execute_statement(**connection, sql=READ_FEEDBACK_SQL, parameters=[request, parameter("owner", namespace)])
         records = found.get("records", [])
         if len(records) != 1:
             return response(409, {"error": "The displayed vacancy or profile context changed, or the request is unavailable; reload before a new decision"})
@@ -1456,6 +1494,8 @@ def write_feedback(event, client):
         return response(201 if inserted.get("numberOfRecordsUpdated") == 1 else 200,
                         {"feedbackId": values[0], "decision": values[4], "reason": values[5],
                          "evaluationId": values[6], "reviewed": True, "context": data["context"]})
+    except PermissionError:
+        return response(403, {"error": "Owner account or profile grant unavailable"})
     except Exception:  # Do not log tokens, SQL, vacancy data or database diagnostics.
         return response(503, {"error": "Decision could not be confirmed; retry the same request"})
 

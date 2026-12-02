@@ -56,6 +56,16 @@ variable "enable_vacancy_feedback" {
   }
 }
 
+variable "enable_account_foundation" {
+  description = "Activate owner account/grant checks only after V34, verified owner bootstrap and narrow function grants."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.enable_account_foundation || (var.enable_vacancy_page && var.enable_vacancy_feedback)
+    error_message = "Account checks require the protected vacancy page and feedback route."
+  }
+}
+
 variable "page_feedback_secret_arn" {
   description = "Existing Secrets Manager secret for the INSERT-only feedback database role; values stay outside Terraform."
   type        = string

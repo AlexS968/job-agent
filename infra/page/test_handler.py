@@ -58,6 +58,91 @@ class PageTest(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
 
+    def test_account_activation_preserves_owner_namespace_and_rejects_other_actor(self):
+        class AccountDataApi(FakeDataApi):
+            actor_result = "synthetic-owner"
+
+            def execute_statement(self, **kwargs):
+                self.calls.append(kwargs)
+                if kwargs["sql"] == page.ACCOUNT_ACTOR_SQL:
+                    return {"records": [[{"stringValue": self.actor_result}]]}
+                return {"records": self.records}
+
+        with patch.dict(os.environ, {"ACCOUNT_FOUNDATION_ENABLED": "true"}):
+            db = AccountDataApi([row()])
+            payload = json.loads(page.read_page(event(), db)["body"])
+            self.assertEqual("synthetic-owner", next(p["value"]["stringValue"]
+                             for p in db.calls[1]["parameters"] if p["name"] == "owner"))
+            self.assertEqual(10, payload["items"][0]["vacancyId"])
+            self.assertEqual("https://synthetic-issuer.test", next(p["value"]["stringValue"]
+                             for p in db.calls[0]["parameters"] if p["name"] == "issuer"))
+            self.assertEqual("BROWSE", next(p["value"]["stringValue"]
+                             for p in db.calls[0]["parameters"] if p["name"] == "capability"))
+            db.actor_result = "acct_tester"
+            self.assertEqual(403, page.read_page(event(), db)["statusCode"])
+            self.assertEqual(page.ACCOUNT_ACTOR_SQL, db.calls[-1]["sql"])
+
+    def test_account_activation_requires_verified_cookie_context(self):
+        with patch.dict(os.environ, {"ACCOUNT_FOUNDATION_ENABLED": "true"}):
+            db = FakeDataApi()
+            self.assertEqual(403, page.read_page(event(owner=False), db)["statusCode"])
+            self.assertFalse(db.calls)
+
+    def test_account_activation_replays_pending_browser_request_unchanged(self):
+        request = self.feedback_event(decision="NEED_MORE_INFO", reason="SALARY_UNKNOWN")
+        request_id = json.loads(request["body"])["requestId"]
+        record = [{"longValue": 3}, {"longValue": 10}, {"stringValue": "alex-de"},
+                  {"stringValue": "a" * 64}, {"stringValue": "NEED_MORE_INFO"},
+                  {"stringValue": "SALARY_UNKNOWN"}, {"isNull": True}]
+
+        class AccountFeedbackDb:
+            calls = []
+
+            def execute_statement(self, **kwargs):
+                self.calls.append(kwargs)
+                if kwargs["sql"] == page.ACCOUNT_ACTOR_SQL:
+                    return {"records": [[{"stringValue": "synthetic-owner"}]]}
+                if kwargs["sql"] == page.INSERT_FEEDBACK_ACCOUNT_SQL:
+                    return {"numberOfRecordsUpdated": 1 if len(self.calls) == 2 else 0}
+                return {"records": [record]}
+
+        db = AccountFeedbackDb()
+        with patch.dict(os.environ, {"ACCOUNT_FOUNDATION_ENABLED": "true",
+                                  "DB_FEEDBACK_SECRET_ARN": "writer-secret-test"}):
+            self.assertEqual(201, page.write_feedback(request, db)["statusCode"])
+            self.assertEqual(200, page.write_feedback(request, db)["statusCode"])
+        inserts = [call for call in db.calls if call["sql"] == page.INSERT_FEEDBACK_ACCOUNT_SQL]
+        self.assertEqual(2, len(inserts))
+        self.assertEqual([request_id, request_id],
+                         [call["parameters"][0]["value"]["stringValue"] for call in inserts])
+        self.assertEqual(["synthetic-owner", "synthetic-owner"],
+                         [next(p["value"]["stringValue"] for p in call["parameters"]
+                               if p["name"] == "owner") for call in inserts])
+        self.assertIn("account_actor_for_cognito", page.INSERT_FEEDBACK_ACCOUNT_SQL)
+        self.assertNotIn("account_actor_for_cognito", page.INSERT_FEEDBACK_SQL)
+
+    def test_decide_check_is_repeated_inside_write_after_preliminary_lookup(self):
+        request = self.feedback_event()
+
+        class RevokedBetweenCalls:
+            calls = []
+
+            def execute_statement(self, **kwargs):
+                self.calls.append(kwargs)
+                if kwargs["sql"] == page.ACCOUNT_ACTOR_SQL:
+                    return {"records": [[{"stringValue": "synthetic-owner"}]]}
+                if kwargs["sql"] == page.INSERT_FEEDBACK_ACCOUNT_SQL:
+                    return {"numberOfRecordsUpdated": 0}  # Grant expired or revoked in SQL.
+                return {"records": []}
+
+        db = RevokedBetweenCalls()
+        with patch.dict(os.environ, {"ACCOUNT_FOUNDATION_ENABLED": "true",
+                                  "DB_FEEDBACK_SECRET_ARN": "writer-secret-test"}):
+            self.assertEqual(409, page.write_feedback(request, db)["statusCode"])
+        self.assertEqual(page.INSERT_FEEDBACK_ACCOUNT_SQL, db.calls[1]["sql"])
+        self.assertEqual("DECIDE", next(p["value"]["stringValue"] for p in db.calls[0]["parameters"]
+                                         if p["name"] == "capability"))
+
     def test_acquired_excerpt_is_plain_data_with_unverified_dates_and_bounded_response(self):
         cells = row()
         extra = ["LINKEDIN", "CURRENT", "UNKNOWN", "CANDIDATE", False, None, "Berlin", "GERMANY", "Berlin", 20,
