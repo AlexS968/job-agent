@@ -8,7 +8,21 @@ import re
 import subprocess
 import sys
 import time
+import types
 import unittest
+
+# SQL tests use Docker/PostgreSQL, not the AWS SDK. Keep them runnable with the
+# system Python when optional operator dependencies are absent.
+try:
+    import boto3
+    from botocore.exceptions import ClientError
+except ModuleNotFoundError:
+    sys.modules.setdefault("boto3", types.SimpleNamespace())
+    botocore = types.ModuleType("botocore")
+    exceptions = types.ModuleType("botocore.exceptions")
+    exceptions.ClientError = type("ClientError", (Exception,), {})
+    sys.modules.setdefault("botocore", botocore)
+    sys.modules.setdefault("botocore.exceptions", exceptions)
 
 # Match the helper imports used by standalone scripts and the other page tests.
 # Reuse cached canonical modules rather than replacing another test's dependencies.
@@ -157,6 +171,214 @@ class SqlIntegrationTest(unittest.TestCase):
         if result.returncode:
             raise AssertionError(result.stderr[:1000])
         return result.stdout.strip().splitlines()
+
+    def test_account_feedback_insert_sql_enforces_current_decide_grant(self):
+        self.sql("""
+TRUNCATE vacancies,source_items,employers,evaluation_profiles RESTART IDENTITY CASCADE;
+INSERT INTO employers(source_namespace,external_id,name)
+ VALUES('synthetic','account-feedback','Synthetic employer');
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(1101,1,'himalayas','1101','Java Engineer',repeat('a',64));
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(1101,'himalayas','1101','himalayas','1101',
+ 'https://example.test/job/1101',now(),'{}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1101,1101);
+INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash)
+ VALUES('alex-de','v1',repeat('d',64));
+SELECT bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','synthetic-owner');
+""")
+
+        def submit(request_id, owner="synthetic-owner"):
+            expected = page.review_context_sql("1101")
+            sql = page.INSERT_FEEDBACK_ACCOUNT_SQL.replace(
+                ":context_hash", "(SELECT context_hash FROM (" + expected + ") expected)")
+            values = {"request": f"'{request_id}'", "profile": "'alex-de'", "vacancy": "1101",
+                      "decision": "'INTERESTED'", "reason": "NULL", "owner": f"'{owner}'",
+                      "issuer": "'https://cognito-idp.us-east-1.amazonaws.com/synthetic'",
+                      "subject": "'synthetic-owner'"}
+            for name in sorted(values, key=len, reverse=True):
+                sql = sql.replace(":" + name, values[name])
+            self.sql(sql)
+            return self.sql("SELECT count(*) FROM review_feedback;")[0]
+
+        first = str(uuid.uuid4())
+        self.assertEqual("1", submit(first))
+        self.assertEqual("1", submit(first))  # Exact request replay is still idempotent.
+        self.sql("UPDATE account_profile_grants SET expires_at=now()-interval '1 second';")
+        self.assertEqual("1", submit(str(uuid.uuid4())))
+        self.sql("UPDATE account_profile_grants SET expires_at=now()+interval '1 day', revoked_at=now();")
+        self.assertEqual("1", submit(str(uuid.uuid4())))
+        self.sql("UPDATE account_profile_grants SET revoked_at=NULL, can_decide=false;")
+        self.assertEqual("1", submit(str(uuid.uuid4())))
+        self.sql("UPDATE account_profile_grants SET can_decide=true;")
+        self.assertEqual("1", submit(str(uuid.uuid4()), owner="acct_wrong"))
+        self.sql("UPDATE account_profile_grants SET can_decide=true, expires_at=NULL, revoked_at=NULL "
+                 "WHERE account_id=(SELECT id FROM agent_accounts WHERE role='OWNER');")
+
+    def test_account_function_effective_privileges_before_and_after_operator_grant(self):
+        self.sql("""
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='job_agent_app') THEN CREATE ROLE job_agent_app; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='job_agent_feedback_writer') THEN CREATE ROLE job_agent_feedback_writer; END IF;
+END $$;
+GRANT USAGE ON SCHEMA public TO job_agent_app,job_agent_page_reader,job_agent_feedback_writer;
+""")
+        roles = ("job_agent_app", "job_agent_page_reader", "job_agent_feedback_writer")
+        for signature in ("bootstrap_owner_account(text,text)",
+                          "account_actor_for_telegram(text,bigint,bigint,text,text)"):
+            for role in roles:
+                self.assertEqual("false", self.sql(
+                    f"SELECT has_function_privilege('{role}','public.{signature}','EXECUTE')::text;")[0])
+            self.assertEqual("0", self.sql("SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL "
+                "aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl "
+                f"WHERE p.oid='public.{signature}'::regprocedure AND acl.grantee=0;")[0])
+        for role in roles:
+            self.assertEqual("false", self.sql(
+                "SELECT has_function_privilege('" + role + "',"
+                "'public.account_actor_for_cognito(text,text,text,text)','EXECUTE')::text;")[0])
+        with self.assertRaisesRegex(AssertionError, "permission denied"):
+            self.sql("SET ROLE job_agent_page_reader; SELECT * FROM account_actor_for_cognito('', '', '', '');")
+        self.sql("GRANT EXECUTE ON FUNCTION account_actor_for_cognito(text,text,text,text) "
+                 "TO job_agent_page_reader,job_agent_feedback_writer;")
+        for role in roles[1:]:
+            self.assertEqual("true", self.sql(
+                "SELECT has_function_privilege('" + role + "',"
+                "'public.account_actor_for_cognito(text,text,text,text)','EXECUTE')::text;")[0])
+            self.assertEqual([], self.sql("SET ROLE " + role + "; SELECT * FROM "
+                "account_actor_for_cognito('', '', '', '');"))
+        self.assertEqual("false", self.sql("SELECT has_function_privilege('job_agent_app',"
+            "'public.account_actor_for_cognito(text,text,text,text)','EXECUTE')::text;")[0])
+
+    def test_account_foundation_bootstrap_grant_expiry_and_owner_report_isolation(self):
+        script = """
+BEGIN;
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='job_agent_page_reader') THEN
+  CREATE ROLE job_agent_page_reader;
+ END IF;
+END $$;
+GRANT EXECUTE ON FUNCTION account_actor_for_cognito(text,text,text,text) TO job_agent_page_reader;
+SELECT bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','synthetic-owner');
+SELECT bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','synthetic-owner');
+INSERT INTO agent_accounts(role,feedback_namespace) VALUES('TESTER','acct_tester');
+INSERT INTO account_external_identities(account_id,provider,issuer,telegram_user_id,private_chat_id)
+ SELECT id,'TELEGRAM','synthetic-bot',5000000000,5000000001
+ FROM agent_accounts WHERE feedback_namespace='acct_tester';
+INSERT INTO account_profile_grants(account_id,profile_id,can_browse,can_decide,expires_at)
+ SELECT id,'alex-de',true,true,now()-interval '1 second'
+ FROM agent_accounts WHERE feedback_namespace='acct_tester';
+SELECT count(*) FROM account_actor_for_telegram('synthetic-bot',5000000000,5000000001,'alex-de','DECIDE');
+UPDATE account_profile_grants SET expires_at=now()+interval '1 day'
+ WHERE account_id=(SELECT id FROM agent_accounts WHERE feedback_namespace='acct_tester');
+SELECT feedback_namespace FROM account_actor_for_telegram('synthetic-bot',5000000000,5000000001,'alex-de','DECIDE');
+SELECT count(*) FROM account_actor_for_telegram('synthetic-bot',5000000000,5000000002,'alex-de','DECIDE');
+UPDATE account_profile_grants SET revoked_at=now()
+ WHERE account_id=(SELECT id FROM agent_accounts WHERE feedback_namespace='acct_tester');
+SELECT count(*) FROM account_actor_for_telegram('synthetic-bot',5000000000,5000000001,'alex-de','DECIDE');
+SET ROLE job_agent_page_reader;
+SELECT feedback_namespace FROM account_actor_for_cognito(
+ 'https://cognito-idp.us-east-1.amazonaws.com/synthetic','synthetic-owner','alex-at','BROWSE');
+RESET ROLE;
+SELECT count(*) FROM (VALUES ('synthetic-owner'::text,'review-v1'::text),
+ ('acct_tester','review-v1')) f(owner_subject,context_version)
+ WHERE """ + page.feedback_owner_sql('f') + """;
+ROLLBACK;
+"""
+        results = self.sql(script)
+        self.assertEqual(["0", "acct_tester", "0", "0", "synthetic-owner", "1"], results[-6:])
+        self.assertIn(page.feedback_owner_sql('f'), page.QUALITY_SQL)
+
+    def test_account_identity_rejects_null_shapes_duplicates_mutation_and_wrong_bootstrap(self):
+        script = """
+BEGIN;
+SELECT bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','synthetic-owner');
+INSERT INTO agent_accounts(role,feedback_namespace) VALUES('TESTER','acct_negative');
+DO $$
+DECLARE aid uuid;
+BEGIN
+ SELECT id INTO aid FROM agent_accounts WHERE feedback_namespace='acct_negative';
+ BEGIN
+  INSERT INTO account_external_identities(account_id,provider,issuer,subject)
+  VALUES(aid,'COGNITO','synthetic',NULL);
+  RAISE EXCEPTION 'NULL Cognito subject accepted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO account_external_identities(account_id,provider,issuer,telegram_user_id,private_chat_id)
+  VALUES(aid,'TELEGRAM','bot',NULL,4);
+  RAISE EXCEPTION 'NULL Telegram user accepted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO account_external_identities(account_id,provider,issuer,telegram_user_id,private_chat_id)
+  VALUES(aid,'TELEGRAM','bot',4,NULL);
+  RAISE EXCEPTION 'NULL private chat accepted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO account_external_identities(account_id,provider,issuer,subject,telegram_user_id,private_chat_id)
+  VALUES(aid,'TELEGRAM','bot','wrong',4,4);
+  RAISE EXCEPTION 'Telegram subject accepted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ INSERT INTO account_external_identities(account_id,provider,issuer,telegram_user_id,private_chat_id)
+ VALUES(aid,'TELEGRAM','bot',5000000000,5000000001);
+ BEGIN
+  INSERT INTO account_external_identities(account_id,provider,issuer,telegram_user_id,private_chat_id)
+  VALUES(aid,'TELEGRAM','bot',5000000000,5000000002);
+  RAISE EXCEPTION 'Duplicate Telegram user accepted';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN
+  UPDATE account_external_identities SET private_chat_id=5000000002 WHERE account_id=aid;
+  RAISE SQLSTATE 'P1234' USING MESSAGE = 'External identity mutation accepted';
+ EXCEPTION WHEN raise_exception THEN NULL; END;
+ BEGIN
+  UPDATE agent_accounts SET feedback_namespace='acct_changed' WHERE id=aid;
+  RAISE SQLSTATE 'P1234' USING MESSAGE = 'Account namespace mutation accepted';
+ EXCEPTION WHEN raise_exception THEN NULL; END;
+ BEGIN
+  PERFORM bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','other-owner');
+  RAISE SQLSTATE 'P1234' USING MESSAGE = 'Owner bootstrap mismatch accepted';
+ EXCEPTION WHEN raise_exception THEN NULL; END;
+END $$;
+SELECT count(*) FROM account_external_identities WHERE provider='TELEGRAM';
+ROLLBACK;
+"""
+        self.assertEqual("1", self.sql(script)[-1])
+
+    def test_account_tables_revoke_inherited_batch_defaults_and_runtime_access(self):
+        migration = (ROOT / "src/main/resources/db/migration/V34__account_foundation.sql").read_text()
+        script = """
+BEGIN;
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='job_agent_app') THEN CREATE ROLE job_agent_app; END IF;
+ IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader; END IF;
+ IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='job_agent_feedback_writer') THEN CREATE ROLE job_agent_feedback_writer; END IF;
+END $$;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO job_agent_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE,SELECT,UPDATE ON SEQUENCES TO job_agent_app;
+CREATE TABLE public.account_default_probe(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY);
+SELECT has_table_privilege('job_agent_app','public.account_default_probe','SELECT')::text;
+SELECT has_sequence_privilege('job_agent_app','public.account_default_probe_id_seq','USAGE')::text;
+DROP TABLE public.account_default_probe;
+DROP FUNCTION public.bootstrap_owner_account(text,text);
+DROP FUNCTION public.account_actor_for_cognito(text,text,text,text);
+DROP FUNCTION public.account_actor_for_telegram(text,bigint,bigint,text,text);
+DROP TABLE public.account_profile_grants,public.account_external_identities,public.agent_accounts CASCADE;
+DROP FUNCTION public.prevent_account_identity_change();
+""" + migration + """
+SELECT (NOT has_table_privilege('job_agent_app','public.agent_accounts','SELECT')
+ AND NOT has_table_privilege('job_agent_app','public.account_external_identities','INSERT')
+ AND NOT has_table_privilege('job_agent_page_reader','public.agent_accounts','SELECT')
+ AND NOT has_table_privilege('job_agent_feedback_writer','public.account_profile_grants','SELECT')
+ AND NOT EXISTS (SELECT 1 FROM pg_class c CROSS JOIN LATERAL
+   aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl
+   WHERE c.oid='public.agent_accounts'::regclass AND acl.grantee=0)
+ AND NOT has_sequence_privilege('job_agent_app','public.account_external_identities_id_seq','USAGE')
+ AND NOT EXISTS (SELECT 1 FROM pg_class c CROSS JOIN LATERAL
+   aclexplode(coalesce(c.relacl,acldefault('S',c.relowner))) acl
+   WHERE c.oid='public.account_external_identities_id_seq'::regclass AND acl.grantee=0))::text;
+ROLLBACK;
+"""
+        self.assertEqual(["true", "true", "true"], self.sql(script)[-3:])
 
     def test_unified_list_uses_exact_input_identity_and_matching_source_status_counts(self):
         fixture = """
