@@ -387,18 +387,27 @@ ROLLBACK;
                 raise AssertionError(safe_error(result.stderr))
             return result.stdout.strip()
 
+        # Roles are cluster-wide, even when the migration uses a separate database.
+        existing_roles = set(docker(
+            "psql", "-X", "-q", "-A", "-t", "-U", "postgres", "-d", "postgres",
+            input_text="SELECT rolname FROM pg_roles WHERE rolname IN "
+                       "('job_agent_app','job_agent_page_reader','job_agent_feedback_writer');"
+        ).splitlines())
+        created_roles = tuple(role for role in roles if role not in existing_roles)
+
+        # Preserve roles owned by other tests; remove only this test's new roles.
         # Cleanup is registered before any committed database/role mutation.
         def cleanup():
             subprocess.run(["docker", "exec", self.container, "dropdb", "--if-exists", "-U",
                             "postgres", database], capture_output=True, timeout=30)
             subprocess.run(["docker", "exec", "-i", self.container, "psql", "-X", "-q",
                             "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres"],
-                           input="; ".join(f"DROP ROLE IF EXISTS {role}" for role in roles) + ";",
+                           input="; ".join(f"DROP ROLE IF EXISTS {role}" for role in created_roles) + ";",
                            text=True, capture_output=True, timeout=30)
 
         self.addCleanup(cleanup)
         docker("createdb", "-U", "postgres", database)
-        setup = ";\n".join(f"CREATE ROLE {role}" for role in roles) + ";\n"
+        setup = ";\n".join(f"CREATE ROLE {role}" for role in created_roles) + ";\n"
         for role in roles:
             setup += (f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO {role};\n"
                       f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO {role};\n"
