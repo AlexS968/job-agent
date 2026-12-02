@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 import types
 import unittest
@@ -171,6 +172,565 @@ class SqlIntegrationTest(unittest.TestCase):
         if result.returncode:
             raise AssertionError(result.stderr[:1000])
         return result.stdout.strip().splitlines()
+
+    def test_telegram_core_crypto_tester_idempotency_and_grant_limits(self):
+        rows = self.sql("""
+BEGIN;
+SELECT length(replace(gen_random_uuid()::text,'-','')),
+       encode(sha256(convert_to('test','UTF8')),'hex');
+SELECT outcome,feedback_namespace FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000101', statement_timestamp() + interval '1 day');
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000101',
+ (SELECT expires_at FROM public.account_profile_grants g JOIN public.agent_accounts a
+  ON a.id=g.account_id WHERE a.role='TESTER' LIMIT 1));
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000102', statement_timestamp() + interval '1 day');
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000101', statement_timestamp() + interval '2 days');
+DO $$ BEGIN
+  BEGIN
+    UPDATE public.account_profile_grants SET expires_at=NULL
+    WHERE account_id=(SELECT id FROM public.agent_accounts WHERE role='TESTER');
+    RAISE EXCEPTION 'expected rejection';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM='expected rejection' THEN RAISE; END IF;
+  END;
+  BEGIN
+    UPDATE public.account_profile_grants SET expires_at=(SELECT created_at + interval '32 days'
+    FROM public.agent_accounts WHERE role='TESTER')
+    WHERE account_id=(SELECT id FROM public.agent_accounts WHERE role='TESTER');
+    RAISE EXCEPTION 'expected rejection';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM='expected rejection' THEN RAISE; END IF;
+  END;
+END $$;
+ROLLBACK;
+""")
+        self.assertEqual("32|9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", rows[0])
+        self.assertRegex(rows[1], r"^OK\|acct_[0-9a-f]{32}$")
+        self.assertEqual(["REPLAY", "LIMIT_REACHED", "CONFLICT"], rows[2:5])
+
+    def test_telegram_tester_invalid_expiry_creates_no_account(self):
+        rows = self.sql("""
+BEGIN;
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000151',statement_timestamp()-interval '1 second');
+SELECT count(*) FROM public.agent_accounts WHERE role='TESTER';
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000152',statement_timestamp()+interval '31 days 1 second');
+SELECT count(*) FROM public.agent_accounts WHERE role='TESTER';
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000153',NULL);
+SELECT count(*) FROM public.agent_accounts WHERE role='TESTER';
+SELECT count(*) FROM public.telegram_tester_requests;
+ROLLBACK;
+""")
+        self.assertEqual(["EXPIRED", "0", "EXPIRED", "0", "MISMATCH", "0", "0"], rows)
+
+    def test_telegram_capture_uses_stored_purpose_and_account_contract(self):
+        rows = self.sql("""
+BEGIN;
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-owner')::text;
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',798,sha256(convert_to('purpose-token','UTF8')));
+UPDATE public.telegram_account_links SET purpose='TESTER_CONNECT';
+SELECT outcome FROM public.telegram_capture_link('123',
+ sha256(convert_to('purpose-token','UTF8')),798,798);
+SELECT state,candidate_telegram_user_id IS NULL FROM public.telegram_account_links;
+SELECT count(*) FROM public.telegram_link_audit WHERE event_type='LINK_CAPTURE';
+ROLLBACK;
+""")
+        self.assertRegex(rows[0], r"^[0-9a-f-]{36}$")
+        self.assertEqual(["OK", "MISMATCH", "ISSUED|t", "0"], rows[1:])
+
+    def test_telegram_link_capture_confirm_revoke_and_status(self):
+        rows = self.sql("""
+BEGIN;
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-owner')::text;
+SELECT outcome,link_id::text FROM public.telegram_issue_link(
+ (SELECT id FROM public.agent_accounts WHERE role='OWNER'), '123', 'OWNER_CONNECT', 456,
+ sha256(convert_to('synthetic-token','UTF8')));
+SELECT outcome FROM public.telegram_capture_link('123',
+ sha256(convert_to('synthetic-token','UTF8')),457,457);
+SELECT count(*) FROM public.telegram_link_audit WHERE event_type='LINK_CAPTURE';
+CREATE TEMP TABLE first_code AS SELECT * FROM public.telegram_capture_link('123',
+ sha256(convert_to('synthetic-token','UTF8')),456,456);
+SELECT outcome,length(confirmation_code) FROM first_code;
+SELECT connection_state FROM public.telegram_connection_status('123',456,456);
+SELECT outcome,confirmation_code IS NULL FROM public.telegram_capture_link('123',
+ sha256(convert_to('synthetic-token','UTF8')),456,456);
+SELECT public.telegram_confirm_link((SELECT id FROM public.telegram_account_links LIMIT 1),
+ '123','OWNER_CONNECT',457,'bad');
+SELECT wrong_attempts FROM public.telegram_account_links;
+SELECT public.telegram_confirm_link((SELECT id FROM public.telegram_account_links LIMIT 1),
+ '123','OWNER_CONNECT',456,'bad');
+SELECT wrong_attempts FROM public.telegram_account_links;
+SELECT public.telegram_confirm_link((SELECT id FROM public.telegram_account_links LIMIT 1),
+ '123','OWNER_CONNECT',456, 'bad') FROM generate_series(1,4);
+SELECT state,wrong_attempts,code_verifier IS NULL FROM public.telegram_account_links;
+SELECT public.telegram_confirm_link((SELECT id FROM public.telegram_account_links LIMIT 1),
+ '123','OWNER_CONNECT',456,(SELECT confirmation_code FROM first_code));
+SELECT public.telegram_cancel_link((SELECT id FROM public.telegram_account_links LIMIT 1));
+ROLLBACK;
+""")
+        self.assertRegex(rows[0], r"^[0-9a-f-]{36}$")
+        self.assertRegex(rows[1], r"^OK\|[0-9a-f-]{36}$")
+        self.assertEqual(["MISMATCH", "0", "OK|64", "PENDING_CONFIRMATION",
+                          "ALREADY_CAPTURED|t", "MISMATCH", "0", "WRONG_CODE", "1"], rows[2:11])
+        self.assertEqual(["WRONG_CODE", "WRONG_CODE", "WRONG_CODE", "LOCKED"], rows[11:15])
+        self.assertEqual("LOCKED|5|t", rows[15])
+        self.assertEqual("LOCKED", rows[16])
+        self.assertEqual("LOCKED", rows[17])
+
+    def test_telegram_confirmation_identity_revocation_and_expiry(self):
+        rows = self.sql("""
+BEGIN;
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-owner')::text;
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',456,sha256(convert_to('synthetic-token-2','UTF8')));
+CREATE TEMP TABLE captured_code AS SELECT confirmation_code FROM public.telegram_capture_link(
+ '123',sha256(convert_to('synthetic-token-2','UTF8')),456,456);
+SELECT public.telegram_confirm_link((SELECT id FROM public.telegram_account_links LIMIT 1),
+ '123','OWNER_CONNECT',456,(SELECT confirmation_code FROM captured_code));
+SELECT connection_state FROM public.telegram_connection_status('123',456,456);
+SELECT public.telegram_disconnect_owner((SELECT id FROM public.agent_accounts WHERE role='OWNER'));
+SELECT count(*) FROM public.account_actor_for_cognito(
+ 'https://cognito-idp.us-east-1.amazonaws.com/synthetic','synthetic-owner','alex-de','DECIDE');
+SELECT count(*) FROM public.telegram_connection_status('123',456,456);
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',456,sha256(convert_to('synthetic-token-3','UTF8')));
+ROLLBACK;
+""")
+        self.assertEqual(["OK", "OK", "ACTIVE", "OK", "1", "0", "IDENTITY_REVOKED"], rows[1:])
+
+    def test_telegram_confirmed_tester_revocation_removes_runtime_authorization(self):
+        rows = self.sql("""
+BEGIN;
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000171',statement_timestamp()+interval '1 day');
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='TESTER'),
+ '123','TESTER_CONNECT',799,sha256(convert_to('tester-confirmed','UTF8')));
+CREATE TEMP TABLE tester_confirm_code AS SELECT * FROM public.telegram_capture_link(
+ '123',sha256(convert_to('tester-confirmed','UTF8')),799,799);
+SELECT outcome FROM tester_confirm_code;
+SELECT public.telegram_confirm_link((SELECT link_id FROM tester_confirm_code),
+ '123','TESTER_CONNECT',799,(SELECT confirmation_code FROM tester_confirm_code));
+SELECT count(*) FROM public.account_actor_for_telegram('123',799,799,'alex-de','BROWSE');
+SELECT count(*) FROM public.account_actor_for_telegram('123',799,799,'alex-at','DECIDE');
+SELECT public.telegram_revoke_tester((SELECT id FROM public.agent_accounts WHERE role='TESTER'));
+SELECT count(*) FROM public.account_actor_for_telegram('123',799,799,'alex-de','BROWSE');
+SELECT count(*) FROM public.account_actor_for_telegram('123',799,799,'alex-at','DECIDE');
+SELECT state FROM public.account_external_identities WHERE provider='TELEGRAM';
+SELECT count(*) FROM public.account_profile_grants WHERE revoked_at IS NOT NULL;
+SELECT state FROM public.agent_accounts WHERE role='TESTER';
+ROLLBACK;
+""")
+        self.assertEqual(["OK", "OK", "OK", "OK", "1", "1", "OK", "0", "0",
+                          "REVOKED", "2", "SUSPENDED"], rows)
+
+    def test_telegram_acl_and_runtime_role(self):
+        rows = self.sql("""
+BEGIN;
+CREATE ROLE telegram_worker_test;
+GRANT USAGE ON SCHEMA public TO telegram_worker_test;
+SELECT has_function_privilege('telegram_worker_test',
+ 'public.telegram_capture_link(text,bytea,bigint,bigint)','EXECUTE'),
+ EXISTS (SELECT 1 FROM pg_proc p
+  CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+  WHERE p.oid='public.telegram_create_tester(uuid,timestamptz)'::regprocedure
+   AND acl.grantee=0 AND acl.privilege_type='EXECUTE'),
+ has_table_privilege('telegram_worker_test','public.telegram_account_links','SELECT');
+SELECT count(*),
+ count(*) FILTER (WHERE has_function_privilege('telegram_worker_test',p.oid,'EXECUTE')),
+ count(*) FILTER (WHERE EXISTS
+  (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+   WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE'))
+FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+WHERE n.nspname='public' AND p.proname IN
+ ('check_tester_grant_expiry','telegram_create_tester','telegram_expire_link',
+  'telegram_issue_link','telegram_confirm_link','telegram_cancel_link',
+  'telegram_cancel_open_link','telegram_disconnect_owner','telegram_revoke_tester',
+  'telegram_inspect_link');
+GRANT EXECUTE ON FUNCTION public.telegram_capture_link(text,bytea,bigint,bigint),
+ public.telegram_connection_status(text,bigint,bigint) TO telegram_worker_test;
+SET LOCAL ROLE telegram_worker_test;
+SELECT outcome FROM public.telegram_capture_link('123',sha256(convert_to('unknown','UTF8')),456,456);
+SELECT count(*) FROM public.telegram_connection_status('123',456,456);
+DO $$ BEGIN
+  BEGIN PERFORM public.telegram_create_tester(gen_random_uuid(),statement_timestamp()+interval '1 day');
+    RAISE EXCEPTION 'unexpected access';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN PERFORM 1 FROM public.telegram_account_links;
+    RAISE EXCEPTION 'unexpected access';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+ROLLBACK;
+""")
+        self.assertEqual("f|f|f", rows[0])
+        self.assertEqual("10|0|0", rows[1])
+        self.assertEqual("NOT_FOUND", rows[2])
+        self.assertEqual("0", rows[3])
+
+    def test_telegram_inherited_defaults_are_revoked_at_migration(self):
+        database = f"telegram_acl_{__import__('os').getpid()}"
+        roles = ("job_agent_app", "job_agent_page_reader", "job_agent_feedback_writer")
+
+        def docker(*args, input_text=None):
+            result = subprocess.run(["docker", "exec", "-i", self.container, *args],
+                                    input=input_text, text=True, capture_output=True, timeout=30)
+            if result.returncode:
+                raise AssertionError(safe_error(result.stderr))
+            return result.stdout.strip()
+
+        # Cleanup is registered before any committed database/role mutation.
+        def cleanup():
+            subprocess.run(["docker", "exec", self.container, "dropdb", "--if-exists", "-U",
+                            "postgres", database], capture_output=True, timeout=30)
+            subprocess.run(["docker", "exec", "-i", self.container, "psql", "-X", "-q",
+                            "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres"],
+                           input="; ".join(f"DROP ROLE IF EXISTS {role}" for role in roles) + ";",
+                           text=True, capture_output=True, timeout=30)
+
+        self.addCleanup(cleanup)
+        docker("createdb", "-U", "postgres", database)
+        setup = ";\n".join(f"CREATE ROLE {role}" for role in roles) + ";\n"
+        for role in roles:
+            setup += (f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO {role};\n"
+                      f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO {role};\n"
+                      f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO {role};\n")
+        docker("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database,
+               input_text=setup)
+        for version in (34, 35):
+            migration = next((ROOT / "src/main/resources/db/migration").glob(f"V{version}__*.sql"))
+            docker("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database,
+                   input_text=migration.read_text())
+        query = """
+SELECT r.rolname,
+ has_table_privilege(r.rolname,'public.telegram_account_links','SELECT'),
+ has_sequence_privilege(r.rolname,'public.telegram_link_audit_id_seq','USAGE'),
+ has_function_privilege(r.rolname,
+  'public.telegram_capture_link(text,bytea,bigint,bigint)','EXECUTE'),
+ has_function_privilege(r.rolname,'public.telegram_create_tester(uuid,timestamptz)','EXECUTE')
+FROM pg_roles r WHERE r.rolname IN
+ ('job_agent_app','job_agent_page_reader','job_agent_feedback_writer')
+ORDER BY r.rolname;
+"""
+        output = docker("psql", "-X", "-q", "-A", "-t", "-F", "|", "-v", "ON_ERROR_STOP=1",
+                        "-U", "postgres", "-d", database, input_text=query)
+        self.assertEqual([f"{role}|f|f|f|f" for role in sorted(roles)], output.splitlines())
+
+    def test_telegram_deadlines_constraints_and_tester_revocation(self):
+        rows = self.sql("""
+BEGIN;
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000201',statement_timestamp()+interval '1 day');
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='TESTER'),
+ '123','TESTER_CONNECT',789,sha256(convert_to('deadline-token','UTF8')));
+UPDATE public.telegram_account_links SET issued_at=statement_timestamp()-interval '16 minutes',
+ capture_deadline=statement_timestamp()-interval '1 minute' WHERE expected_telegram_user_id=789;
+SELECT outcome FROM public.telegram_capture_link('123',
+ sha256(convert_to('deadline-token','UTF8')),789,789);
+SELECT state,code_verifier IS NULL FROM public.telegram_account_links;
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='TESTER'),
+ '123','TESTER_CONNECT',789,sha256(convert_to('deadline-token-2','UTF8')));
+CREATE TEMP TABLE tester_code AS SELECT confirmation_code FROM public.telegram_capture_link(
+ '123',sha256(convert_to('deadline-token-2','UTF8')),789,789);
+UPDATE public.telegram_account_links SET captured_at=statement_timestamp()-interval '31 minutes',
+ confirmation_deadline=statement_timestamp()-interval '1 minute'
+ WHERE state='CAPTURED';
+SELECT public.telegram_confirm_link((SELECT id FROM public.telegram_account_links WHERE state='CAPTURED'),
+ '123','TESTER_CONNECT',789,(SELECT confirmation_code FROM tester_code));
+SELECT state,wrong_attempts,code_verifier IS NULL FROM public.telegram_account_links
+ WHERE expected_telegram_user_id=789 ORDER BY issued_at DESC LIMIT 1;
+SELECT public.telegram_revoke_tester((SELECT id FROM public.agent_accounts WHERE role='TESTER'));
+SELECT count(*) FROM public.account_actor_for_telegram('123',789,789,'alex-de','BROWSE');
+SELECT count(*) FROM public.telegram_connection_status('123',789,789);
+ROLLBACK;
+""")
+        self.assertEqual(["OK", "OK", "EXPIRED", "EXPIRED|t", "OK", "EXPIRED",
+                          "EXPIRED|0|t", "OK", "0", "0"], rows)
+
+    def test_telegram_status_distinguishes_expired_from_revoked_grants(self):
+        rows = self.sql("""
+BEGIN;
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000251',statement_timestamp()+interval '1 day');
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='TESTER'),
+ '123','TESTER_CONNECT',791,sha256(convert_to('status-token','UTF8')));
+CREATE TEMP TABLE status_code AS SELECT confirmation_code FROM public.telegram_capture_link(
+ '123',sha256(convert_to('status-token','UTF8')),791,791);
+SELECT connection_state FROM public.telegram_connection_status('123',791,791);
+SELECT public.telegram_confirm_link((SELECT id FROM public.telegram_account_links),
+ '123','TESTER_CONNECT',791,(SELECT confirmation_code FROM status_code));
+SELECT connection_state FROM public.telegram_connection_status('123',791,791);
+UPDATE public.account_profile_grants SET expires_at=statement_timestamp()-interval '1 second'
+ WHERE account_id=(SELECT id FROM public.agent_accounts WHERE role='TESTER');
+SELECT connection_state FROM public.telegram_connection_status('123',791,791);
+UPDATE public.account_profile_grants SET revoked_at=statement_timestamp()
+ WHERE account_id=(SELECT id FROM public.agent_accounts WHERE role='TESTER');
+SELECT count(*) FROM public.telegram_connection_status('123',791,791);
+SELECT public.telegram_revoke_tester((SELECT id FROM public.agent_accounts WHERE role='TESTER'));
+SELECT count(*) FROM public.telegram_connection_status('123',791,791);
+ROLLBACK;
+""")
+        self.assertEqual(["OK", "OK", "PENDING_CONFIRMATION", "OK", "ACTIVE",
+                          "GRANTS_EXPIRED", "0", "OK", "0"], rows)
+
+    def test_telegram_status_prioritizes_active_identity_over_pending_other_account(self):
+        rows = self.sql("""
+BEGIN;
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-owner')::text;
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000271',statement_timestamp()+interval '1 day');
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='TESTER'),
+ '123','TESTER_CONNECT',792,sha256(convert_to('precedence-tester','UTF8')));
+CREATE TEMP TABLE precedence_code AS SELECT * FROM public.telegram_capture_link(
+ '123',sha256(convert_to('precedence-tester','UTF8')),792,792);
+SELECT public.telegram_confirm_link((SELECT link_id FROM precedence_code),
+ '123','TESTER_CONNECT',792,(SELECT confirmation_code FROM precedence_code));
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',792,sha256(convert_to('precedence-owner','UTF8')));
+-- Fixture represents a stale pending row from another account, which normal capture rejects.
+UPDATE public.telegram_account_links SET state='CAPTURED', candidate_telegram_user_id=792,
+ candidate_private_chat_id=792, captured_at=statement_timestamp(),
+ confirmation_deadline=statement_timestamp()+interval '30 minutes',
+ code_verifier=sha256(convert_to('synthetic-verifier','UTF8'))
+ WHERE purpose='OWNER_CONNECT';
+SELECT connection_state FROM public.telegram_connection_status('123',792,792);
+SELECT count(*) FROM public.telegram_connection_status('123',792,792);
+UPDATE public.account_profile_grants SET revoked_at=statement_timestamp()
+ WHERE account_id=(SELECT id FROM public.agent_accounts WHERE role='TESTER');
+SELECT count(*) FROM public.telegram_connection_status('123',792,792);
+ROLLBACK;
+""")
+        self.assertRegex(rows[0], r"^[0-9a-f-]{36}$")
+        self.assertEqual(["OK", "OK", "OK", "OK", "ACTIVE", "1", "0"], rows[1:])
+
+    def test_telegram_cancelled_link_outcome_precedes_candidate_mismatch_and_lost_id_recovery(self):
+        rows = self.sql("""
+BEGIN;
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-owner')::text;
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',793,sha256(convert_to('lost-issuance','UTF8')));
+SELECT public.telegram_cancel_open_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'));
+SELECT public.telegram_confirm_link((SELECT id FROM public.telegram_account_links),
+ '999','TESTER_CONNECT',999,'malformed');
+SELECT state,wrong_attempts,code_verifier IS NULL FROM public.telegram_account_links;
+SELECT public.telegram_cancel_open_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'));
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',793,sha256(convert_to('replacement-issuance','UTF8')));
+UPDATE public.telegram_account_links SET issued_at=statement_timestamp()-interval '16 minutes',
+ capture_deadline=statement_timestamp()-interval '1 minute' WHERE state='ISSUED';
+SELECT state FROM public.telegram_inspect_link((SELECT id FROM public.telegram_account_links
+ WHERE token_digest=sha256(convert_to('replacement-issuance','UTF8'))));
+SELECT state FROM public.telegram_account_links
+ WHERE token_digest=sha256(convert_to('replacement-issuance','UTF8'));
+ROLLBACK;
+""")
+        self.assertRegex(rows[0], r"^[0-9a-f-]{36}$")
+        self.assertEqual(["OK", "OK", "CANCELLED", "CANCELLED|0|t", "NOT_FOUND", "OK",
+                          "EXPIRED", "EXPIRED"], rows[1:])
+
+    def test_telegram_null_state_shape_and_identity_conflicts(self):
+        rows = self.sql("""
+BEGIN;
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-owner')::text;
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000301',statement_timestamp()+interval '1 day');
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',888,sha256(convert_to('identity-token','UTF8')));
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='TESTER'),
+ '123','TESTER_CONNECT',888,sha256(convert_to('identity-token-2','UTF8')));
+CREATE TEMP TABLE owner_code AS SELECT * FROM public.telegram_capture_link('123',
+ sha256(convert_to('identity-token','UTF8')),888,888);
+CREATE TEMP TABLE tester_code AS SELECT * FROM public.telegram_capture_link('123',
+ sha256(convert_to('identity-token-2','UTF8')),888,888);
+SELECT outcome FROM owner_code;
+SELECT outcome FROM tester_code;
+DO $$ BEGIN
+  BEGIN
+    UPDATE public.telegram_account_links SET code_verifier=NULL WHERE purpose='TESTER_CONNECT';
+    RAISE EXCEPTION 'expected state rejection';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.telegram_account_links SET candidate_telegram_user_id=NULL
+    WHERE purpose='TESTER_CONNECT';
+    RAISE EXCEPTION 'expected candidate rejection';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+END $$;
+SELECT state,code_verifier IS NOT NULL FROM public.telegram_account_links
+ WHERE purpose='TESTER_CONNECT';
+SELECT public.telegram_confirm_link((SELECT link_id FROM owner_code),
+ '123','OWNER_CONNECT',888,(SELECT confirmation_code FROM owner_code));
+SELECT public.telegram_confirm_link((SELECT link_id FROM tester_code),
+ '123','TESTER_CONNECT',888,(SELECT confirmation_code FROM tester_code));
+SELECT public.telegram_cancel_link((SELECT link_id FROM tester_code));
+DO $$ BEGIN
+  BEGIN
+    UPDATE public.telegram_account_links SET candidate_telegram_user_id=NULL
+    WHERE id=(SELECT link_id FROM tester_code);
+    RAISE EXCEPTION 'expected half-null rejection';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.telegram_account_links SET candidate_private_chat_id=NULL
+    WHERE id=(SELECT link_id FROM tester_code);
+    RAISE EXCEPTION 'expected half-null rejection';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+END $$;
+SELECT state,candidate_telegram_user_id,candidate_private_chat_id
+ FROM public.telegram_account_links WHERE id=(SELECT link_id FROM tester_code);
+ROLLBACK;
+""")
+        self.assertEqual(["OK", "OK", "OK", "OK", "OK", "CAPTURED|t", "OK",
+                          "IDENTITY_IN_USE", "OK", "CANCELLED|888|888"], rows[1:])
+
+    def test_telegram_concurrent_capture_confirmation_and_revocation(self):
+        # Register fixture cleanup before committed mutations. No other test owns these IDs.
+        self.addCleanup(lambda: self.sql("""
+DELETE FROM public.telegram_link_audit WHERE account_id IN
+ (SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-owner' OR
+  id IN (SELECT account_id FROM public.telegram_tester_requests
+   WHERE idempotency_key='00000000-0000-4000-8000-000000000401'));
+DELETE FROM public.telegram_account_links WHERE account_id IN
+ (SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-owner' OR
+  id IN (SELECT account_id FROM public.telegram_tester_requests
+   WHERE idempotency_key='00000000-0000-4000-8000-000000000401'));
+DELETE FROM public.account_external_identities WHERE account_id IN
+ (SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-owner' OR
+  id IN (SELECT account_id FROM public.telegram_tester_requests
+   WHERE idempotency_key='00000000-0000-4000-8000-000000000401'));
+DELETE FROM public.account_profile_grants WHERE account_id IN
+ (SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-owner' OR
+  id IN (SELECT account_id FROM public.telegram_tester_requests
+   WHERE idempotency_key='00000000-0000-4000-8000-000000000401'));
+DELETE FROM public.telegram_tester_requests
+ WHERE idempotency_key='00000000-0000-4000-8000-000000000401';
+DELETE FROM public.agent_accounts WHERE feedback_namespace='synthetic-owner' OR
+ (role='TESTER' AND feedback_namespace LIKE 'acct_%');
+"""))
+        rows = self.sql("""
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-owner')::text;
+SELECT outcome FROM public.telegram_create_tester(
+ '00000000-0000-4000-8000-000000000401',statement_timestamp()+interval '1 day');
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',501,sha256(convert_to('race-owner','UTF8')));
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='TESTER'),
+ '123','TESTER_CONNECT',502,sha256(convert_to('race-tester','UTF8')));
+""")
+        self.assertEqual(["OK", "OK", "OK"], rows[1:])
+        owner_id = rows[0]
+        tester_id = self.sql("SELECT id::text FROM public.agent_accounts WHERE role='TESTER';")[0]
+
+        def gated(account_id, blocked_sql, release_sql):
+            command = ["docker", "exec", "-i", self.container, "psql", "-X", "-q", "-A", "-t",
+                       "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "job_agent"]
+            gate = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True, bufsize=1)
+
+            def close_gate():
+                if gate.poll() is None:
+                    gate.kill()
+                    gate.communicate(timeout=5)
+                for stream in (gate.stdin, gate.stdout, gate.stderr):
+                    if stream and not stream.closed:
+                        stream.close()
+
+            self.addCleanup(close_gate)
+            gate.stdin.write(f"BEGIN; SELECT id FROM public.agent_accounts WHERE id='{account_id}' FOR UPDATE; "
+                             "SELECT 'GATE';\n")
+            gate.stdin.flush()
+            for _ in range(3):
+                if gate.stdout.readline().strip() == "GATE":
+                    break
+            else:
+                self.fail("Account lock gate was not acquired")
+            result = {}
+
+            def blocked():
+                result["call"] = subprocess.run(command, input=blocked_sql, text=True,
+                                                capture_output=True, timeout=15)
+
+            thread = threading.Thread(target=blocked, daemon=True)
+            thread.start()
+            try:
+                for _ in range(40):
+                    waiting = self.sql("SELECT count(*) FROM pg_stat_activity WHERE "
+                        "wait_event_type='Lock' AND query LIKE '%telegram_%' AND pid<>pg_backend_pid();")
+                    if waiting == ["1"]:
+                        break
+                    time.sleep(0.05)  # Scheduling only; deadlines are fixture updates.
+                else:
+                    self.fail("Competing session did not wait on the held account row")
+                gate.stdin.write(release_sql + " COMMIT;\n")
+                gate.stdin.flush()
+                gate.stdin.close()
+                gate.wait(timeout=10)
+            finally:
+                if gate.poll() is None:
+                    gate.kill()
+                    gate.wait(timeout=5)
+                thread.join(timeout=16)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(0, gate.returncode, gate.stderr.read()[:500])
+            self.assertEqual(0, result["call"].returncode, safe_error(result["call"].stderr))
+            return result["call"].stdout.strip().splitlines()
+
+        capture_owner = ("SELECT outcome,confirmation_code IS NULL FROM public.telegram_capture_link("
+                         "'123',sha256(convert_to('race-owner','UTF8')),501,501);")
+        rows = gated(owner_id, capture_owner,
+            "SELECT outcome FROM public.telegram_capture_link('123',"
+            "sha256(convert_to('race-owner','UTF8')),501,501);")
+        self.assertEqual(["ALREADY_CAPTURED|t"], rows)
+        # Capture versus tester revocation: delayed capture cannot bind a candidate.
+        rows = gated(tester_id,
+            "SELECT outcome FROM public.telegram_capture_link('123',"
+            "sha256(convert_to('race-tester','UTF8')),502,502);",
+            f"SELECT public.telegram_revoke_tester('{tester_id}'::uuid);")
+        self.assertEqual(["ACCOUNT_SUSPENDED"], rows)
+        self.assertEqual(["0"], self.sql("SELECT count(*) FROM public.telegram_account_links "
+            "WHERE account_id=(SELECT id FROM public.agent_accounts WHERE role='TESTER') "
+            "AND state='CAPTURED';"))
+
+        # Confirmation wins the account lock; the delayed disconnect must revoke it.
+        self.sql("SELECT public.telegram_cancel_link((SELECT id FROM public.telegram_account_links "
+                 "WHERE account_id=(SELECT id FROM public.agent_accounts WHERE role='OWNER')));")
+        self.sql("SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts "
+                 "WHERE role='OWNER'),'123','OWNER_CONNECT',503,"
+                 "sha256(convert_to('race-confirm','UTF8')));")
+        code = self.sql("SELECT confirmation_code FROM public.telegram_capture_link("
+            "'123',sha256(convert_to('race-confirm','UTF8')),503,503);")[0]
+        link_id = self.sql("SELECT id::text FROM public.telegram_account_links "
+            "WHERE expected_telegram_user_id=503;")[0]
+        rows = gated(owner_id,
+            f"SELECT public.telegram_disconnect_owner('{owner_id}'::uuid);",
+            f"SELECT public.telegram_confirm_link('{link_id}'::uuid,'123','OWNER_CONNECT',503,'{code}');")
+        self.assertEqual(["OK"], rows)
+        self.assertEqual(["REVOKED"], self.sql("SELECT state FROM public.account_external_identities "
+            "WHERE provider='TELEGRAM' AND telegram_user_id=503;"))
+
+        # Disconnect wins the account lock; delayed confirmation cannot restore access.
+        self.sql("SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts "
+                 "WHERE role='OWNER'),'123','OWNER_CONNECT',504,"
+                 "sha256(convert_to('race-disconnect','UTF8')));")
+        code = self.sql("SELECT confirmation_code FROM public.telegram_capture_link("
+            "'123',sha256(convert_to('race-disconnect','UTF8')),504,504);")[0]
+        link_id = self.sql("SELECT id::text FROM public.telegram_account_links "
+            "WHERE expected_telegram_user_id=504;")[0]
+        rows = gated(owner_id,
+            f"SELECT public.telegram_confirm_link('{link_id}'::uuid,'123','OWNER_CONNECT',504,'{code}');",
+            f"SELECT public.telegram_disconnect_owner('{owner_id}'::uuid);")
+        self.assertEqual(["CANCELLED"], rows)
+        self.assertEqual(["0"], self.sql("SELECT count(*) FROM public.account_external_identities "
+            "WHERE provider='TELEGRAM' AND state='ACTIVE';"))
 
     def test_account_feedback_insert_sql_enforces_current_decide_grant(self):
         script = ["""
