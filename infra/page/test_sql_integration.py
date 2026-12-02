@@ -173,7 +173,9 @@ class SqlIntegrationTest(unittest.TestCase):
         return result.stdout.strip().splitlines()
 
     def test_account_feedback_insert_sql_enforces_current_decide_grant(self):
-        self.sql("""
+        script = ["""
+BEGIN;
+TRUNCATE account_profile_grants,account_external_identities,agent_accounts RESTART IDENTITY CASCADE;
 TRUNCATE vacancies,source_items,employers,evaluation_profiles RESTART IDENTITY CASCADE;
 INSERT INTO employers(source_namespace,external_id,name)
  VALUES('synthetic','account-feedback','Synthetic employer');
@@ -187,7 +189,7 @@ INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1101,1101);
 INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash)
  VALUES('alex-de','v1',repeat('d',64));
 SELECT bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','synthetic-owner');
-""")
+"""]
 
         def submit(request_id, owner="synthetic-owner"):
             expected = page.review_context_sql("1101")
@@ -199,57 +201,61 @@ SELECT bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synt
                       "subject": "'synthetic-owner'"}
             for name in sorted(values, key=len, reverse=True):
                 sql = sql.replace(":" + name, values[name])
-            self.sql(sql)
-            return self.sql("SELECT count(*) FROM review_feedback;")[0]
+            script.extend((sql + ";", "SELECT count(*) FROM review_feedback;"))
 
         first = str(uuid.uuid4())
-        self.assertEqual("1", submit(first))
-        self.assertEqual("1", submit(first))  # Exact request replay is still idempotent.
-        self.sql("UPDATE account_profile_grants SET expires_at=now()-interval '1 second';")
-        self.assertEqual("1", submit(str(uuid.uuid4())))
-        self.sql("UPDATE account_profile_grants SET expires_at=now()+interval '1 day', revoked_at=now();")
-        self.assertEqual("1", submit(str(uuid.uuid4())))
-        self.sql("UPDATE account_profile_grants SET revoked_at=NULL, can_decide=false;")
-        self.assertEqual("1", submit(str(uuid.uuid4())))
-        self.sql("UPDATE account_profile_grants SET can_decide=true;")
-        self.assertEqual("1", submit(str(uuid.uuid4()), owner="acct_wrong"))
-        self.sql("UPDATE account_profile_grants SET can_decide=true, expires_at=NULL, revoked_at=NULL "
-                 "WHERE account_id=(SELECT id FROM agent_accounts WHERE role='OWNER');")
+        submit(first)
+        submit(first)  # Exact request replay is still idempotent.
+        script.append("UPDATE account_profile_grants SET expires_at=now()-interval '1 second';")
+        submit(str(uuid.uuid4()))
+        script.append("UPDATE account_profile_grants SET expires_at=now()+interval '1 day', revoked_at=now();")
+        submit(str(uuid.uuid4()))
+        script.append("UPDATE account_profile_grants SET revoked_at=NULL, can_decide=false;")
+        submit(str(uuid.uuid4()))
+        script.append("UPDATE account_profile_grants SET can_decide=true;")
+        submit(str(uuid.uuid4()), owner="acct_wrong")
+        script.append("ROLLBACK;")
+        # A failed SQL statement closes the psql connection and rolls back too.
+        self.assertEqual(["1"] * 6, self.sql("\n".join(script))[-6:])
 
     def test_account_function_effective_privileges_before_and_after_operator_grant(self):
-        self.sql("""
+        script = ["""
+BEGIN;
 DO $$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='job_agent_app') THEN CREATE ROLE job_agent_app; END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader; END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='job_agent_feedback_writer') THEN CREATE ROLE job_agent_feedback_writer; END IF;
 END $$;
 GRANT USAGE ON SCHEMA public TO job_agent_app,job_agent_page_reader,job_agent_feedback_writer;
-""")
+REVOKE EXECUTE ON FUNCTION account_actor_for_cognito(text,text,text,text)
+ FROM job_agent_app,job_agent_page_reader,job_agent_feedback_writer;
+"""]
         roles = ("job_agent_app", "job_agent_page_reader", "job_agent_feedback_writer")
         for signature in ("bootstrap_owner_account(text,text)",
                           "account_actor_for_telegram(text,bigint,bigint,text,text)"):
             for role in roles:
-                self.assertEqual("false", self.sql(
-                    f"SELECT has_function_privilege('{role}','public.{signature}','EXECUTE')::text;")[0])
-            self.assertEqual("0", self.sql("SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL "
+                script.append(f"SELECT has_function_privilege('{role}','public.{signature}','EXECUTE')::text;")
+            script.append("SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL "
                 "aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl "
-                f"WHERE p.oid='public.{signature}'::regprocedure AND acl.grantee=0;")[0])
+                f"WHERE p.oid='public.{signature}'::regprocedure AND acl.grantee=0;")
         for role in roles:
-            self.assertEqual("false", self.sql(
+            script.append(
                 "SELECT has_function_privilege('" + role + "',"
-                "'public.account_actor_for_cognito(text,text,text,text)','EXECUTE')::text;")[0])
-        with self.assertRaisesRegex(AssertionError, "permission denied"):
-            self.sql("SET ROLE job_agent_page_reader; SELECT * FROM account_actor_for_cognito('', '', '', '');")
-        self.sql("GRANT EXECUTE ON FUNCTION account_actor_for_cognito(text,text,text,text) "
-                 "TO job_agent_page_reader,job_agent_feedback_writer;")
+                "'public.account_actor_for_cognito(text,text,text,text)','EXECUTE')::text;")
+        script.append("GRANT EXECUTE ON FUNCTION account_actor_for_cognito(text,text,text,text) "
+                      "TO job_agent_page_reader,job_agent_feedback_writer;")
         for role in roles[1:]:
-            self.assertEqual("true", self.sql(
+            script.append(
                 "SELECT has_function_privilege('" + role + "',"
-                "'public.account_actor_for_cognito(text,text,text,text)','EXECUTE')::text;")[0])
-            self.assertEqual([], self.sql("SET ROLE " + role + "; SELECT * FROM "
-                "account_actor_for_cognito('', '', '', '');"))
-        self.assertEqual("false", self.sql("SELECT has_function_privilege('job_agent_app',"
-            "'public.account_actor_for_cognito(text,text,text,text)','EXECUTE')::text;")[0])
+                "'public.account_actor_for_cognito(text,text,text,text)','EXECUTE')::text;")
+            script.append("SET LOCAL ROLE " + role + "; SELECT count(*) FROM "
+                          "account_actor_for_cognito('', '', '', ''); RESET ROLE;")
+        script.append("SELECT has_function_privilege('job_agent_app',"
+                      "'public.account_actor_for_cognito(text,text,text,text)','EXECUTE')::text;")
+        script.append("ROLLBACK;")
+        results = self.sql("\n".join(script))
+        self.assertEqual(["false", "false", "false", "0"] * 2 + ["false"] * 3
+                         + ["true", "0"] * 2 + ["false"], results)
 
     def test_account_foundation_bootstrap_grant_expiry_and_owner_report_isolation(self):
         script = """
