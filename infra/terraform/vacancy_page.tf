@@ -319,6 +319,14 @@ resource "aws_apigatewayv2_stage" "page" {
     throttling_burst_limit = 10
     throttling_rate_limit  = 2
   }
+  dynamic "route_settings" {
+    for_each = var.enable_telegram_transport ? [aws_apigatewayv2_route.telegram_webhook[0].route_key] : []
+    content {
+      route_key              = route_settings.value
+      throttling_burst_limit = 5
+      throttling_rate_limit  = 2
+    }
+  }
 }
 
 resource "aws_lambda_permission" "page" {

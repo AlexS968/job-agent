@@ -20,6 +20,52 @@ variable "enable_data_api" {
   default     = false
 }
 
+variable "enable_telegram_resources" {
+  description = "Provision dormant Telegram connection infrastructure; disabling it later destroys retained queues and logs."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.enable_telegram_resources || (var.enable_vacancy_page && var.enable_data_api)
+    error_message = "Telegram resources require the existing vacancy page API and Aurora Data API."
+  }
+}
+
+variable "enable_telegram_transport" {
+  description = "Activate only the Telegram webhook route, invoke permission and existing worker mapping."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.enable_telegram_transport || var.enable_telegram_resources
+    error_message = "Telegram transport activation requires provisioned resources."
+  }
+}
+
+variable "telegram_bot_id" {
+  description = "Independently verified canonical numeric bot ID; never use a fabricated value."
+  type        = string
+  default     = null
+  validation {
+    condition = !var.enable_telegram_resources || (
+      can(regex("^[1-9][0-9]{0,18}$", var.telegram_bot_id)) &&
+      try(tonumber(coalesce(var.telegram_bot_id, "0")), 0) <= 9223372036854775807
+    )
+    error_message = "Provisioned Telegram resources require a verified positive signed-64-bit bot ID without leading zeros."
+  }
+}
+
+variable "telegram_worker_secret_arn" {
+  description = "Reviewed dedicated worker DB credential ARN; no secret value enters Terraform."
+  type        = string
+  default     = null
+  validation {
+    condition = !var.enable_telegram_resources || can(regex(
+      "^arn:aws:secretsmanager:us-east-1:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$",
+      var.telegram_worker_secret_arn
+    ))
+    error_message = "Provisioned Telegram resources require a us-east-1 Secrets Manager worker secret ARN."
+  }
+}
+
 variable "page_access_enabled" {
   description = "Remove the protected read route on rollback without deleting the protected Cognito pool."
   type        = bool
