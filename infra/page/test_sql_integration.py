@@ -175,6 +175,70 @@ class SqlIntegrationTest(unittest.TestCase):
             raise AssertionError(result.stderr[:1000])
         return result.stdout.strip().splitlines()
 
+    def test_telegram_b2b_pending_account_selector_and_runtime_role(self):
+        role = f"b2b_runtime_{uuid.uuid4().hex[:16]}"
+        replacement = (ROOT / "src/main/resources/db/migration" /
+                       "V37__telegram_pending_account_lookup.sql").read_text()
+        rows = self.sql(f"""
+BEGIN;
+INSERT INTO public.agent_accounts(id,role,feedback_namespace) VALUES
+ ('00000000-0000-4000-8000-000000000020','OWNER','synthetic-owner'),
+ ('00000000-0000-4000-8000-000000000010','TESTER','acct_00000000000040008000000000000010');
+INSERT INTO public.account_profile_grants(account_id,profile_id,can_browse,can_decide,expires_at)
+ SELECT id,'alex-de',true,true,
+  CASE WHEN role='TESTER' THEN created_at + interval '1 day' ELSE NULL END
+ FROM public.agent_accounts;
+WITH moments AS (SELECT statement_timestamp() AS ts), fixtures AS (
+ SELECT '00000000-0000-4000-8000-000000000100'::uuid AS link_id,
+        '00000000-0000-4000-8000-000000000020'::uuid AS account_id,
+        'OWNER_CONNECT'::text AS purpose,'b2b-owner'::text AS token
+ UNION ALL
+ SELECT '00000000-0000-4000-8000-000000000200'::uuid,
+        '00000000-0000-4000-8000-000000000010'::uuid,
+        'TESTER_CONNECT'::text,'b2b-tester'::text)
+INSERT INTO public.telegram_account_links(id,account_id,bot_id,purpose,expected_telegram_user_id,
+ token_digest,state,issued_at,capture_deadline,candidate_telegram_user_id,
+ candidate_private_chat_id,captured_at,confirmation_deadline,code_verifier)
+SELECT f.link_id,f.account_id,'123',f.purpose,9901,sha256(convert_to(f.token,'UTF8')),
+ 'CAPTURED',m.ts-interval '1 minute',m.ts+interval '14 minutes',9901,9901,
+ m.ts,m.ts+interval '30 minutes',sha256(convert_to('synthetic-verifier','UTF8'))
+FROM fixtures f CROSS JOIN moments m;
+-- Old V36 picked the smaller link ID (owner); V35 picks the smaller account ID (tester).
+SELECT (SELECT l.account_id FROM public.telegram_account_links l
+        WHERE l.candidate_telegram_user_id=9901 ORDER BY l.id LIMIT 1)=
+       '00000000-0000-4000-8000-000000000020'::uuid,
+       (SELECT l.account_id FROM public.telegram_account_links l
+        JOIN public.agent_accounts a ON a.id=l.account_id
+        WHERE l.candidate_telegram_user_id=9901 ORDER BY a.id,l.id LIMIT 1)=
+       '00000000-0000-4000-8000-000000000010'::uuid;
+SELECT connection_state FROM public.telegram_connection_status('123',9901,9901);
+CREATE ROLE {role} NOINHERIT;
+GRANT USAGE ON SCHEMA public TO {role};
+GRANT EXECUTE ON FUNCTION public.telegram_process_update(text,bigint,text,bytea,bigint,bigint),
+ public.telegram_claim_reply(text,bigint,text,bytea,bigint,bigint,uuid) TO {role};
+SELECT has_function_privilege('{role}',
+ 'public.telegram_process_update(text,bigint,text,bytea,bigint,bigint)','EXECUTE');
+{replacement}
+SELECT has_function_privilege('{role}',
+ 'public.telegram_process_update(text,bigint,text,bytea,bigint,bigint)','EXECUTE');
+SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname='public' AND has_function_privilege('{role}',p.oid,'EXECUTE');
+SET LOCAL ROLE {role};
+SELECT outcome,message_key FROM public.telegram_process_update('123',9901,'STATUS',NULL,9901,9901);
+SELECT outcome,message_key FROM public.telegram_claim_reply('123',9901,'STATUS',NULL,9901,9901,NULL);
+RESET ROLE;
+SELECT (SELECT account_id FROM public.telegram_update_receipts WHERE update_id=9901)=
+ '00000000-0000-4000-8000-000000000010'::uuid;
+SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL
+ aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+ WHERE p.proname IN ('telegram_process_update','telegram_claim_reply')
+ AND acl.grantee=0 AND acl.privilege_type='EXECUTE';
+ROLLBACK;
+""")
+        self.assertEqual(["t|t", "PENDING_CONFIRMATION", "t", "t", "2",
+                          "OK|STATUS_PENDING_CONFIRMATION", "OK|STATUS_PENDING_CONFIRMATION",
+                          "t", "0"], rows)
+
     def test_telegram_b2a_constraints_and_rollback(self):
         rows = self.sql("""
 BEGIN;
