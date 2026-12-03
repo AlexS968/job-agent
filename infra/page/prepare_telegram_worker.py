@@ -39,13 +39,44 @@ SELECT json_build_object(
     AND has_column_privilege(r.rolname,c.oid,a.attnum,'SELECT,INSERT,UPDATE,REFERENCES')),
  'sequenceAccess',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname='public' AND c.relkind='S'
-    AND has_sequence_privilege(r.rolname,c.oid,'USAGE,SELECT,UPDATE')),
+    AND CASE WHEN c.relkind='S' THEN has_sequence_privilege(r.rolname,c.oid,'USAGE,SELECT,UPDATE')
+             ELSE false END),
  'allowedFunctions',(SELECT count(*) FROM pg_proc p WHERE p.oid IN ({FUNCTION_OIDS})
     AND has_function_privilege(r.rolname,p.oid,'EXECUTE')),
  'otherFunctions',(SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname='public' AND p.oid NOT IN ({FUNCTION_OIDS})
     AND has_function_privilege(r.rolname,p.oid,'EXECUTE'))
 )::text FROM pg_roles r WHERE r.rolname='{ROLE}'
+"""
+
+# PUBLIC is ACL grantee 0, not a pg_roles row accepted by has_*_privilege.
+# Include PostgreSQL's implicit defaults when the object's ACL is NULL.
+PUBLIC_STATE_SQL = f"""
+SELECT json_build_object(
+ 'databaseCreate',(SELECT count(*) FROM pg_database d
+    CROSS JOIN LATERAL aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) acl
+    WHERE d.datname=current_database() AND acl.grantee=0 AND acl.privilege_type='CREATE'),
+ 'schemaCreate',(SELECT count(*) FROM pg_namespace n
+    CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) acl
+    WHERE n.nspname='public' AND acl.grantee=0 AND acl.privilege_type='CREATE'),
+ 'tableAccess',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) acl
+    WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f') AND acl.grantee=0
+      AND acl.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER')),
+ 'columnAccess',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+    CROSS JOIN LATERAL aclexplode(a.attacl) acl
+    WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f') AND acl.grantee=0
+      AND acl.privilege_type IN ('SELECT','INSERT','UPDATE','REFERENCES')),
+ 'sequenceAccess',(SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('S',c.relowner))) acl
+    WHERE n.nspname='public' AND c.relkind='S' AND acl.grantee=0
+      AND acl.privilege_type IN ('USAGE','SELECT','UPDATE')),
+ 'otherFunctions',(SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+    WHERE n.nspname='public' AND p.oid NOT IN ({FUNCTION_OIDS})
+      AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
+)::text
 """
 
 
@@ -59,16 +90,35 @@ def inspect_role(rds, cluster, admin):
     return None if value is None else json.loads(value)
 
 
+def inspect_public(rds, cluster, admin):
+    value = base.one_text(call(rds, cluster, admin, PUBLIC_STATE_SQL))
+    state = json.loads(value) if value is not None else None
+    if not isinstance(state, dict) or set(state) != {
+            "databaseCreate", "schemaCreate", "tableAccess", "columnAccess",
+            "sequenceAccess", "otherFunctions"} or any(
+            type(count) is not int or count != 0 for count in state.values()):
+        raise RuntimeError("Inherited PUBLIC privileges differ from reviewed boundary")
+
+
 def validate_role(state):
+    validate_recoverable_role(state)
+    if state["connect"] is not True or state["schemaUsage"] is not True \
+            or state["allowedFunctions"] != len(FUNCTIONS):
+        raise RuntimeError("Worker effective privileges differ from reviewed allowlist")
+
+
+def validate_recoverable_role(state):
     if state is None:
         raise RuntimeError("Worker role is absent")
     expected = {"login": True, "inherit": False, "super": False, "createdb": False,
                 "createrole": False, "replication": False, "bypassrls": False,
-                "memberships": 0, "connect": True, "databaseCreate": False,
-                "schemaUsage": True, "schemaCreate": False, "tableAccess": 0,
-                "columnAccess": 0, "sequenceAccess": 0,
-                "allowedFunctions": len(FUNCTIONS), "otherFunctions": 0}
-    if any(state.get(key) != value for key, value in expected.items()):
+                "memberships": 0, "databaseCreate": False,
+                "schemaCreate": False, "tableAccess": 0, "columnAccess": 0,
+                "sequenceAccess": 0, "otherFunctions": 0}
+    if any(state.get(key) != value for key, value in expected.items()) or \
+            type(state.get("connect")) is not bool or type(state.get("schemaUsage")) is not bool or \
+            type(state.get("allowedFunctions")) is not int or \
+            not 0 <= state["allowedFunctions"] <= len(FUNCTIONS):
         raise RuntimeError("Worker effective privileges differ from reviewed allowlist")
 
 
@@ -121,6 +171,9 @@ def verify(rds, client, cluster, admin, worker_secret):
 def prepare(sts, clusters, rds, client, account, cluster, admin, migrator,
             worker_secret=None, mode="prepare"):
     preflight(sts, clusters, rds, account, cluster, admin, migrator)
+    if worker_secret is not None and not worker_secret.startswith(
+            f"arn:aws:secretsmanager:{base.REGION}:{account}:secret:"):
+        raise RuntimeError("Reviewed worker secret ARN differs")
     if mode == "stats":
         value = base.one_text(call(rds, cluster, migrator,
             "SELECT json_build_object('count',receipt_count,'oldestAt',oldest_at,"
@@ -131,6 +184,7 @@ def prepare(sts, clusters, rds, client, account, cluster, admin, migrator,
                 or stats["count"] < 0 or stats["totalBytes"] < 0):
             raise RuntimeError("Receipt statistics differ from reviewed shape")
         return f"RECEIPTS count={stats['count']} oldestAt={stats.get('oldestAt')} totalBytes={stats['totalBytes']}"
+    inspect_public(rds, cluster, admin)
     state = inspect_role(rds, cluster, admin)
     metadata = secret_metadata(client)
     if mode == "verify":
@@ -146,9 +200,12 @@ def prepare(sts, clusters, rds, client, account, cluster, admin, migrator,
     if mode == "prepare" and state is not None:
         raise RuntimeError("Partial role bootstrap; use reviewed recover mode")
     if mode == "recover":
-        validate_role(state)
+        validate_recoverable_role(state)
     elif mode != "prepare" or state is not None:
         raise RuntimeError("Unexpected worker preparation state")
+    # Refuse password mutation if a second metadata read is uncertain or now present.
+    if secret_metadata(client) is not None:
+        raise RuntimeError("Worker secret appeared before password preparation")
     password = secrets.token_urlsafe(48)
     verifier = base.scram_verifier(password)
     if mode == "prepare":
@@ -160,6 +217,21 @@ def prepare(sts, clusters, rds, client, account, cluster, admin, migrator,
         for function in FUNCTIONS:
             call(rds, cluster, migrator, f"GRANT EXECUTE ON FUNCTION {function} TO {ROLE}")
     else:
+        if not state["connect"]:
+            call(rds, cluster, admin, f"GRANT CONNECT ON DATABASE {base.DATABASE} TO {ROLE}")
+        if not state["schemaUsage"]:
+            call(rds, cluster, admin, f"GRANT USAGE ON SCHEMA public TO {ROLE}")
+        for function in FUNCTIONS:
+            privilege_sql = ("SELECT has_function_privilege('" + ROLE + "','" + function +
+                             "','EXECUTE')::text")
+            present = base.one_text(call(rds, cluster, admin, privilege_sql))
+            if present not in ("true", "false", "t", "f"):
+                raise RuntimeError("Worker function privilege cannot be classified")
+            if present in ("false", "f"):
+                call(rds, cluster, migrator, f"GRANT EXECUTE ON FUNCTION {function} TO {ROLE}")
+        validate_role(inspect_role(rds, cluster, admin))
+        if secret_metadata(client) is not None:
+            raise RuntimeError("Worker secret appeared before password change")
         call(rds, cluster, admin, f"ALTER ROLE {ROLE} PASSWORD '{verifier}'")
     validate_role(inspect_role(rds, cluster, admin))
     if secret_metadata(client) is not None:

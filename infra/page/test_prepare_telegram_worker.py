@@ -46,6 +46,9 @@ class WorkerPreparationTest(unittest.TestCase):
         self.rds = Mock()
         self.sql = []
         self.state = None
+        self.public_state = {key: 0 for key in (
+            "databaseCreate", "schemaCreate", "tableAccess", "columnAccess",
+            "sequenceAccess", "otherFunctions")}
         self.migrations = "3"
 
         def execute(**kwargs):
@@ -60,6 +63,10 @@ class WorkerPreparationTest(unittest.TestCase):
                                     "totalBytes": 16384})
             elif "FROM pg_roles r WHERE" in query:
                 value = json.dumps(self.state) if self.state is not None else None
+            elif "aclexplode" in query and "databaseCreate" in query:
+                value = json.dumps(self.public_state)
+            elif "SELECT has_function_privilege" in query:
+                value = "true"
             else:
                 value = None
             return {"records": [[{"stringValue": value}]]} if value is not None else {"records": []}
@@ -113,6 +120,8 @@ class WorkerPreparationTest(unittest.TestCase):
             self.secrets.describe_secret.side_effect = [
                 worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
                 worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
+                worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
+                worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
                 {"ARN": self.worker_secret}]
             self.assertEqual("PREPARED", self.invoke("recover"))
         self.assertTrue(any(query.startswith("ALTER ROLE") for query in self.sql))
@@ -128,6 +137,7 @@ class WorkerPreparationTest(unittest.TestCase):
 
         self.rds.execute_statement.side_effect = execute
         self.secrets.describe_secret.side_effect = [
+            worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
             worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
             worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
             {"ARN": self.worker_secret}]
@@ -153,6 +163,78 @@ class WorkerPreparationTest(unittest.TestCase):
         self.assertFalse(any(query.startswith(("CREATE ROLE", "GRANT", "ALTER ROLE"))
                              for query in self.sql))
         self.secrets.assert_not_called()
+
+    def test_public_and_unsafe_partial_role_refuse_before_password_or_grants(self):
+        self.public_state["otherFunctions"] = 1
+        with self.assertRaisesRegex(RuntimeError, "PUBLIC privileges"):
+            self.invoke()
+        self.assertFalse(any(query.startswith(("CREATE ROLE", "GRANT", "ALTER ROLE")) for query in self.sql))
+        self.public_state["otherFunctions"] = 0
+        for field, value in (("inherit", True), ("memberships", 1), ("tableAccess", 1),
+                             ("columnAccess", 1), ("sequenceAccess", 1),
+                             ("otherFunctions", 1), ("databaseCreate", True),
+                             ("schemaCreate", True)):
+            self.state = self.valid_state()
+            self.state[field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "effective privileges"):
+                self.invoke("recover")
+        self.assertFalse(any(query.startswith(("CREATE ROLE", "GRANT", "ALTER ROLE")) for query in self.sql))
+
+    def test_safe_partial_recovery_restores_only_missing_grants(self):
+        self.state = self.valid_state()
+        self.state.update(connect=False, schemaUsage=False, allowedFunctions=2)
+        original = self.rds.execute_statement.side_effect
+        missing_functions = set(worker.FUNCTIONS[2:])
+
+        def execute(**kwargs):
+            query = kwargs["sql"]
+            if query.startswith("SELECT has_function_privilege"):
+                value = "false" if any(f"'{name}'" in query for name in missing_functions) else "true"
+                return {"records": [[{"stringValue": value}]]}
+            if query.startswith("GRANT CONNECT"):
+                self.state["connect"] = True
+            elif query.startswith("GRANT USAGE"):
+                self.state["schemaUsage"] = True
+            elif query.startswith("GRANT EXECUTE"):
+                name = query.split("FUNCTION ", 1)[1].split(" TO ", 1)[0]
+                if name in missing_functions:
+                    missing_functions.remove(name)
+                    self.state["allowedFunctions"] += 1
+            return original(**kwargs)
+
+        self.rds.execute_statement.side_effect = execute
+        absent = worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret")
+        self.secrets.describe_secret.side_effect = [absent, absent, absent, absent,
+                                                    {"ARN": self.worker_secret}]
+        with patch.object(worker.secrets, "token_urlsafe", return_value="synthetic-private-password"):
+            self.assertEqual("PREPARED", self.invoke("recover"))
+        grants = [query for query in self.sql if query.startswith("GRANT")]
+        self.assertEqual(4, len(grants))
+        self.assertEqual(2, sum(query.startswith("GRANT EXECUTE") for query in grants))
+        self.assertTrue(any(query.startswith("ALTER ROLE") for query in self.sql))
+
+    def test_uncertain_or_present_secret_never_rotates_password(self):
+        self.state = self.valid_state()
+        with self.assertRaisesRegex(RuntimeError, "worker secret ARN differs"):
+            self.invoke("verify", "arn:aws:secretsmanager:us-east-1:000000000000:secret:other")
+        self.assertFalse(any(query.startswith("ALTER ROLE") for query in self.sql))
+        self.secrets.describe_secret.side_effect = RuntimeError("unknown secret state")
+        with self.assertRaisesRegex(RuntimeError, "unknown secret state"):
+            self.invoke("recover")
+        self.assertFalse(any(query.startswith("ALTER ROLE") for query in self.sql))
+        self.secrets.describe_secret.side_effect = None
+        self.secrets.describe_secret.return_value = {"ARN": self.worker_secret}
+        with self.assertRaisesRegex(RuntimeError, "explicit review"):
+            self.invoke("recover")
+        self.assertEqual("REPLAY", self.invoke("prepare", self.worker_secret))
+        self.state = None
+        with self.assertRaisesRegex(RuntimeError, "explicit review"):
+            self.invoke("prepare", self.worker_secret)
+        self.secrets.describe_secret.return_value = {"ARN": self.worker_secret,
+                                                     "DeletedDate": "synthetic"}
+        with self.assertRaisesRegex(RuntimeError, "pending deletion"):
+            self.invoke("prepare", self.worker_secret)
+        self.assertFalse(any(query.startswith("ALTER ROLE") for query in self.sql))
 
 
 if __name__ == "__main__":
