@@ -1,7 +1,8 @@
 # Phase 10.1-B2a Telegram transport state contract
 
-Status: uncommitted local implementation. B2a adds V36 and protected worker
-credential tooling. It sends no messages and performs no cloud provisioning.
+Status: merged in [PR #92](https://github.com/AlexS968/job-agent/pull/92),
+main merge `db2014041373ecf033f03a7000bacb0009aa7852`. B2a adds V36 and
+protected worker credential tooling. It sends no messages and performs no cloud provisioning.
 The B1 direct-capture/status worker grant recommendation is superseded by this
 four-function interface; V35 is not changed.
 

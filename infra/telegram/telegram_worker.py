@@ -1,0 +1,387 @@
+"""FIFO Telegram connection worker. B2c packages shared, HTTP and copy modules."""
+
+import os
+import re
+import time
+import uuid
+
+from telegram_shared import canonical_id, expired, integer, parse_payload
+from telegram_http import send_message
+from telegram_messages import MESSAGES, render
+
+CODE = re.compile(r"[0-9a-f]{64}\Z")
+TOKEN = re.compile(r"([1-9][0-9]*):([A-Za-z0-9_-]{1,256})\Z")
+SQL = {
+    "process": ("SELECT * FROM public.telegram_process_update(:bot,:upd,:kind,decode(:digest,'hex'),:usr,:chat)", 5),
+    "reconcile": ("SELECT * FROM public.telegram_reconcile_update(:bot,:upd,:kind,decode(:digest,'hex'),:usr,:chat)", 2),
+    "claim": ("SELECT * FROM public.telegram_claim_reply(:bot,:upd,:kind,decode(:digest,'hex'),:usr,:chat,CAST(:cap AS uuid))", 4),
+    "complete": ("SELECT public.telegram_complete_reply(:bot,:upd,:kind,decode(:digest,'hex'),:usr,:chat,CAST(:claim AS uuid),:result,:message)", 1),
+}
+TERMINAL = frozenset(("SENT", "UNCERTAIN", "FAILED_PERMANENT"))
+CLAIM_ACK = TERMINAL | {"SILENT", "LIMIT_REACHED", "MISMATCH", "INVALID", "CONFLICT", "NOT_FOUND"}
+
+
+def diagnostic(code):
+    print("TELEGRAM_WORKER_" + code)
+
+
+def sdk_client(service, connect_timeout, read_timeout):
+    import boto3
+    from botocore.config import Config
+    return boto3.client(service, config=Config(connect_timeout=connect_timeout,
+        read_timeout=read_timeout, retries={"total_max_attempts": 1}))
+
+
+def value(field):
+    if not isinstance(field, dict) or len(field) != 1:
+        raise ValueError("DATA_API_FIELD")
+    if field.get("isNull") is True:
+        return None
+    if "stringValue" in field and isinstance(field["stringValue"], str):
+        return field["stringValue"]
+    if "longValue" in field and integer(field["longValue"]):
+        return field["longValue"]
+    raise ValueError("DATA_API_FIELD")
+
+
+class Database:
+    def __init__(self, client, cluster, database, secret):
+        self.client, self.cluster, self.database, self.secret = client, cluster, database, secret
+
+    def call(self, operation, payload, **extra):
+        statement, width = SQL[operation]
+        digest = payload.get("token_digest")
+        parameters = [
+            {"name": "bot", "value": {"stringValue": payload["bot_id"]}},
+            {"name": "upd", "value": {"longValue": payload["update_id"]}},
+            {"name": "kind", "value": {"stringValue": payload["kind"]}},
+            {"name": "digest", "value": {"stringValue": digest} if digest is not None else {"isNull": True}},
+            {"name": "usr", "value": {"longValue": payload["user_id"]}},
+            {"name": "chat", "value": {"longValue": payload["private_chat_id"]}},
+        ]
+        if operation == "claim":
+            parameters.append({"name": "cap", "value": {"stringValue": extra["cap"]}
+                if extra.get("cap") else {"isNull": True}})
+        elif operation == "complete":
+            parameters.extend((
+                {"name": "claim", "value": {"stringValue": extra["claim"]}},
+                {"name": "result", "value": {"stringValue": extra["result"]}},
+                {"name": "message", "value": {"longValue": extra["message"]}
+                    if extra.get("message") is not None else {"isNull": True}},
+            ))
+        response = self.client.execute_statement(resourceArn=self.cluster, secretArn=self.secret,
+            database=self.database, sql=statement, parameters=parameters)
+        records = response.get("records") if isinstance(response, dict) else None
+        if not isinstance(records, list) or len(records) != 1 \
+                or not isinstance(records[0], list) or len(records[0]) != width:
+            raise ValueError("DATA_API_SHAPE")
+        result = tuple(value(field) for field in records[0])
+        if operation == "process":
+            outcome, key, locale, code, cap = result
+            if outcome not in ("OK", "REPLAY", "SILENT", "INVALID", "CONFLICT"):
+                raise ValueError("DATA_API_OUTCOME")
+            if outcome == "OK":
+                if key not in MESSAGES.get(locale, {}) or (key == "CONNECTION_CODE") != \
+                        (isinstance(code, str) and CODE.fullmatch(code) is not None):
+                    raise ValueError("DATA_API_PROCESS")
+                if key == "CONNECTION_CODE":
+                    try:
+                        uuid.UUID(cap)
+                    except (ValueError, TypeError, AttributeError):
+                        raise ValueError("DATA_API_PROCESS") from None
+                elif cap is not None:
+                    raise ValueError("DATA_API_PROCESS")
+            elif any(part is not None for part in result[1:]):
+                raise ValueError("DATA_API_PROCESS")
+        elif operation == "reconcile":
+            if result[0] == "FOUND":
+                if result[1] not in ("PENDING", "SENDING") and result[1] not in TERMINAL:
+                    raise ValueError("DATA_API_RECONCILE")
+            elif result[0] not in ("NOT_FOUND", "CONFLICT", "INVALID") or result[1] is not None:
+                raise ValueError("DATA_API_RECONCILE")
+        elif operation == "claim":
+            outcome, claim_id, key, locale = result
+            if outcome == "OK":
+                if key not in MESSAGES.get(locale, {}):
+                    raise ValueError("DATA_API_CLAIM")
+                try:
+                    uuid.UUID(claim_id)
+                except (ValueError, TypeError, AttributeError):
+                    raise ValueError("DATA_API_CLAIM") from None
+            elif outcome not in CLAIM_ACK or any(part is not None for part in result[1:]):
+                raise ValueError("DATA_API_CLAIM")
+        elif result[0] not in ("PENDING", "STALE", "INVALID", "NOT_FOUND", "CONFLICT") \
+                and result[0] not in TERMINAL:
+            raise ValueError("DATA_API_COMPLETE")
+        return result
+
+
+class Worker:
+    def __init__(self, bot_id, token_parameter, cluster, database, secret,
+                 rds=None, ssm=None, sqs=None, queue_url=None,
+                 wall=time.time, monotonic=time.monotonic, sender=send_message):
+        if not canonical_id(bot_id) or database != "job_agent" \
+                or not all(isinstance(item, str) and item
+                for item in (token_parameter, cluster, database, secret, queue_url)):
+            raise ValueError("WORKER_CONFIG")
+        self.bot_id, self.token_parameter = bot_id, token_parameter
+        self.cluster, self.database_name, self.secret = cluster, database, secret
+        self.rds, self.ssm, self.sqs, self.queue_url = rds, ssm, sqs, queue_url
+        self.wall, self.monotonic, self.sender = wall, monotonic, sender
+        self.cached_token = None
+        self.token_until = 0
+
+    def token(self):
+        now = self.monotonic()
+        if self.cached_token is not None and now < self.token_until:
+            return self.cached_token
+        client = self.ssm or sdk_client("ssm", 2, 3)
+        response = client.get_parameter(Name=self.token_parameter, WithDecryption=True)
+        parameter = response.get("Parameter") if isinstance(response, dict) else None
+        token = parameter.get("Value") if isinstance(parameter, dict) \
+            and parameter.get("Name") == self.token_parameter \
+            and parameter.get("Type") == "SecureString" else None
+        match = TOKEN.fullmatch(token) if isinstance(token, str) else None
+        if match is None or match.group(1) != self.bot_id:
+            raise ValueError("TOKEN_CONFIG")
+        self.cached_token = token
+        self.token_until = now + 60
+        return token
+
+    def defer(self, record, delay=30):
+        if not isinstance(record.get("receiptHandle"), str) or not record["receiptHandle"]:
+            return False
+        client = self.sqs or sdk_client("sqs", 2, 3)
+        try:
+            client.change_message_visibility(QueueUrl=self.queue_url,
+                ReceiptHandle=record["receiptHandle"], VisibilityTimeout=min(delay, 60))
+        except Exception:
+            return False
+        return True
+
+    def budget(self, context):
+        left = context.get_remaining_time_in_millis()/1000 if context is not None else 60
+        return min(self.monotonic() + 50, self.monotonic() + left - 5)
+
+    def run_record(self, record, deadline):
+        if not isinstance(record, dict):
+            return True
+        try:
+            payload = parse_payload(record.get("body"), self.bot_id, self.wall())
+        except (ValueError, TypeError, UnicodeEncodeError):
+            return True
+        if expired(payload, self.wall()):
+            return True
+        if deadline - self.monotonic() < 25:
+            self.defer(record)
+            return False
+        try:
+            token = self.token()
+            db = Database(self.rds or sdk_client("rds-data", 2, 8),
+                          self.cluster, self.database_name, self.secret)
+        except Exception:
+            self.defer(record)
+            return False
+        if expired(payload, self.wall()):
+            return True
+        if deadline - self.monotonic() < 25:
+            self.defer(record)
+            return False
+        transient_code = None
+        capability = None
+        lost_code_candidate = False
+        try:
+            result = db.call("process", payload)
+        except Exception:
+            try:
+                observed = db.call("reconcile", payload)
+            except Exception:
+                self.defer(record)
+                return False
+            if observed[0] == "NOT_FOUND" and deadline - self.monotonic() >= 25:
+                if expired(payload, self.wall()):
+                    return True
+                try:
+                    result = db.call("process", payload)  # Same identity, one explicit retry.
+                except Exception:
+                    self.defer(record)
+                    return False
+            elif observed[0] == "FOUND":
+                result = ("REPLAY", None, None, None, None)
+            elif observed[0] in ("CONFLICT", "INVALID"):
+                diagnostic("IDENTITY_CONFLICT")
+                return True
+            else:
+                self.defer(record)
+                return False
+        outcome, key, locale, transient_code, capability = result
+        if outcome == "OK":
+            if key not in MESSAGES.get(locale, {}) or (key == "CONNECTION_CODE") != \
+                    (isinstance(transient_code, str) and CODE.fullmatch(transient_code) is not None):
+                self.defer(record)
+                return False
+            if key == "CONNECTION_CODE":
+                try:
+                    uuid.UUID(capability)
+                except (ValueError, TypeError, AttributeError):
+                    self.defer(record)
+                    return False
+            elif transient_code is not None or capability is not None:
+                self.defer(record)
+                return False
+        elif outcome == "REPLAY":
+            transient_code = None
+            capability = None
+            try:
+                state, detail = db.call("reconcile", payload)
+            except Exception:
+                self.defer(record)
+                return False
+            if state == "FOUND" and detail in TERMINAL:
+                return True
+            if state == "FOUND" and detail in ("PENDING", "SENDING"):
+                lost_code_candidate = detail == "PENDING"
+                pass  # NULL capability abandons a lost code; SENDING becomes UNCERTAIN.
+            elif state in ("CONFLICT", "INVALID"):
+                diagnostic("IDENTITY_CONFLICT")
+                return True
+            else:
+                self.defer(record)
+                return False
+        elif outcome in ("SILENT", "INVALID", "CONFLICT"):
+            if outcome != "SILENT":
+                diagnostic("IDENTITY_CONFLICT" if outcome == "CONFLICT" else "CONTRACT_INVALID")
+            return True
+        else:
+            self.defer(record)
+            return False
+        if expired(payload, self.wall()):
+            if transient_code is not None or lost_code_candidate:
+                diagnostic("CODE_REPLY_UNCERTAIN")
+            return True
+        if deadline - self.monotonic() < 25:
+            if transient_code is not None or lost_code_candidate:
+                diagnostic("CODE_REPLY_UNCERTAIN")
+            self.defer(record)
+            return False
+        try:
+            claim = db.call("claim", payload, cap=capability)
+        except Exception:
+            if transient_code is not None:
+                diagnostic("CODE_REPLY_UNCERTAIN")
+            self.defer(record)
+            return False
+        claim_outcome, claim_id, message_key, ui_locale = claim
+        if claim_outcome in CLAIM_ACK:
+            if claim_outcome == "MISMATCH":
+                diagnostic("CLAIM_MISMATCH")
+            if claim_outcome == "UNCERTAIN" and (transient_code is not None or lost_code_candidate):
+                diagnostic("CODE_REPLY_UNCERTAIN")
+            return True
+        if claim_outcome != "OK" or not isinstance(claim_id, str) \
+                or message_key not in MESSAGES.get(ui_locale, {}):
+            if transient_code is not None or lost_code_candidate:
+                diagnostic("CODE_REPLY_UNCERTAIN")
+            self.defer(record)
+            return False
+        try:
+            uuid.UUID(claim_id)
+            text = render(message_key, ui_locale, transient_code)
+        except (ValueError, TypeError, KeyError):
+            if transient_code is not None:
+                diagnostic("CODE_REPLY_UNCERTAIN")
+            self.defer(record)
+            return False
+        age_expired = expired(payload, self.wall())
+        if age_expired or deadline - self.monotonic() < 12:
+            return self.finish(db, payload, claim_id, "PROVEN_NOT_DELIVERED", None,
+                               record, deadline, terminal_age=age_expired,
+                               is_code=message_key == "CONNECTION_CODE")
+        try:
+            result, message_id, retry_after, _reason = self.sender(token, self.bot_id,
+                payload["private_chat_id"], text, message_key == "CONNECTION_CODE",
+                deadline - 8, self.monotonic)
+        except Exception:
+            if message_key == "CONNECTION_CODE":
+                diagnostic("CODE_REPLY_UNCERTAIN")
+            self.defer(record)
+            return False
+        if _reason == "TOKEN_CONFIG":
+            diagnostic("TOKEN_CONFIG")
+        if result == "DELIVERED" and not integer(message_id, positive=True):
+            result, message_id = "AMBIGUOUS", None
+        if result != "DELIVERED" and message_id is not None:
+            result, message_id = "AMBIGUOUS", None
+        if retry_after is not None and not integer(retry_after, positive=True):
+            result, retry_after = "AMBIGUOUS", None
+        if result == "PROVEN_NOT_DELIVERED" and retry_after is not None \
+                and (retry_after > 60 or self.wall() + retry_after - payload["message_date"] > 300):
+            result = "PERMANENT"
+        return self.finish(db, payload, claim_id, result, message_id, record, deadline,
+                           retry_after=retry_after, is_code=message_key == "CONNECTION_CODE")
+
+    def finish(self, db, payload, claim_id, result, message_id, record, deadline,
+               retry_after=None, terminal_age=False, is_code=False):
+        if result not in ("DELIVERED", "PROVEN_NOT_DELIVERED", "AMBIGUOUS", "PERMANENT"):
+            if is_code:
+                diagnostic("CODE_REPLY_UNCERTAIN")
+            self.defer(record)
+            return False
+        completion = None
+        for _ in range(3):
+            if deadline - self.monotonic() < 3:
+                break
+            try:
+                completion = db.call("complete", payload, claim=claim_id,
+                    result=result, message=message_id)[0]
+                break
+            except Exception:
+                pass
+        if is_code and completion != "SENT":
+            diagnostic("CODE_REPLY_UNCERTAIN")
+        if completion in TERMINAL or completion == "STALE":
+            return True
+        if completion == "PENDING":
+            if terminal_age:
+                return True  # Redelivery's age gate will silently acknowledge it.
+            self.defer(record, retry_after or 30)
+            return False
+        if completion in ("INVALID", "NOT_FOUND", "CONFLICT"):
+            diagnostic("COMPLETION_CONSISTENCY")
+            return True  # Critical consistency failure; never resend an already attempted HTTP call.
+        self.defer(record)
+        return False
+
+    def handle(self, event, context=None):
+        records = event.get("Records") if isinstance(event, dict) else None
+        if not isinstance(records, list):
+            return {"batchItemFailures": []}
+        deadline = self.budget(context)
+        for index, record in enumerate(records):
+            try:
+                done = self.run_record(record, deadline)
+            except Exception:
+                done = False  # No exception text or payload in Lambda logs.
+            if not done:
+                return {"batchItemFailures": [{"itemIdentifier": item.get("messageId", "") if isinstance(item, dict) else ""}
+                    for item in records[index:]]}
+        return {"batchItemFailures": []}
+
+
+_runtime = None
+
+
+def lambda_handler(event, context):
+    global _runtime
+    try:
+        if _runtime is None:
+            _runtime = Worker(os.environ["TELEGRAM_BOT_ID"],
+                os.environ["TELEGRAM_BOT_TOKEN_PARAMETER"], os.environ["TELEGRAM_CLUSTER_ARN"],
+                os.environ["TELEGRAM_DATABASE"],
+                os.environ["TELEGRAM_WORKER_SECRET_ARN"],
+                queue_url=os.environ["TELEGRAM_QUEUE_URL"])
+        return _runtime.handle(event, context)
+    except Exception:
+        records = event.get("Records", []) if isinstance(event, dict) else []
+        return {"batchItemFailures": [{"itemIdentifier": item.get("messageId", "")}
+            for item in records if isinstance(item, dict)]}
