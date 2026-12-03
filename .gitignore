@@ -21,6 +21,8 @@ target/
 *.tfstate.*
 *.tfplan
 infra/terraform/.vacancy-page.zip
+infra/terraform/.telegram-ingress.zip
+infra/terraform/.telegram-worker.zip
 backend.hcl
 *.tfvars
 !*.tfvars.example
