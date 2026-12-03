@@ -31,6 +31,9 @@ except ModuleNotFoundError:
 sys.path.insert(0, str(Path(__file__).parent))
 import prepare_reader as reader
 import prepare_feedback as feedback
+import prepare_telegram_worker as telegram_worker_prep
+sys.path.insert(0, str(Path(__file__).parent.parent / "telegram"))
+import telegram_operator
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("page_sql", Path(__file__).parent / "lambda" / "handler.py")
@@ -174,6 +177,129 @@ class SqlIntegrationTest(unittest.TestCase):
         if result.returncode:
             raise AssertionError(result.stderr[:1000])
         return result.stdout.strip().splitlines()
+
+    def test_telegram_b2c3_worker_recovery_privileges(self):
+        # All role/ACL changes are in one psql transaction; even a psql failure
+        # closes the session and rolls them back. No pre-existing role is touched.
+        role = f"b2c3_worker_{uuid.uuid4().hex[:12]}"
+        role_sql = telegram_worker_prep.ROLE_STATE_SQL.replace(telegram_worker_prep.ROLE, role)
+        public_sql = telegram_worker_prep.PUBLIC_STATE_SQL
+        functions = telegram_worker_prep.FUNCTIONS
+        statements = ["BEGIN", "REVOKE CONNECT ON DATABASE job_agent FROM PUBLIC",
+            "REVOKE USAGE ON SCHEMA public FROM PUBLIC",
+            f"CREATE ROLE {role} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION",
+            public_sql, role_sql,
+            f"GRANT CONNECT ON DATABASE job_agent TO {role}",
+            f"GRANT USAGE ON SCHEMA public TO {role}"]
+        statements += [f"GRANT EXECUTE ON FUNCTION {name} TO {role}" for name in functions]
+        statements += [role_sql,
+            f"GRANT SELECT ON public.agent_accounts TO {role}", role_sql,
+            f"REVOKE SELECT ON public.agent_accounts FROM {role}",
+            f"GRANT SELECT (role) ON public.agent_accounts TO {role}", role_sql,
+            f"REVOKE SELECT (role) ON public.agent_accounts FROM {role}",
+            f"GRANT USAGE ON SEQUENCE public.account_external_identities_id_seq TO {role}", role_sql,
+            f"REVOKE USAGE ON SEQUENCE public.account_external_identities_id_seq FROM {role}",
+            f"GRANT EXECUTE ON FUNCTION public.telegram_create_tester(uuid,timestamptz) TO {role}", role_sql,
+            f"REVOKE EXECUTE ON FUNCTION public.telegram_create_tester(uuid,timestamptz) FROM {role}",
+            f"GRANT CREATE ON DATABASE job_agent TO {role}", role_sql,
+            f"REVOKE CREATE ON DATABASE job_agent FROM {role}",
+            f"GRANT CREATE ON SCHEMA public TO {role}", role_sql,
+            f"REVOKE CREATE ON SCHEMA public FROM {role}",
+            f"GRANT pg_read_all_data TO {role}", role_sql,
+            f"REVOKE pg_read_all_data FROM {role}",
+            "GRANT SELECT ON public.agent_accounts TO PUBLIC", public_sql,
+            "ROLLBACK"]
+        rows = self.sql(";\n".join(statements) + ";")
+        public_initial = json.loads(rows[0])
+        self.assertTrue(all(value == 0 for value in public_initial.values()))
+        partial = json.loads(rows[1])
+        telegram_worker_prep.validate_recoverable_role(partial)
+        with self.assertRaises(RuntimeError):
+            telegram_worker_prep.validate_role(partial)
+        telegram_worker_prep.validate_role(json.loads(rows[2]))
+        for row in rows[3:-1]:
+            with self.assertRaises(RuntimeError):
+                telegram_worker_prep.validate_recoverable_role(json.loads(row))
+        self.assertGreater(json.loads(rows[-1])["tableAccess"], 0)
+        self.assertEqual("f", self.sql(f"SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='{role}');")[0])
+
+    def test_telegram_b2c3_admission_select(self):
+        owner = "10000000-0000-4000-8000-000000000001"
+        tester = "10000000-0000-4000-8000-000000000002"
+        suspended = "10000000-0000-4000-8000-000000000003"
+        query = telegram_operator.ADMISSION_SQL.replace(":bot", "$1")
+        setup = f"""
+BEGIN;
+INSERT INTO public.agent_accounts(id,role,state,feedback_namespace) VALUES
+ ('{owner}','OWNER','ACTIVE','synthetic_b2c3_owner'),
+ ('{tester}','TESTER','ACTIVE','acct_10000000000040008000000000000002'),
+ ('{suspended}','TESTER','SUSPENDED','acct_10000000000040008000000000000003');
+INSERT INTO public.account_profile_grants(account_id,profile_id,can_browse,can_decide,expires_at)
+ VALUES ('{owner}','alex-de',true,true,statement_timestamp()-interval '1 day'),
+ ('{tester}','alex-at',true,true,statement_timestamp()+interval '1 day');
+INSERT INTO public.account_external_identities(account_id,provider,issuer,telegram_user_id,private_chat_id,state,revoked_at)
+ VALUES ('{owner}','TELEGRAM','123',101,101,'ACTIVE',NULL),
+ ('{tester}','TELEGRAM','123',201,201,'ACTIVE',NULL),
+ ('{owner}','TELEGRAM','123',102,102,'REVOKED',statement_timestamp()),
+ ('{suspended}','TELEGRAM','123',301,301,'ACTIVE',NULL);
+INSERT INTO public.telegram_account_links(account_id,bot_id,purpose,expected_telegram_user_id,
+ token_digest,issued_at,capture_deadline,state)
+ VALUES ('{owner}','123','OWNER_CONNECT',111,sha256('b2c3-issued'::bytea),
+ statement_timestamp(),statement_timestamp()+interval '15 minutes','ISSUED'),
+ ('{suspended}','123','TESTER_CONNECT',311,sha256('b2c3-suspended'::bytea),
+ statement_timestamp(),statement_timestamp()+interval '15 minutes','ISSUED');
+INSERT INTO public.telegram_account_links(account_id,bot_id,purpose,expected_telegram_user_id,
+ token_digest,issued_at,capture_deadline,state,finished_at)
+ VALUES ('{owner}','123','OWNER_CONNECT',112,sha256('b2c3-cancelled'::bytea),
+ statement_timestamp()-interval '1 minute',statement_timestamp()+interval '14 minutes',
+ 'CANCELLED',statement_timestamp()),
+ ('{owner}','123','OWNER_CONNECT',113,sha256('b2c3-locked'::bytea),
+ statement_timestamp()-interval '1 minute',statement_timestamp()+interval '14 minutes',
+ 'LOCKED',statement_timestamp()),
+ ('{owner}','123','OWNER_CONNECT',114,sha256('b2c3-expired'::bytea),
+ statement_timestamp()-interval '16 minutes',statement_timestamp()-interval '1 minute',
+ 'EXPIRED',statement_timestamp());
+INSERT INTO public.telegram_account_links(account_id,bot_id,purpose,expected_telegram_user_id,
+ token_digest,issued_at,capture_deadline,state,candidate_telegram_user_id,candidate_private_chat_id,
+ captured_at,confirmation_deadline,code_verifier)
+ VALUES ('{tester}','123','TESTER_CONNECT',211,sha256('b2c3-captured'::bytea),
+ statement_timestamp()-interval '1 minute',statement_timestamp()+interval '14 minutes',
+ 'CAPTURED',211,211,statement_timestamp(),statement_timestamp()+interval '30 minutes',sha256('code'::bytea));
+INSERT INTO public.telegram_account_links(account_id,bot_id,purpose,expected_telegram_user_id,
+ token_digest,issued_at,capture_deadline,state,candidate_telegram_user_id,candidate_private_chat_id,
+ captured_at,confirmation_deadline,confirmed_identity_id,finished_at)
+ VALUES ('{owner}','123','OWNER_CONNECT',101,sha256('b2c3-confirmed'::bytea),
+ statement_timestamp()-interval '1 minute',statement_timestamp()+interval '14 minutes',
+ 'CONFIRMED',101,101,statement_timestamp(),statement_timestamp()+interval '30 minutes',
+ (SELECT id FROM public.account_external_identities WHERE telegram_user_id=101),statement_timestamp());
+PREPARE b2c3_admission(text) AS SELECT coalesce(
+ string_agg(user_id || ':' || role, ',' ORDER BY user_id),'-') FROM ({query}) q;
+EXECUTE b2c3_admission('123');
+EXECUTE b2c3_admission('999');
+UPDATE public.telegram_account_links SET issued_at=statement_timestamp()-interval '15 minutes',
+ capture_deadline=statement_timestamp() WHERE expected_telegram_user_id=111;
+UPDATE public.telegram_account_links SET captured_at=statement_timestamp()-interval '30 minutes',
+ confirmation_deadline=statement_timestamp() WHERE expected_telegram_user_id=211;
+EXECUTE b2c3_admission('123');
+UPDATE public.telegram_account_links SET state='EXPIRED',finished_at=statement_timestamp()
+ WHERE expected_telegram_user_id=111;
+UPDATE public.telegram_account_links SET state='EXPIRED',code_verifier=NULL,
+ finished_at=statement_timestamp() WHERE expected_telegram_user_id=211;
+INSERT INTO public.telegram_account_links(account_id,bot_id,purpose,expected_telegram_user_id,
+ token_digest,issued_at,capture_deadline,state)
+ VALUES ('{owner}','999','OWNER_CONNECT',901,sha256('b2c3-other-bot'::bytea),
+ statement_timestamp(),statement_timestamp()+interval '15 minutes','ISSUED');
+EXECUTE b2c3_admission('123');
+EXECUTE b2c3_admission('999');
+ROLLBACK;
+"""
+        rows = self.sql(setup)
+        self.assertEqual("101:OWNER,111:OWNER,201:TESTER,211:TESTER", rows[0])
+        self.assertEqual("-", rows[1])
+        self.assertEqual("101:OWNER,201:TESTER", rows[2])
+        self.assertEqual("101:OWNER,201:TESTER", rows[3])
+        self.assertEqual("901:OWNER", rows[4])
+        self.assertEqual("0", self.sql("SELECT count(*) FROM public.agent_accounts WHERE feedback_namespace='synthetic_b2c3_owner';")[0])
 
     def test_telegram_b2b_pending_account_selector_and_runtime_role(self):
         role = f"b2b_runtime_{uuid.uuid4().hex[:16]}"

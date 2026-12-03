@@ -148,8 +148,7 @@ def create_webhook_secret(ssm):
     return put_parameter(ssm, WEBHOOK_SECRET, secrets.token_urlsafe(32), overwrite=False)
 
 
-def db_expected(rds, cluster, migrator, bot_id):
-    query = """
+ADMISSION_SQL = """
 SELECT DISTINCT x.user_id::text, x.role FROM (
  SELECT i.telegram_user_id AS user_id, a.role
  FROM public.account_external_identities i
@@ -165,7 +164,10 @@ SELECT DISTINCT x.user_id::text, x.role FROM (
      OR (l.state='CAPTURED' AND l.confirmation_deadline > statement_timestamp()))
 ) x
 """
-    response = db_call(rds, cluster, migrator, query,
+
+
+def db_expected(rds, cluster, migrator, bot_id):
+    response = db_call(rds, cluster, migrator, ADMISSION_SQL,
                        ({"name": "bot", "value": {"stringValue": bot_id}},))
     rows = response.get("records")
     if not isinstance(rows, list):
