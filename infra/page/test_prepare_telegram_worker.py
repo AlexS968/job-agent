@@ -1,0 +1,159 @@
+"""Offline admission and recovery checks for the dedicated Telegram worker credential."""
+
+import io
+import json
+import sys
+import types
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import Mock, patch
+
+try:
+    import botocore.exceptions
+except ModuleNotFoundError:
+    botocore = types.ModuleType("botocore")
+    exceptions = types.ModuleType("botocore.exceptions")
+
+    class ClientError(Exception):
+        def __init__(self, response, operation_name):
+            self.response = response
+            super().__init__(operation_name)
+
+    exceptions.ClientError = ClientError
+    botocore.exceptions = exceptions
+    sys.modules.setdefault("botocore", botocore)
+    sys.modules.setdefault("botocore.exceptions", exceptions)
+
+try:
+    import boto3
+except ModuleNotFoundError:
+    sys.modules.setdefault("boto3", types.ModuleType("boto3"))
+
+import prepare_telegram_worker as worker
+
+
+class WorkerPreparationTest(unittest.TestCase):
+    def setUp(self):
+        self.account = "123456789012"
+        self.cluster = f"arn:aws:rds:us-east-1:{self.account}:cluster:synthetic"
+        self.credential = f"arn:aws:secretsmanager:us-east-1:{self.account}:secret:synthetic"
+        self.worker_secret = f"arn:aws:secretsmanager:us-east-1:{self.account}:secret:worker"
+        self.sts = Mock()
+        self.sts.get_caller_identity.return_value = {"Account": self.account}
+        self.clusters = Mock()
+        self.clusters.describe_db_clusters.return_value = {"DBClusters": [{
+            "DBClusterArn": self.cluster, "Status": "available", "HttpEndpointEnabled": True}]}
+        self.rds = Mock()
+        self.sql = []
+        self.state = None
+        self.migrations = "3"
+
+        def execute(**kwargs):
+            query = kwargs["sql"]
+            self.sql.append(query)
+            if query == "SELECT current_user::text":
+                value = worker.ROLE if kwargs["secretArn"] == self.worker_secret else worker.base.MIGRATOR
+            elif "flyway_schema_history" in query:
+                value = self.migrations
+            elif "telegram_receipt_stats()" in query:
+                value = json.dumps({"count": 2, "oldestAt": "2026-12-02T00:00:00Z",
+                                    "totalBytes": 16384})
+            elif "FROM pg_roles r WHERE" in query:
+                value = json.dumps(self.state) if self.state is not None else None
+            else:
+                value = None
+            return {"records": [[{"stringValue": value}]]} if value is not None else {"records": []}
+
+        self.rds.execute_statement.side_effect = execute
+        self.secrets = Mock()
+        self.secrets.describe_secret.side_effect = worker.ClientError(
+            {"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret")
+        self.secrets.create_secret.return_value = {"ARN": self.worker_secret}
+
+    def invoke(self, mode="prepare", worker_secret=None):
+        return worker.prepare(self.sts, self.clusters, self.rds, self.secrets,
+                              self.account, self.cluster, self.credential, self.credential,
+                              worker_secret, mode)
+
+    def valid_state(self):
+        return {"login": True, "inherit": False, "super": False, "createdb": False,
+                "createrole": False, "replication": False, "bypassrls": False,
+                "memberships": 0, "connect": True, "databaseCreate": False,
+                "schemaUsage": True, "schemaCreate": False, "tableAccess": 0,
+                "columnAccess": 0, "sequenceAccess": 0,
+                "allowedFunctions": len(worker.FUNCTIONS), "otherFunctions": 0}
+
+    def test_preflight_rejects_target_and_migration_mismatch_before_mutation(self):
+        self.sts.get_caller_identity.return_value = {"Account": "000000000000"}
+        with self.assertRaisesRegex(RuntimeError, "AWS account differs"):
+            self.invoke()
+        self.assertEqual([], self.sql)
+        self.sts.get_caller_identity.return_value = {"Account": self.account}
+        self.migrations = "2"
+        with self.assertRaisesRegex(RuntimeError, "V34-V36"):
+            self.invoke()
+        self.assertFalse(any(query.startswith(("CREATE ROLE", "GRANT")) for query in self.sql))
+
+    def test_verify_repeat_and_partial_recovery_are_fail_closed(self):
+        self.state = self.valid_state()
+        with self.assertRaisesRegex(RuntimeError, "Partial role bootstrap"):
+            self.invoke()
+        self.secrets.describe_secret.side_effect = None
+        self.secrets.describe_secret.return_value = {"ARN": self.worker_secret}
+        self.assertEqual("VERIFIED", self.invoke("verify", self.worker_secret))
+        self.assertEqual("REPLAY", self.invoke("prepare", self.worker_secret))
+        self.state["otherFunctions"] = 1
+        with self.assertRaisesRegex(RuntimeError, "effective privileges"):
+            self.invoke("verify", self.worker_secret)
+        self.secrets.describe_secret.side_effect = worker.ClientError(
+            {"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret")
+        self.state["otherFunctions"] = 0
+        self.rds.execute_statement.reset_mock()
+        with patch.object(worker.secrets, "token_urlsafe", return_value="synthetic-private-password"):
+            self.secrets.describe_secret.side_effect = [
+                worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
+                worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
+                {"ARN": self.worker_secret}]
+            self.assertEqual("PREPARED", self.invoke("recover"))
+        self.assertTrue(any(query.startswith("ALTER ROLE") for query in self.sql))
+        self.assertFalse(any("synthetic-private-password" in query for query in self.sql))
+
+    def test_prepare_grants_only_allowlist_and_never_logs_password(self):
+        original = self.rds.execute_statement.side_effect
+
+        def execute(**kwargs):
+            if kwargs["sql"].startswith("GRANT EXECUTE ON FUNCTION public.telegram_complete_reply"):
+                self.state = self.valid_state()
+            return original(**kwargs)
+
+        self.rds.execute_statement.side_effect = execute
+        self.secrets.describe_secret.side_effect = [
+            worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
+            worker.ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeSecret"),
+            {"ARN": self.worker_secret}]
+        with patch.object(worker.secrets, "token_urlsafe", return_value="synthetic-private-password"):
+            self.assertEqual("PREPARED", self.invoke())
+        grants = [query for query in self.sql if query.startswith("GRANT EXECUTE")]
+        self.assertEqual([f"GRANT EXECUTE ON FUNCTION {name} TO {worker.ROLE}"
+                          for name in worker.FUNCTIONS], grants)
+        self.assertNotIn("synthetic-private-password", "\n".join(self.sql))
+        self.assertEqual(worker.ROLE, json.loads(self.secrets.create_secret.call_args.kwargs[
+            "SecretString"])["username"])
+
+    def test_main_redacts_errors_and_never_prints_secret(self):
+        with patch.object(worker, "main", side_effect=RuntimeError("synthetic-private-password")):
+            output = io.StringIO()
+            with redirect_stderr(output), redirect_stdout(io.StringIO()):
+                self.assertEqual(1, worker.entrypoint())
+            self.assertNotIn("synthetic-private-password", output.getvalue())
+
+    def test_stats_uses_operator_preflight_without_role_or_secret_mutation(self):
+        self.assertEqual("RECEIPTS count=2 oldestAt=2026-12-02T00:00:00Z totalBytes=16384",
+                         self.invoke("stats"))
+        self.assertFalse(any(query.startswith(("CREATE ROLE", "GRANT", "ALTER ROLE"))
+                             for query in self.sql))
+        self.secrets.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

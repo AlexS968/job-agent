@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import uuid
 from pathlib import Path
 import re
@@ -138,7 +139,8 @@ class SqlIntegrationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.container = f"job-agent-page-it-{__import__('os').getpid()}"
-        subprocess.run(["docker", "run", "--rm", "-d", "--name", cls.container,
+        pull_option = ["--pull=never"] if os.environ.get("JOB_AGENT_TEST_NO_PULL") == "1" else []
+        subprocess.run(["docker", "run", "--rm", "-d", *pull_option, "--name", cls.container,
                         "-e", "POSTGRES_PASSWORD=synthetic-test-only", "postgres:17.11-alpine"],
                        check=True, capture_output=True)
         try:
@@ -172,6 +174,291 @@ class SqlIntegrationTest(unittest.TestCase):
         if result.returncode:
             raise AssertionError(result.stderr[:1000])
         return result.stdout.strip().splitlines()
+
+    def test_telegram_b2a_constraints_and_rollback(self):
+        rows = self.sql("""
+BEGIN;
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-owner')::text;
+SELECT public.telegram_command_fingerprint('123',7,'STATUS',NULL,456,456) IS NOT NULL,
+ public.telegram_command_fingerprint('123',7,'STATUS',decode(repeat('a',64),'hex'),456,456) IS NULL,
+ public.telegram_command_fingerprint('123',7,'START_LINK',NULL,456,456) IS NULL,
+ public.telegram_command_fingerprint('123',7,'START_LINK',decode(repeat('a',64),'hex'),456,456) IS NOT NULL;
+SELECT encode(public.telegram_command_fingerprint('123',7,'STATUS',NULL,456,456),'hex');
+SELECT outcome FROM public.telegram_process_update('123',NULL,'STATUS',NULL,456,456);
+SELECT outcome FROM public.telegram_process_update('123',7,'STATUS',decode(repeat('a',64),'hex'),456,456);
+SELECT outcome FROM public.telegram_process_update('123',7,'STATUS',NULL,456,NULL);
+SELECT outcome FROM public.telegram_process_update('123',7,'UNSUPPORTED',NULL,456,456);
+SELECT count(*) FROM public.telegram_update_receipts;
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',456,sha256(convert_to('rollback-token','UTF8')));
+CREATE FUNCTION public.synthetic_b2a_fail() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'synthetic receipt failure'; END; $$;
+CREATE TRIGGER synthetic_b2a_fail BEFORE INSERT ON public.telegram_update_receipts
+ FOR EACH ROW EXECUTE FUNCTION public.synthetic_b2a_fail();
+DO $$ BEGIN
+  BEGIN
+    PERFORM public.telegram_process_update('123',8,'START_LINK',
+      sha256(convert_to('rollback-token','UTF8')),456,456);
+    RAISE EXCEPTION 'expected failure';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM='expected failure' THEN RAISE; END IF;
+  END;
+END $$;
+SELECT state FROM public.telegram_account_links;
+SELECT count(*) FROM public.telegram_link_audit WHERE event_type='LINK_CAPTURE';
+SELECT count(*) FROM public.telegram_update_receipts;
+ROLLBACK;
+""")
+        self.assertRegex(rows[0], r"^[0-9a-f-]{36}$")
+        self.assertEqual("t|t|t|t", rows[1])
+        import hashlib
+        self.assertEqual(hashlib.sha256(b"v1|123|7|STATUS|-|456|456").hexdigest(), rows[2])
+        self.assertEqual(["INVALID"] * 4 + ["0", "OK", "ISSUED", "0", "0"], rows[3:])
+
+    def test_telegram_b2a_process_dedup_and_silent(self):
+        rows = self.sql("""
+BEGIN;
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-owner')::text;
+UPDATE public.agent_accounts SET ui_locale='de' WHERE role='OWNER';
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',456,sha256(convert_to('b2a-token','UTF8')));
+SELECT outcome FROM public.telegram_process_update('123',10,'START_LINK',
+ sha256(convert_to('b2a-token','UTF8')),457,457);
+SELECT count(*) FROM public.telegram_update_receipts;
+CREATE TEMP TABLE first_process AS SELECT * FROM public.telegram_process_update('123',10,'START_LINK',
+ sha256(convert_to('b2a-token','UTF8')),456,456);
+SELECT outcome,message_key,ui_locale,length(confirmation_code),claim_capability IS NOT NULL
+ FROM first_process;
+SELECT count(*),state FROM public.telegram_account_links GROUP BY state;
+SELECT position((SELECT confirmation_code FROM first_process) in
+ (SELECT to_jsonb(r)::text FROM public.telegram_update_receipts r WHERE update_id=10));
+SELECT outcome,confirmation_code IS NULL,claim_capability IS NULL
+ FROM public.telegram_process_update('123',10,'START_LINK',
+ sha256(convert_to('b2a-token','UTF8')),456,456);
+SELECT outcome,confirmation_code IS NULL,claim_capability IS NULL
+ FROM public.telegram_process_update('123',10,'STATUS',NULL,456,456);
+SELECT outcome,message_key,ui_locale FROM public.telegram_process_update('123',11,'STATUS',NULL,456,456);
+SELECT count(*) FROM public.telegram_update_receipts;
+SELECT count(*) FROM public.telegram_link_audit WHERE event_type='LINK_CAPTURE';
+ROLLBACK;
+""")
+        self.assertRegex(rows[0], r"^[0-9a-f-]{36}$")
+        self.assertEqual(["OK", "SILENT", "0", "OK|CONNECTION_CODE|de|64|t", "1|CAPTURED",
+                          "0", "REPLAY|t|t", "CONFLICT|t|t",
+                          "OK|STATUS_PENDING_CONFIRMATION|de", "2", "1"], rows[1:])
+
+    def test_telegram_b2a_claim_and_reconcile(self):
+        rows = self.sql("""
+BEGIN;
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-owner')::text;
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',456,sha256(convert_to('claim-token','UTF8')));
+CREATE TEMP TABLE first_code AS SELECT * FROM public.telegram_process_update('123',20,'START_LINK',
+ sha256(convert_to('claim-token','UTF8')),456,456);
+SELECT outcome,delivery_state FROM public.telegram_reconcile_update('123',20,'START_LINK',
+ sha256(convert_to('claim-token','UTF8')),456,456);
+SELECT outcome,delivery_state FROM public.telegram_reconcile_update('123',20,'START_LINK',
+ sha256(convert_to('claim-token','UTF8')),457,457);
+SELECT position((SELECT claim_capability::text FROM first_code) in
+ (SELECT to_jsonb(r)::text FROM public.telegram_update_receipts r WHERE update_id=20));
+SELECT outcome FROM public.telegram_claim_reply('123',20,'START_LINK',
+ sha256(convert_to('claim-token','UTF8')),456,456,gen_random_uuid());
+CREATE TEMP TABLE code_claim AS SELECT * FROM public.telegram_claim_reply('123',20,'START_LINK',
+ sha256(convert_to('claim-token','UTF8')),456,456,(SELECT claim_capability FROM first_code));
+SELECT outcome,message_key,claim_id IS NOT NULL FROM code_claim;
+SELECT public.telegram_complete_reply('123',20,'START_LINK',
+ sha256(convert_to('claim-token','UTF8')),456,456,(SELECT claim_id FROM code_claim),'DELIVERED',9001);
+SELECT outcome,claim_id IS NULL FROM public.telegram_claim_reply('123',20,'START_LINK',
+ sha256(convert_to('claim-token','UTF8')),456,456,(SELECT claim_capability FROM first_code));
+SELECT outcome,message_key FROM public.telegram_process_update('123',21,'STATUS',NULL,456,456);
+SELECT public.telegram_confirm_link((SELECT id FROM public.telegram_account_links),
+ '123','OWNER_CONNECT',456,(SELECT confirmation_code FROM first_code));
+CREATE TEMP TABLE status_claim_1 AS SELECT * FROM public.telegram_claim_reply('123',21,'STATUS',NULL,456,456,NULL);
+SELECT outcome,message_key FROM status_claim_1;
+SELECT public.telegram_complete_reply('123',21,'STATUS',NULL,456,456,
+ (SELECT claim_id FROM status_claim_1),'PROVEN_NOT_DELIVERED',NULL);
+CREATE TEMP TABLE status_claim_2 AS SELECT * FROM public.telegram_claim_reply('123',21,'STATUS',NULL,456,456,NULL);
+SELECT outcome,message_key FROM status_claim_2;
+SELECT public.telegram_complete_reply('123',21,'STATUS',NULL,456,456,
+ (SELECT claim_id FROM status_claim_1),'DELIVERED',9002);
+SELECT public.telegram_complete_reply('123',21,'STATUS',NULL,456,456,
+ (SELECT claim_id FROM status_claim_2),'PROVEN_NOT_DELIVERED',NULL);
+CREATE TEMP TABLE status_claim_3 AS SELECT * FROM public.telegram_claim_reply('123',21,'STATUS',NULL,456,456,NULL);
+SELECT outcome,message_key FROM status_claim_3;
+SELECT public.telegram_complete_reply('123',21,'STATUS',NULL,456,456,
+ (SELECT claim_id FROM status_claim_3),'PROVEN_NOT_DELIVERED',NULL);
+SELECT outcome FROM public.telegram_claim_reply('123',21,'STATUS',NULL,456,456,NULL);
+SELECT attempt_count,delivery_state FROM public.telegram_update_receipts WHERE update_id=21;
+SELECT outcome,message_key FROM public.telegram_process_update('123',22,'STATUS',NULL,456,456);
+SELECT public.telegram_disconnect_owner((SELECT id FROM public.agent_accounts WHERE role='OWNER'));
+SELECT outcome FROM public.telegram_claim_reply('123',22,'STATUS',NULL,456,456,NULL);
+SELECT outcome,delivery_state FROM public.telegram_reconcile_update('123',22,'STATUS',NULL,456,456);
+SELECT outcome,confirmation_code IS NULL,claim_capability IS NULL FROM
+ public.telegram_process_update('123',20,'START_LINK',sha256(convert_to('claim-token','UTF8')),456,456);
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
+ '123','OWNER_CONNECT',457,sha256(convert_to('lost-code-token','UTF8')));
+SELECT outcome FROM public.telegram_process_update('123',23,'START_LINK',
+ sha256(convert_to('lost-code-token','UTF8')),457,457);
+SELECT outcome FROM public.telegram_claim_reply('123',23,'START_LINK',
+ sha256(convert_to('lost-code-token','UTF8')),457,457,NULL);
+SELECT delivery_state,claim_verifier IS NULL FROM public.telegram_update_receipts WHERE update_id=23;
+CREATE TEMP TABLE pending_claim AS SELECT * FROM public.telegram_process_update('123',24,'STATUS',NULL,457,457);
+CREATE TEMP TABLE sending_claim AS SELECT * FROM public.telegram_claim_reply('123',24,'STATUS',NULL,457,457,NULL);
+SELECT outcome FROM public.telegram_claim_reply('123',24,'STATUS',NULL,457,457,NULL);
+SELECT public.telegram_complete_reply('123',24,'STATUS',NULL,457,457,
+ (SELECT claim_id FROM sending_claim),'DELIVERED',9003);
+ROLLBACK;
+""")
+        self.assertRegex(rows[0], r"^[0-9a-f-]{36}$")
+        self.assertEqual(["OK", "FOUND|PENDING", "CONFLICT|", "0", "MISMATCH",
+                          "OK|CONNECTION_CODE|t", "SENT", "SENT|t",
+                          "OK|STATUS_PENDING_CONFIRMATION", "OK", "OK|STATUS_ACTIVE", "PENDING",
+                          "OK|STATUS_ACTIVE", "STALE", "PENDING", "OK|STATUS_ACTIVE",
+                          "FAILED_PERMANENT", "FAILED_PERMANENT", "3|FAILED_PERMANENT",
+                          "OK|STATUS_ACTIVE", "OK", "SILENT", "FOUND|FAILED_PERMANENT",
+                          "REPLAY|t|t", "OK", "OK", "UNCERTAIN", "UNCERTAIN|t",
+                          "UNCERTAIN", "STALE"], rows[1:])
+
+    def test_telegram_b2a_runtime_acl_and_null_shapes(self):
+        role = f"b2a_worker_{uuid.uuid4().hex[:16]}"
+        functions = (
+            "telegram_process_update(text,bigint,text,bytea,bigint,bigint)",
+            "telegram_reconcile_update(text,bigint,text,bytea,bigint,bigint)",
+            "telegram_claim_reply(text,bigint,text,bytea,bigint,bigint,uuid)",
+            "telegram_complete_reply(text,bigint,text,bytea,bigint,bigint,uuid,text,bigint)",
+        )
+        grants = "\n".join(f"GRANT EXECUTE ON FUNCTION public.{fn} TO {role};" for fn in functions)
+        rows = self.sql(f"""
+BEGIN;
+CREATE ROLE {role} NOINHERIT;
+GRANT USAGE ON SCHEMA public TO {role};
+{grants}
+SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname='public' AND has_function_privilege('{role}',p.oid,'EXECUTE');
+SELECT has_table_privilege('{role}','public.telegram_update_receipts','SELECT');
+SELECT has_function_privilege('{role}',
+ 'public.telegram_capture_link(text,bytea,bigint,bigint)','EXECUTE');
+SELECT has_function_privilege('{role}',
+ 'public.telegram_receipt_stats()','EXECUTE');
+SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+ WHERE n.nspname='public' AND p.proname LIKE 'telegram_%'
+   AND p.proname IN ('telegram_process_update','telegram_reconcile_update',
+      'telegram_claim_reply','telegram_complete_reply','telegram_receipt_stats',
+      'telegram_command_fingerprint') AND a.grantee=0 AND a.privilege_type='EXECUTE';
+DO $$ BEGIN
+ BEGIN
+  INSERT INTO public.telegram_update_receipts(bot_id,update_id,command_kind,
+   command_fingerprint,telegram_user_id,private_chat_id,account_id,
+   result_code,message_key,ui_locale,reply_kind,delivery_state)
+  VALUES('123',99,'STATUS',sha256(convert_to('x','UTF8')),456,456,gen_random_uuid(),
+   'ACTIVE','STATUS_ACTIVE','en','ORDINARY',NULL);
+  RAISE EXCEPTION 'expected null state rejection';
+ EXCEPTION WHEN not_null_violation THEN NULL; END;
+END $$;
+SET LOCAL ROLE {role};
+SELECT outcome FROM public.telegram_process_update('123',100,'STATUS',NULL,456,456);
+SELECT outcome FROM public.telegram_reconcile_update('123',100,'STATUS',NULL,456,456);
+SELECT outcome FROM public.telegram_claim_reply('123',100,'STATUS',NULL,456,456,NULL);
+SELECT public.telegram_complete_reply('123',100,'STATUS',NULL,456,456,
+ gen_random_uuid(),'AMBIGUOUS',NULL);
+DO $$ BEGIN
+ BEGIN
+  PERFORM 1 FROM public.telegram_update_receipts;
+  RAISE EXCEPTION 'table unexpectedly readable';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  PERFORM public.telegram_capture_link('123',sha256(convert_to('x','UTF8')),456,456);
+  RAISE EXCEPTION 'capture unexpectedly executable';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+ROLLBACK;
+""")
+        self.assertEqual(["4", "f", "f", "f", "0", "SILENT", "NOT_FOUND",
+                          "NOT_FOUND", "NOT_FOUND"], rows)
+
+    def test_telegram_b2a_concurrent_duplicate_has_one_capture(self):
+        # Committed fixtures are removed even if a lock or assertion fails.
+        self.addCleanup(lambda: self.sql("""
+DELETE FROM public.telegram_update_receipts WHERE bot_id='123' AND update_id=990001;
+DELETE FROM public.telegram_link_audit WHERE account_id IN
+ (SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-b2a-owner');
+DELETE FROM public.telegram_account_links WHERE account_id IN
+ (SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-b2a-owner');
+DELETE FROM public.account_external_identities WHERE account_id IN
+ (SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-b2a-owner');
+DELETE FROM public.account_profile_grants WHERE account_id IN
+ (SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-b2a-owner');
+DELETE FROM public.agent_accounts WHERE feedback_namespace='synthetic-b2a-owner';
+"""))
+        rows = self.sql("""
+SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
+ 'synthetic-b2a-owner')::text;
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts
+ WHERE feedback_namespace='synthetic-b2a-owner'),'123','OWNER_CONNECT',990001,
+ sha256(convert_to('b2a-race-token','UTF8')));
+""")
+        self.assertEqual("OK", rows[1])
+        command = ["docker", "exec", "-i", self.container, "psql", "-X", "-q", "-A", "-t",
+                   "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "job_agent"]
+        gate = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, bufsize=1)
+
+        def close_gate():
+            if gate.poll() is None:
+                gate.kill()
+                gate.communicate(timeout=5)
+            for stream in (gate.stdin, gate.stdout, gate.stderr):
+                if stream and not stream.closed:
+                    stream.close()
+
+        self.addCleanup(close_gate)
+        gate.stdin.write("BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('123:990001',36)); "
+                         "SELECT 'GATE';\n")
+        gate.stdin.flush()
+        for _ in range(3):
+            if gate.stdout.readline().strip() == "GATE":
+                break
+        else:
+            self.fail("Update lock gate was not acquired")
+        result = [None, None]
+        sql = ("SELECT outcome,confirmation_code IS NOT NULL,claim_capability IS NOT NULL "
+               "FROM public.telegram_process_update('123',990001,'START_LINK',"
+               "sha256(convert_to('b2a-race-token','UTF8')),990001,990001);")
+
+        def submit(index):
+            result[index] = subprocess.run(command, input=sql, text=True,
+                                           capture_output=True, timeout=15)
+
+        threads = [threading.Thread(target=submit, args=(index,), daemon=True) for index in range(2)]
+        for thread in threads:
+            thread.start()
+        for _ in range(40):
+            waiting = self.sql("SELECT count(*) FROM pg_stat_activity WHERE datname='job_agent' "
+                               "AND wait_event_type='Lock' AND query LIKE '%telegram_process_update%';")[0]
+            if waiting == "2":
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("Two concurrent duplicate calls did not reach the held advisory lock")
+        gate.stdin.write("COMMIT;\n")
+        gate.stdin.flush()
+        for thread in threads:
+            thread.join(timeout=15)
+            self.assertFalse(thread.is_alive())
+        for reply in result:
+            self.assertEqual(0, reply.returncode, safe_error(reply.stderr))
+        self.assertEqual(["OK|t|t", "REPLAY|f|f"], sorted(reply.stdout.strip() for reply in result))
+        self.assertEqual(["1|CAPTURED", "1"], self.sql("""
+SELECT count(*),state FROM public.telegram_account_links
+ WHERE account_id=(SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-b2a-owner')
+ GROUP BY state;
+SELECT count(*) FROM public.telegram_update_receipts WHERE bot_id='123' AND update_id=990001;
+"""))
 
     def test_telegram_core_crypto_tester_idempotency_and_grant_limits(self):
         rows = self.sql("""
@@ -414,7 +701,7 @@ ROLLBACK;
                       f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO {role};\n")
         docker("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database,
                input_text=setup)
-        for version in (34, 35):
+        for version in (34, 35, 36):
             migration = next((ROOT / "src/main/resources/db/migration").glob(f"V{version}__*.sql"))
             docker("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database,
                    input_text=migration.read_text())
@@ -424,14 +711,17 @@ SELECT r.rolname,
  has_sequence_privilege(r.rolname,'public.telegram_link_audit_id_seq','USAGE'),
  has_function_privilege(r.rolname,
   'public.telegram_capture_link(text,bytea,bigint,bigint)','EXECUTE'),
- has_function_privilege(r.rolname,'public.telegram_create_tester(uuid,timestamptz)','EXECUTE')
+ has_function_privilege(r.rolname,'public.telegram_create_tester(uuid,timestamptz)','EXECUTE'),
+ has_table_privilege(r.rolname,'public.telegram_update_receipts','SELECT'),
+ has_function_privilege(r.rolname,
+  'public.telegram_process_update(text,bigint,text,bytea,bigint,bigint)','EXECUTE')
 FROM pg_roles r WHERE r.rolname IN
  ('job_agent_app','job_agent_page_reader','job_agent_feedback_writer')
 ORDER BY r.rolname;
 """
         output = docker("psql", "-X", "-q", "-A", "-t", "-F", "|", "-v", "ON_ERROR_STOP=1",
                         "-U", "postgres", "-d", database, input_text=query)
-        self.assertEqual([f"{role}|f|f|f|f" for role in sorted(roles)], output.splitlines())
+        self.assertEqual([f"{role}|f|f|f|f|f|f" for role in sorted(roles)], output.splitlines())
 
     def test_telegram_deadlines_constraints_and_tester_revocation(self):
         rows = self.sql("""
