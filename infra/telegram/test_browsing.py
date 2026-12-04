@@ -76,7 +76,7 @@ class BrowsingTest(unittest.TestCase):
             visible=html.unescape(re.sub(r'<[^>]*>','',rendered['text']))
             self.assertLessEqual(ui.units(visible),3500)
             self.assertIn(ui.COPY[locale]['source'],visible)
-            self.assertIn(ui.COPY[locale]['staging'],visible)
+            self.assertNotIn('C2', visible)
 
     def test_menu_profiles_help_empty_end_and_no_fake_decisions(self):
         for view in ("MENU", "HELP", "PROFILES", "EMPTY", "END", "ERROR"):

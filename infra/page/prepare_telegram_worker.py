@@ -201,9 +201,9 @@ def prepare(sts, clusters, rds, client, account, cluster, admin, migrator,
         if base.one_text(call(rds, cluster, worker_secret, "SELECT current_user::text")) != ROLE:
             raise RuntimeError("Worker credential does not resolve to reviewed role")
         versions = base.one_text(call(rds, cluster, migrator,
-            "SELECT count(*)::text FROM flyway_schema_history WHERE version IN ('37','38','39') AND success"))
-        if versions != "3":
-            raise RuntimeError("V37-V39 migration prerequisites are not verified")
+            "SELECT count(*)::text FROM flyway_schema_history WHERE version IN ('37','38','39','40') AND success"))
+        if versions != "4":
+            raise RuntimeError("V37-V40 migration prerequisites are not verified")
         for function in LEGACY_FUNCTIONS:
             present = base.one_text(call(rds, cluster, admin,
                 f"SELECT has_function_privilege('{ROLE}','{function}','EXECUTE')::text"))
