@@ -512,6 +512,159 @@ ROLLBACK;
 """)
         self.assertEqual(['OK','1','0'],rows)
 
+    def test_himalayas_facts_projection_and_context(self):
+        query = page.SQL
+        for key, value in {'legacy_owner':"''", 'owner':"'c1-owner'", 'profile':"'alex-de'",
+                           'source':"'ALL'", 'status':"'ALL'", 'limit':'1', 'offset':'0'}.items():
+            query = query.replace(':'+key, value)
+        projection = "SELECT (row_to_json(projected)->>'source_facts')::jsonb->>'employer' FROM ("+query+") projected;"
+        rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+"""
+CREATE TEMP TABLE original AS SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ALL') c;
+INSERT INTO public.source_item_facts(source_item_id,facts) VALUES (88002,
+ '{"version":"himalayas-facts-v1","employer":"Synthetic advertised employer","salary":{"minSalary":80,"maxSalary":120,"currency":"USD","period":"hourly"},"skills":[{"name":"Java","key":"java","requirement":"MENTIONED","evidence":"Java or Kotlin"}]}'::jsonb);
+CREATE TEMP TABLE updated AS SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ALL') c;
+SELECT c->>'employer',c->'sourceFacts'->'salary'->>'period',c->'sourceFacts'->'skills'->0->>'evidence' FROM updated;
+SELECT (SELECT c->>'contextHash' FROM original)=(SELECT c->>'contextHash' FROM updated);
+SELECT c->'reviewContext'->>'version' FROM updated;
+DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader; END IF; END $$;
+GRANT USAGE ON SCHEMA public TO job_agent_page_reader;
+GRANT SELECT(source_item_id,facts) ON public.source_item_facts TO job_agent_page_reader;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT facts->>'employer' FROM public.source_item_facts WHERE source_item_id=88002;
+RESET ROLE;
+/* website_projection */
+SET LOCAL ROLE job_agent_page_reader;
+RESET ROLE;
+SELECT has_table_privilege('job_agent_page_reader','public.source_item_facts','INSERT');
+SELECT NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+ WHERE c.oid='public.source_item_facts'::regclass AND a.grantee=0);
+ROLLBACK;
+""".replace("/* website_projection */", projection))
+        self.assertEqual(['Synthetic advertised employer|hourly|Java or Kotlin','t','review-v1',
+                          'Synthetic advertised employer','Synthetic advertised employer','f','t'],rows)
+
+    def test_himalayas_facts_rich_page_and_details(self):
+        from unittest.mock import patch
+        import test_handler
+        import telegram_browsing as ui
+        facts = {'version':'himalayas-facts-v1','employer':'Example 技術 employer',
+                 'employerVerification':'UNVERIFIED','contract':'Full Time','workload':'38,5 Stunden pro Woche',
+                 'arrangement':'REMOTE','remoteEvidence':'überwiegend remote','locationRestrictions':['Germany'],
+                 'salary':{'minSalary':80000,'maxSalary':120000,'currency':'EUR','period':'annual',
+                           'evidence':'Evidence ' * 500},
+                 'summary':'Java und Kotlin für robuste Systeme. 技術 ' * 25,
+                 'description':'Full detailed description 技術 ' * 150,
+                 'conditions':['Die Arbeit läuft überwiegend remote. Kundentermine finden meist in Frankfurt am Main statt, alle paar Wochen für einzelne Tage.',
+                               'Compensation is output-based; experts are paid per task. ' * 8],
+                 'skillCandidates':[{'name':'Temporal'+str(i),'key':'temporal'+str(i),'requirement':'REQUIRED',
+                     'status':'UNRECOGNIZED','evidence':'Explicit source list: Java, Temporal 技術 ' * 10} for i in range(24)],
+                 'unparsedRequirements':[{'text':'Design resilient systems across independent teams 技術 ' * 10,
+                     'requirement':'REQUIRED','truncated':False} for _ in range(6)],
+                 'skills':[{'name':name,'key':str(i),'requirement':('REQUIRED','PREFERRED','MENTIONED')[i%3],
+                            'evidence':('Evidence for '+name+' 技術 ') * 20}
+                           for i,name in enumerate(['Java','Kotlin','Spring Boot','Docker','AWS','React']*4)]}
+        literal = "'"+json.dumps(facts,ensure_ascii=False).replace("'","''")+"'::jsonb"
+        query = page.SQL
+        for key,value in {'legacy_owner':"''",'owner':"'c1-owner'",'profile':"'alex-de'",'source':"'ALL'",
+                          'status':"'ALL'",'limit':'20','offset':'0'}.items():
+            query=query.replace(':'+key,value)
+        fixture = self.c1_sent_menu(isolate_vacancies=True)+self.c1_vacancies()+"""
+INSERT INTO public.vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT id,88001,'himalayas',id::text,'Java Engineer 技術 '||id,'Germany',repeat('a',64)
+ FROM generate_series(88003,88020) id;
+INSERT INTO public.source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT id,'himalayas',id::text,'himalayas',id::text,'https://example.test/'||id,now(),
+ '{}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64) FROM generate_series(88003,88020) id;
+INSERT INTO public.vacancy_sources(vacancy_id,source_item_id) SELECT id,id FROM generate_series(88003,88020) id;
+INSERT INTO public.vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ SELECT id,id,repeat('a',64),'https://himalayas.app/companies/example/jobs/java-engineer-'||id
+ FROM generate_series(88001,88020) id;
+INSERT INTO public.source_item_facts(source_item_id,facts) SELECT id,/*facts*/ FROM generate_series(88001,88020) id;
+DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader; END IF; END $$;
+""".replace('/*facts*/',literal)
+        grants=';'.join(reader.GRANTS)+';GRANT SELECT ('+','.join(feedback.READ_COLUMNS)+') ON public.review_feedback TO job_agent_page_reader;'
+        rows=self.sql(fixture+grants+"SET LOCAL ROLE job_agent_page_reader; SELECT row_to_json(projected)::text FROM ("+query+") projected; RESET ROLE;"+"""
+UPDATE public.telegram_browse_navigation SET view='CARD',vacancy_id=88020,expanded=false,
+ context_hash=(public.telegram_review_card('alex-de','c1-owner',88020,NULL,88020,'ALL')->>'contextHash');
+SELECT public.telegram_review_screen(account_id,public.telegram_review_card('alex-de','c1-owner',88020,NULL,88020,'ALL'))::text FROM public.telegram_browse_navigation;
+UPDATE public.telegram_browse_navigation SET expanded=true;
+SELECT public.telegram_review_screen(account_id,public.telegram_review_card('alex-de','c1-owner',88020,NULL,88020,'ALL'))::text FROM public.telegram_browse_navigation;
+ROLLBACK;
+""")
+        self.assertEqual(22,len(rows))
+        cells=[]
+        for line in rows[:20]:
+            values=json.loads(line,object_pairs_hook=lambda pairs:[value for _,value in pairs])
+            cells.append([{'isNull':True} if value is None else {'booleanValue':value} if isinstance(value,bool)
+                          else {'longValue':value} if isinstance(value,int) else {'stringValue':value} for value in values])
+        request=test_handler.event();request['queryStringParameters']['status']='ALL'
+        with patch.dict(os.environ,{'DB_CLUSTER_ARN':'synthetic','DB_READER_SECRET_ARN':'synthetic','ACCOUNT_FOUNDATION_ENABLED':'false','COGNITO_ISSUER':'https://synthetic-issuer.test'}):
+            response=page.read_page(request,test_handler.FakeDataApi(cells))
+        self.assertEqual(200,response['statusCode'])
+        body=json.loads(response['body'])
+        print('FACTS_PAGE_BYTES',len(response['body'].encode('utf-8')))
+        self.assertEqual(20,len(body['items']))
+        self.assertEqual(20,len({item['vacancyId'] for item in body['items']}))
+        self.assertTrue(all(item['url'].startswith('https://himalayas.app/') for item in body['items']))
+        self.assertLessEqual(len(response['body'].encode('utf-8')),page.MAX_BODY)
+        for item in body['items']:
+            compact=item['sourceFacts']
+            self.assertNotIn('skills',compact)
+            self.assertNotIn('conditions',compact)
+            self.assertNotIn('description',compact)
+            self.assertNotIn('salaryEvidence',compact)
+            self.assertNotIn('skillCandidates',compact)
+            self.assertNotIn('unparsedRequirements',compact)
+            self.assertIn('skillGroups',compact)
+            self.assertLessEqual(len(json.dumps(compact,ensure_ascii=False).encode()),1800)
+        compact,details=map(json.loads,rows[-2:])
+        self.assertEqual('CARD',compact['view']);self.assertEqual('CARD',details['view'])
+        self.assertNotIn('skills',compact['card']['sourceFacts'])
+        self.assertIn('skills',details['card']['sourceFacts'])
+        self.assertEqual(16,len(details['card']['sourceFacts']['skillCandidates']))
+        self.assertTrue(details['card']['sourceFacts']['skillCandidatesTruncated'])
+        self.assertIn('unparsedRequirements',details['card']['sourceFacts'])
+        self.assertNotIn('skillCandidates',compact['card']['sourceFacts'])
+        self.assertIn('alle paar Wochen',json.dumps(details['card']['sourceFacts']))
+        for screen in (compact,details):
+            self.assertLessEqual(len(json.dumps(screen,ensure_ascii=False).encode()),32000)
+            for locale in ('en','de','ru'):
+                screen['locale']=locale
+                rendered=ui.render_screen(screen,None)
+                self.assertLessEqual(ui.units(__import__('html').unescape(re.sub('<[^>]*>','',rendered['text']))),3500)
+        # Compact projection remains idempotent when review_screen projects a card again.
+        self.assertEqual(body['items'][0]['sourceFacts'],compact['card']['sourceFacts'])
+
+
+        # The same public examples pass Java extraction, real SQL transport projection,
+        # then the final EN/DE/RU renderer, rather than a separate mock formatter.
+        examples=json.loads((ROOT/'infra/telegram/card_examples.json').read_text())
+        statements=[]
+        for card in examples:
+            raw="'"+json.dumps(card['sourceFacts'],ensure_ascii=False).replace("'","''")+"'::jsonb"
+            statements += ["SELECT public.source_facts_projection("+raw+",false)::text;",
+                           "SELECT public.source_facts_projection("+raw+",true)::text;"]
+        projections=self.sql('\n'.join(statements));projected=[]
+        for index,card in enumerate(examples):
+            record={}
+            for expanded,key in ((False,'card'),(True,'details')):
+                current={**card,'sourceFacts':json.loads(projections[index*2+int(expanded)])}
+                record[key]=current
+                for locale in ('en','de','ru'):
+                    screen={'view':'CARD','profile':'alex-de','locale':locale,'actions':{},'expanded':expanded,'card':current}
+                    rendered=ui.render_screen(screen,None)
+                    text=__import__('html').unescape(re.sub('<[^>]*>','',rendered['text']))
+                    self.assertLessEqual(ui.units(text),3500)
+                    self.assertIn(ui.FACT_COPY[locale]['updated']+':',text)
+                    self.assertIn(ui.FACT_COPY[locale]['countryUnknown'],text)
+                    if expanded and 'rockstardevelopers' in card['url']:
+                        self.assertIn('Frankfurt am Main',text);self.assertIn('alle paar Wochen',text)
+            projected.append(record)
+        output=ROOT/'target/projected-card-examples.json';output.parent.mkdir(exist_ok=True)
+        output.write_text(json.dumps(projected,ensure_ascii=False,indent=2))
+        print('REAL_CARD_RENDER_CASES',len(examples)*3*2)
+
     def test_telegram_c1_menu_profiles_locale(self):
         rows = self.sql(self.c1_sent_menu() + """
 SELECT c->'screen'->>'view',c->'screen'->>'profile',c->'screen'->>'locale' FROM c1_claim;

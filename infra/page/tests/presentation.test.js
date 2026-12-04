@@ -424,9 +424,9 @@ test("shared dates distinguish timestamp certainty, date-only, fixed relative ag
   }
   const timestamp = render({kind:"TIMESTAMP",value:"2026-11-28T12:00:00Z",precision:"PROVIDER_APPROXIMATE"});
   assert.match(timestamp,/provider-derived, approximate/);
-  assert.match(timestamp,/First stored.*2026-11-29/);
+  assert.match(timestamp,/First stored.*29.11.2026/);
   const date = render({kind:"DATE_ONLY",value:"2026-11-28",precision:"SOURCE_REPORTED"});
-  assert.match(date,/2026-11-28 \(date only; no exact time\)/); assert.doesNotMatch(date,/2026-11-28T00/);
+  assert.match(date,/28.11.2026 \(date only; no exact time\)/); assert.doesNotMatch(date,/2026-11-28T00/);
   const relative = render({kind:"RELATIVE",wording:"2 days ago",referenceTime:"2026-11-28T12:00:00Z"},
     {firstAlertReceivedAt:"2026-11-29T08:00:00Z",latestAlertReceivedAt:"2026-11-29T09:00:00Z"});
   assert.match(relative,/2 days ago.*as observed at 2026-11-28T12:00:00Z/);
@@ -666,4 +666,66 @@ test("filter/profile replacement failure clears old actions but failed further-p
     assert.equal(context.document.querySelector("#retry").hidden,false);
     assert.equal(storage.length,1);
   }
+});
+
+
+test("shared Himalayas facts retain pay period, source restrictions and skill evidence", () => {
+  const context=app();
+  context.item={...vacancy,sourceFacts:{version:"himalayas-facts-v1",detail:true,employer:"micro1",contract:"Contractor",
+    workload:"15 hrs a week",remoteEvidence:"Remote (Globally)",locationRestrictions:[],
+    salary:{minSalary:80,maxSalary:120,currency:"USD",period:"hourly"},summary:"Train AI models.",
+    description:"Create reproducible environments.",conditions:["Experts are paid per task."],
+    skills:[{name:"JAVA",key:"java",requirement:"REQUIRED",evidence:"Python, JAVA or Rust"}]}};
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
+  assert.match(card.textContent,/80–120 USD \/ hourly/);
+  assert.match(card.textContent,/Remote \(Globally\)/);
+  assert.match(card.textContent,/Create reproducible environments/);
+  assert.match(card.textContent,/Python, JAVA or Rust/);
+  assert.match(card.textContent,/paid per task/);
+});
+
+test("real Himalayas pubDate is an update time on every saved example", () => {
+  const examples=JSON.parse(fs.readFileSync(path.join(__dirname,"../../telegram/card_examples.json"),"utf8"));
+  for (const example of examples) {
+    const context=app();context.facts=example.dateFacts;
+    assert.equal(context.facts.publication.field,"pubDate");
+    const section=vm.runInContext('renderVacancyDates(facts,"HIMALAYAS")',context);
+    assert.match(section.textContent,/Source-reported update time: 03.12.2026/);
+    assert.doesNotMatch(section.textContent,/Source-reported publication time/);
+    assert.doesNotMatch(section.children.slice(0,2).map(c=>c.textContent).join(" "),/2026-12-03T/);
+  }
+});
+
+test("compact card loads source evidence only on Details through exact lookup", async () => {
+  const context=app();context.requests=[];
+  context.item={...vacancy,reviewContext:{version:"review-v1",hash:"a".repeat(64)},
+    sourceFacts:{version:"himalayas-facts-v1",summary:"Short source summary",skillGroups:{REQUIRED:["Java"],MENTIONED:["Git"]}}};
+  context.page={profile:"alex-de",items:[{...context.item,sourceFacts:{...context.item.sourceFacts,detail:true,
+    description:"Long stored source text",conditions:["Visits Frankfurt every few weeks."],
+    skills:[{name:"Java",requirement:"REQUIRED",evidence:"Java or Kotlin required."}]}}]};
+  vm.runInContext('readRecovery.read=async url => {requests.push(url);return {ok:true,json:async()=>page};}',context);
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
+  assert.equal(context.requests.length,0);
+  assert.doesNotMatch(card.textContent,/Long stored source text|Java or Kotlin required/);
+  const details=card.children.find(c=>c.tag==="details");
+  details.open=true;await details.listeners.toggle();
+  assert.equal(context.requests.length,1);
+  assert.match(context.requests[0],/vacancyId=1/);
+  assert.match(card.textContent,/Java or Kotlin required|Long stored source text/);
+  assert.match(card.textContent,/Visits Frankfurt/);
+  await details.listeners.toggle();assert.equal(context.requests.length,1);
+});
+
+
+test("unknown source labels remain separate from dictionary skills and prose requirements", () => {
+  const context=app();context.item={...vacancy,sourceFacts:{version:"himalayas-facts-v1",detail:true,
+    skillGroups:{REQUIRED:["Java"]},skills:[{name:"Java",requirement:"REQUIRED",evidence:"Java and Temporal"}],
+    skillCandidates:[{name:"Temporal",key:"temporal",requirement:"REQUIRED",status:"UNRECOGNIZED",evidence:"Required skills: Java, Temporal"}],
+    unparsedRequirements:[{text:"Design reliable workflows across teams",requirement:"REQUIRED",truncated:false}]}};
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
+  assert.match(card.textContent,/Required: Java/);
+  assert.match(card.textContent,/Additional source names — normalization unverified/);
+  assert.match(card.textContent,/Temporal/);
+  assert.match(card.textContent,/Requirement text: Design reliable workflows/);
+  assert.doesNotMatch(card.textContent,/UNRECOGNIZED/);
 });

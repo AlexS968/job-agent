@@ -257,6 +257,14 @@ public class JobAgentApplication {
                 LOGGER.info("LinkedIn enrichment snapshot association verified; no new collection submitted");
             }
             case "--mode=himalayas-intake" -> runHimalayasIntake(args, context);
+            case "--mode=himalayas-facts-backfill" -> {
+                requireOnlyOptions(args, "--mode=himalayas-facts-backfill", "--after-id=", LIMIT_OPTION);
+                var result = context.getBean(com.alexs.jobagent.source.service.HimalayasFactsService.class)
+                        .backfill(optionalLong(args, "--after-id=", 0),
+                                Math.toIntExact(optionalLong(args, LIMIT_OPTION, 100)));
+                LOGGER.info("Himalayas facts backfill: examined={}, last_source_item_id={}, failed={}",
+                        result.examined(), result.lastSourceItemId(), result.failed());
+            }
             case "--mode=evaluation-input-refresh" -> {
                 requireOnlyOptions(args, "--mode=evaluation-input-refresh", "--after-id=", LIMIT_OPTION);
                 var refreshed = evaluations.refreshInputs(optionalLong(args, "--after-id=", 0),

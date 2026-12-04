@@ -455,7 +455,45 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
       card.append(details);
     }
   }
-  card.append(renderVacancyDates(item.dateFacts || {}));
+  if (item.sourceFacts && item.sourceFacts.version === "himalayas-facts-v1") {
+    const facts = item.sourceFacts;
+    if (facts.contract || facts.workload) card.append(paragraph([facts.contract, facts.workload].filter(Boolean).join(" · ")));
+    if (facts.remoteEvidence) card.append(paragraph("Source remote terms: " + facts.remoteEvidence));
+    if (facts.locationRestrictions?.length) card.append(paragraph("Countries reported by source: " + facts.locationRestrictions.join(", ")));
+    const salary = facts.salary;
+    if (salary) {
+      const range = [...new Set([salary.minSalary, salary.maxSalary].filter(x => x != null))].join("–");
+      card.append(paragraph("Pay: " + (salary.qualifier === "AT_LEAST" ? "from " : "") + range + " " +
+        (salary.currency || "") + (salary.period ? " / " + salary.period : "")));
+    }
+    if (facts.summary) card.append(paragraph(facts.summary));
+    const groups = facts.skillGroups || {};
+    if (!facts.skillGroups) for (const skill of facts.skills || []) {
+      (groups[skill.requirement || "MENTIONED"] ||= []).push(skill.name);
+    }
+    for (const [key,label] of [["REQUIRED","Required"],["PREFERRED","Preferred"],["MENTIONED","Mentioned"]]) {
+      if (groups[key]?.length) card.append(paragraph(label + ": " + [...new Set(groups[key])].join(", ")));
+    }
+    const details = document.createElement("details"), label = document.createElement("summary"), content = document.createElement("div");
+    label.textContent = "Stored source description and evidence"; details.append(label,content);
+    let loaded = false, loading = false;
+    if (facts.detail) { appendSourceFactDetails(content,facts); loaded = true; }
+    details.addEventListener("toggle", async () => {
+      if (!details.open || loaded || loading) return;
+      loading = true; content.replaceChildren(paragraph("Loading stored details…"));
+      try {
+        const refreshed = await readRecoveryVacancy(feedbackOwner,selectedProfile,item.vacancyId);
+        if (!refreshed) { content.replaceChildren(); return; }
+        if (refreshed.reviewContext?.hash !== item.reviewContext?.hash) {
+          content.replaceChildren(paragraph("Source context changed. Reload this vacancy before using its details.")); return;
+        }
+        content.replaceChildren(); appendSourceFactDetails(content,refreshed.sourceFacts || {}); loaded = true;
+      } catch (_) { content.replaceChildren(paragraph("Stored details could not be loaded. Close and reopen to retry.")); }
+      finally { loading = false; }
+    });
+    card.append(details);
+  }
+  card.append(renderVacancyDates(item.dateFacts || {}, item.source));
   card.append(paragraph("Advertised working arrangement: " + ({REMOTE:"Remote",HYBRID:"Hybrid",ONSITE:"On-site"}[item.workingArrangement] || "Unknown or conflicting") + ". This is not work-country eligibility."));
   const explanation = item.explanation;
   card.append(paragraph("Application assessment: " + explanation.decisionLabel),
@@ -474,15 +512,49 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
   return card;
 }
 
-function renderVacancyDates(facts) {
+function appendSourceFactDetails(content, facts) {
+  for (const condition of [...new Set(facts.conditions || [])]) content.append(paragraph(condition));
+  const priority = {REQUIRED:0,PREFERRED:1,MENTIONED:2}, seen = new Set();
+  for (const skill of [...(facts.skills || [])].sort((a,b) => (priority[a.requirement] ?? 2)-(priority[b.requirement] ?? 2))) {
+    const key = (skill.evidence || "").replace(/\s+/g," ").toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key); content.append(paragraph(`${skill.requirement}: ${skill.evidence}`));
+  }
+  if (facts.skillCandidates?.length) content.append(paragraph("Additional source names — normalization unverified"));
+  for (const candidate of facts.skillCandidates || []) {
+    content.append(paragraph(`${candidate.name} (${readable(candidate.requirement)})`));
+    const key=(candidate.evidence || "").replace(/\s+/g," ").toLowerCase();
+    if (key && !seen.has(key)) { seen.add(key); content.append(paragraph(candidate.evidence)); }
+  }
+  for (const requirement of facts.unparsedRequirements || []) {
+    const key=(requirement.text || "").replace(/\s+/g," ").toLowerCase();
+    if (key && !seen.has(key)) { seen.add(key); content.append(paragraph("Requirement text: " + requirement.text)); }
+  }
+  if (facts.skillCandidatesTruncated || facts.unparsedRequirementsTruncated) {
+    content.append(paragraph("Additional source records remain in the stored observation."));
+  }
+  if (facts.description) content.append(paragraph(facts.description));
+}
+function readableSourceDate(value) {
+  if (typeof value !== "string") return "unknown";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split("-").reverse().join(".");
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "unknown";
+  const iso = date.toISOString();
+  return iso.slice(0,10).split("-").reverse().join(".") + " · " + iso.slice(11,16) + " (UTC)";
+}
+function renderVacancyDates(facts, source) {
   const section = document.createElement("section");
   const publication = facts.publication || {};
-  let label = "Publication date unknown";
+  const updated = (publication.field === "pubDate" && (source === "HIMALAYAS" || publication.namespace === "himalayas")) ||
+    ["updatedAt","updated_at","updatedDate","lastModified"].includes(publication.field);
+  const meaning = updated ? "update" : "publication";
+  let label = updated ? "Source update time unknown" : "Publication date unknown";
   if (publication.kind === "TIMESTAMP" && publication.value) {
-    label = `Source-reported publication time: ${publication.value}` +
+    label = `Source-reported ${meaning} time: ${readableSourceDate(publication.value)}` +
       (publication.precision === "PROVIDER_APPROXIMATE" ? " (provider-derived, approximate)" : " (source claim, not independently verified)");
   } else if (publication.kind === "DATE_ONLY" && publication.value) {
-    label = `Source-reported publication date: ${publication.value} (date only; no exact time)` +
+    label = `Source-reported ${meaning} date: ${readableSourceDate(publication.value)} (date only; no exact time)` +
       (publication.precision === "PROVIDER_APPROXIMATE" ? " (provider-derived, approximate)" : "");
   } else if (publication.kind === "RELATIVE" && publication.wording) {
     label = `Source publication wording: “${publication.wording}”` +
@@ -491,7 +563,7 @@ function renderVacancyDates(facts) {
   }
   if (publication.explanation && publication.kind === "UNKNOWN") label += ". " + publication.explanation;
   section.append(paragraph(label), paragraph(facts.firstStoredAt
-    ? `First stored in Job Agent: ${facts.firstStoredAt}` : "First storage time unknown"));
+    ? `First stored in Job Agent: ${readableSourceDate(facts.firstStoredAt)}` : "First storage time unknown"));
   if (facts.firstAlertReceivedAt) section.append(paragraph(`First alert received: ${facts.firstAlertReceivedAt}` +
     (facts.latestAlertReceivedAt !== facts.firstAlertReceivedAt ? `; latest alert received: ${facts.latestAlertReceivedAt}` : "") +
     ". Alert receipt is not publication."));
