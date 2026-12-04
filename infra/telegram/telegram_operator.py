@@ -226,7 +226,7 @@ def post_json(url, payload, opener=None):
 
 
 def telegram_method(token, method, data=None, sender=post_json):
-    if method not in ("getMe", "setWebhook", "getWebhookInfo", "deleteWebhook"):
+    if method not in ("getMe", "setWebhook", "getWebhookInfo", "deleteWebhook", "setMyCommands", "getMyCommands"):
         raise Stopped("Unsupported Telegram operation")
     return sender(f"https://api.telegram.org/bot{token}/{method}", data or {})
 
@@ -260,7 +260,7 @@ def webhook_info(token, sender=post_json):
 
 
 def register_webhook(token, secret, endpoint, sender=post_json):
-    payload = {"url": endpoint, "allowed_updates": ["message"],
+    payload = {"url": endpoint, "allowed_updates": ["message", "callback_query"],
                "max_connections": 2, "drop_pending_updates": False,
                "secret_token": secret}
     for _ in range(2):
@@ -271,9 +271,29 @@ def register_webhook(token, secret, endpoint, sender=post_json):
         except Stopped:
             pass
     info = webhook_info(token, sender)
-    if info.get("url") != endpoint or info.get("allowed_updates") != ["message"] or \
+    if info.get("url") != endpoint or info.get("allowed_updates") != ["message", "callback_query"] or \
             info.get("max_connections") != 2:
         raise Stopped("Webhook read-back differs")
+    return "VERIFIED"
+
+
+def configure_commands(token, sender=post_json):
+    """Explicit human-operated release step; no API call during development."""
+    descriptions = {
+        "en": ("Open menu", "Connection status", "Help and language"),
+        "de": ("Menü öffnen", "Verbindungsstatus", "Hilfe und Sprache"),
+        "ru": ("Открыть меню", "Статус подключения", "Помощь и язык"),
+    }
+    for language in ("", "en", "de", "ru"):
+        commands = [{"command": key, "description": text} for key, text in
+                    zip(("start", "status", "help"), descriptions.get(language, descriptions["en"]))]
+        payload = {"commands": commands, "language_code": language, "scope": {"type": "all_private_chats"}}
+        if telegram_method(token, "setMyCommands", payload, sender) is not True:
+            raise Stopped("Command configuration differs")
+        observed = telegram_method(token, "getMyCommands", {"language_code": language,
+            "scope": {"type": "all_private_chats"}}, sender)
+        if observed != commands:
+            raise Stopped("Command read-back differs")
     return "VERIFIED"
 
 
@@ -324,7 +344,7 @@ def main(argv=None, *, session_factory=operator_session, hidden=getpass.getpass)
     parser = argparse.ArgumentParser(description="Protected Telegram operator tool")
     parser.add_argument("operation", choices=("create-token", "create-secret", "create-admission",
         "update-admission", "verify-admission", "verify-bot", "register", "inspect", "probe",
-        "shutdown"))
+        "shutdown", "configure-commands"))
     args = parser.parse_args(argv)
     account = os.environ.get("PAGE_EXPECTED_ACCOUNT_ID")
     bot_id = os.environ.get("TELEGRAM_BOT_ID")
@@ -370,6 +390,8 @@ def main(argv=None, *, session_factory=operator_session, hidden=getpass.getpass)
         verify_bot(token, bot_id)
         if args.operation == "verify-bot":
             outcome = "VERIFIED"
+        elif args.operation == "configure-commands":
+            outcome = configure_commands(token)
         elif args.operation == "shutdown":
             outcome = delete_webhook(token)
         elif args.operation == "inspect":

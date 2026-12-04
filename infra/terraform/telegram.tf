@@ -44,6 +44,10 @@ data "archive_file" "telegram_worker" {
     content  = file("${path.module}/../telegram/telegram_messages.py")
     filename = "telegram_messages.py"
   }
+  source {
+    content  = file("${path.module}/../telegram/telegram_browsing.py")
+    filename = "telegram_browsing.py"
+  }
 }
 
 resource "aws_sqs_queue" "telegram_dlq" {
@@ -208,6 +212,7 @@ resource "aws_lambda_function" "telegram_worker" {
       TELEGRAM_BOT_TOKEN_PARAMETER = local.telegram_bot_token_parameter_name
       TELEGRAM_CLUSTER_ARN         = aws_rds_cluster.db.arn
       TELEGRAM_DATABASE            = "job_agent"
+      TELEGRAM_WEBSITE_URL         = "${aws_apigatewayv2_api.page[0].api_endpoint}/"
       TELEGRAM_WORKER_SECRET_ARN   = var.telegram_worker_secret_arn
       TELEGRAM_QUEUE_URL           = aws_sqs_queue.telegram_source[0].id
     }

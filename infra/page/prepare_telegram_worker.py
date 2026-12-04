@@ -12,12 +12,16 @@ import prepare_reader as base
 
 ROLE = "job_agent_telegram_worker"
 SECRET_NAME = "job-agent-p10-telegram-worker"
-FUNCTIONS = (
+LEGACY_FUNCTIONS = (
     "public.telegram_process_update(text,bigint,text,bytea,bigint,bigint)",
     "public.telegram_reconcile_update(text,bigint,text,bytea,bigint,bigint)",
     "public.telegram_claim_reply(text,bigint,text,bytea,bigint,bigint,uuid)",
     "public.telegram_complete_reply(text,bigint,text,bytea,bigint,bigint,uuid,text,bigint)",
 )
+BROWSE_FUNCTIONS = tuple(f"public.telegram_browse_{name}(jsonb)"
+                         for name in ("process", "reconcile", "claim", "complete"))
+FUNCTIONS = LEGACY_FUNCTIONS + BROWSE_FUNCTIONS
+
 FUNCTION_OIDS = ",".join(f"'{name}'::regprocedure" for name in FUNCTIONS)
 
 ROLE_STATE_SQL = f"""
@@ -187,6 +191,33 @@ def prepare(sts, clusters, rds, client, account, cluster, admin, migrator,
     inspect_public(rds, cluster, admin)
     state = inspect_role(rds, cluster, admin)
     metadata = secret_metadata(client)
+    if mode == "upgrade":
+        # Ordinary additive grants never enter password preparation or secret recovery.
+        validate_recoverable_role(state)
+        if not state["connect"] or not state["schemaUsage"]:
+            raise RuntimeError("Existing worker connection privileges differ")
+        if metadata is None or not worker_secret or metadata.get("ARN") != worker_secret:
+            raise RuntimeError("Existing worker secret identity differs")
+        if base.one_text(call(rds, cluster, worker_secret, "SELECT current_user::text")) != ROLE:
+            raise RuntimeError("Worker credential does not resolve to reviewed role")
+        versions = base.one_text(call(rds, cluster, migrator,
+            "SELECT count(*)::text FROM flyway_schema_history WHERE version IN ('37','38','39') AND success"))
+        if versions != "3":
+            raise RuntimeError("V37-V39 migration prerequisites are not verified")
+        for function in LEGACY_FUNCTIONS:
+            present = base.one_text(call(rds, cluster, admin,
+                f"SELECT has_function_privilege('{ROLE}','{function}','EXECUTE')::text"))
+            if present not in ("true", "t"):
+                raise RuntimeError("Existing connection function privileges differ")
+        for function in BROWSE_FUNCTIONS:
+            present = base.one_text(call(rds, cluster, admin,
+                f"SELECT has_function_privilege('{ROLE}','{function}','EXECUTE')::text"))
+            if present not in ("true", "false", "t", "f"):
+                raise RuntimeError("Worker function privilege cannot be classified")
+            if present in ("false", "f"):
+                call(rds, cluster, migrator, f"GRANT EXECUTE ON FUNCTION {function} TO {ROLE}")
+        verify(rds, client, cluster, admin, worker_secret)
+        return "UPGRADED"
     if mode == "verify":
         if not worker_secret:
             raise RuntimeError("Worker secret ARN is required for verification")
@@ -247,8 +278,8 @@ def prepare(sts, clusters, rds, client, account, cluster, admin, migrator,
 
 def main(argv=None):
     mode = (argv if argv is not None else sys.argv[1:])
-    if mode not in (["prepare"], ["verify"], ["recover"], ["stats"]):
-        raise RuntimeError("Choose prepare, verify, recover or stats")
+    if mode not in (["prepare"], ["verify"], ["recover"], ["stats"], ["upgrade"]):
+        raise RuntimeError("Choose prepare, verify, recover, upgrade or stats")
     account = os.environ.get("TELEGRAM_EXPECTED_ACCOUNT_ID")
     cluster = os.environ.get("TELEGRAM_CLUSTER_ARN")
     admin = os.environ.get("TELEGRAM_ADMIN_SECRET_ARN")
