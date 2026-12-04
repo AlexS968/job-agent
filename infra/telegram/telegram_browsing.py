@@ -1,5 +1,7 @@
 """C1 UI: stored evidence only, UTF-16 bounded HTML and native inline keyboards."""
 
+from telegram_decisions import COPY as DECISION_COPY, DECISION_VIEWS, REASONS, labels
+
 import html
 import re
 from urllib.parse import urlsplit
@@ -12,7 +14,6 @@ COPY = {
         "website": "Open website", "PROFILE_DE": "Germany", "PROFILE_AT": "Austria",
         "DETAILS": "Details", "COLLAPSE": "Collapse", "NEXT": "Next →", "posting": "Open posting ↗",
         "help": "Choose a search profile, then Show vacancies. Details expands the same card. Next moves forward. Nothing is marked reviewed by browsing. Old or uncertain screens: send /start again. Choose your interface language below.",
-        "staging": "Decisions and My decisions will be available in the next increment (C2). No decision is saved here.",
         "ERROR": "This card cannot be displayed safely. Open the original posting or website, or restart with /start.",
         "EMPTY": "No stored vacancies currently match this search profile.", "END": "End of this browsing session. Show vacancies starts a fresh list.",
         "profile": "Search profile", "decision": "Saved decision", "none": "No decision", "unknown": "Unknown",
@@ -32,7 +33,6 @@ COPY = {
         "website": "Website öffnen", "PROFILE_DE": "Deutschland", "PROFILE_AT": "Österreich",
         "DETAILS": "Details", "COLLAPSE": "Einklappen", "NEXT": "Weiter →", "posting": "Anzeige öffnen ↗",
         "help": "Suchprofil wählen, dann Stellen anzeigen. Details erweitert dieselbe Karte. Weiter geht vorwärts. Lesen markiert nichts als geprüft. Alte oder unklare Ansichten: erneut /start senden. Sprache unten wählen.",
-        "staging": "Entscheidungen und Meine Entscheidungen folgen in C2. Hier wird keine Entscheidung gespeichert.",
         "ERROR": "Diese Karte kann nicht sicher angezeigt werden. Originalanzeige oder Website öffnen oder mit /start neu beginnen.",
         "EMPTY": "Derzeit passen keine gespeicherten Stellen zu diesem Suchprofil.", "END": "Ende dieser Ansicht. Stellen anzeigen startet eine neue Liste.",
         "profile": "Suchprofil", "decision": "Gespeicherte Entscheidung", "none": "Keine Entscheidung", "unknown": "Unbekannt",
@@ -52,7 +52,6 @@ COPY = {
         "website": "Открыть сайт", "PROFILE_DE": "Германия", "PROFILE_AT": "Австрия",
         "DETAILS": "Подробнее", "COLLAPSE": "Свернуть", "NEXT": "Далее →", "posting": "Открыть вакансию ↗",
         "help": "Выберите профиль поиска, затем Показать вакансии. Подробнее разворачивает ту же карточку. Далее — переход вперёд. Просмотр не отмечает вакансию проверенной. Старый или неопределённый экран: отправьте /start снова. Язык интерфейса — ниже.",
-        "staging": "Решения и Мои решения появятся в C2. Здесь решения не сохраняются.",
         "ERROR": "Эту карточку нельзя безопасно показать. Откройте исходное объявление или сайт либо начните заново через /start.",
         "EMPTY": "Сейчас нет сохранённых вакансий для этого профиля поиска.", "END": "Конец текущего просмотра. Показать вакансии начинает новый список.",
         "profile": "Профиль поиска", "decision": "Сохранённое решение", "none": "Нет решения", "unknown": "Неизвестно",
@@ -135,15 +134,18 @@ def render_screen(screen, website):
     esc = lambda value, n=240: html.escape(clip(value, n))
     e = EVIDENCE_COPY.get(screen.get("locale"), EVIDENCE_COPY["en"])
     reasons = REASON_COPY.get(screen.get("locale"), REASON_COPY["en"])
+    d = labels(screen.get("locale"), reasons)
     unknown = c["unknown"]
     profile = c.get("PROFILE_AT" if screen.get("profile") == "alex-at" else "PROFILE_DE")
     header = f"{c['profile']}: {profile}"
+    if screen.get('filter') in ('INTERESTED','NEED_MORE_INFO','NOT_INTERESTED'):
+        header += f" · {d['MY_DECISIONS']}: {c[screen['filter']]}"
     view, actions = screen["view"], screen["actions"]
     rows = []
 
     def button(key, label=None):
         if key in actions:
-            rows.append([{"text": label or LANGUAGES.get(key) or c[key], "callback_data": actions[key]}])
+            rows.append([{"text": label or LANGUAGES.get(key) or d.get(key) or c[key], "callback_data": actions[key]}])
 
     if view == "CARD":
         card = screen["card"]
@@ -179,15 +181,62 @@ def render_screen(screen, website):
         if screen.get("expanded"):
             text += f"\n<b>{c['excerpt']}</b>\n{esc(card.get('description') or unknown, 450)}"
         text += f"\n{c['source']}: {esc(card.get('source') or unknown, 50)}"
-        text += f" · {c['availability']}: {esc(c.get((facts.get('availability') or {}).get('status') or card.get('availability'), unknown), 70)}\n{c['staging']}"
+        text += f" · {c['availability']}: {esc(c.get((facts.get('availability') or {}).get('status') or card.get('availability'), unknown), 70)}"
         if url:
             rows.append([{"text": c["posting"], "url": url}])
         button("COLLAPSE" if screen.get("expanded") else "DETAILS")
-        button("NEXT")
+        row = []
+        for key in ('CHOOSE_INTERESTED', 'CHOOSE_NOT_INTERESTED'):
+            if key in actions:
+                row.append({'text': d[key], 'callback_data': actions[key]})
+        if row:
+            rows.append(row)
+        row = [{'text': d[key] if key in d else c[key], 'callback_data': actions[key]}
+               for key in ('CHOOSE_NEED_MORE_INFO', 'NEXT') if key in actions]
+        if row:
+            rows.append(row)
+        if screen.get('notice') in ('SAVED', 'CANCELLED'):
+            text = d[screen['notice']] + "\n" + text
+    elif view in DECISION_VIEWS:
+        text = f"<b>{c['brand']}</b>\n{header}\n{d[view]}"
+        card = screen.get('card') or {}
+        title = esc(card.get('title') or unknown, 180)
+        url = safe_url(card.get('url'))
+        if url:
+            title = f'<a href="{html.escape(url, quote=True)}">{title}</a>'
+        if view != 'DECISIONS':
+            text += "\n" + title
+        if view not in ('REASONS','DECISIONS') and screen.get('selectedDecision'):
+            text += f"\n{d['decision']}: {c.get(screen['selectedDecision'], unknown)}"
+            if screen.get('selectedReason'):
+                text += f"\n{d['reason']}: {esc(reasons.get(screen['selectedReason'], unknown), 60)}"
+        if view == 'REASONS':
+            decision = screen.get('selectedDecision')
+            text += f"\n{d['decision']}: {c.get(decision, unknown)}"
+            for reason in REASONS.get(decision, ()):
+                button('REASON_' + (reason or 'NULL'))
+            button('CANCEL')
+        elif view == 'DECISIONS':
+            for key in ('FILTER_INTERESTED','FILTER_NEED_MORE_INFO','FILTER_NOT_INTERESTED','SHOW','MENU'):
+                button(key)
+        else:
+            for key in ('RETRY','REFRESH','CANCEL','MENU'):
+                button(key)
     else:
         text = f"<b>{c['brand']}</b>\n{header}\n"
         text += c["intro"] if view == "MENU" else c["help"] if view == "HELP" else c.get(view, c["PROFILES"])
-        text += "\n" + c["staging"]
+        if screen.get('recovery'):
+            key = 'recoverySaved' if screen['recovery'] == 'SAVED' else screen['recovery']
+            text += "\n" + d.get(key, d['SAVE_PENDING'])
+            summary = screen.get('pendingSummary') or {}
+            title = esc(summary.get('title') or unknown, 180)
+            url = safe_url(summary.get('url'))
+            if url:
+                title = f'<a href="{html.escape(url, quote=True)}">{title}</a>'
+            text += "\n" + title
+            text += f"\n{d['decision']}: {c.get(summary.get('decision'), unknown)}"
+            if summary.get('reason'):
+                text += f"\n{d['reason']}: {esc(reasons.get(summary['reason'], unknown), 60)}"
         if view == "PROFILES":
             for key in ("PROFILE_DE", "PROFILE_AT"):
                 button(key)
@@ -199,7 +248,10 @@ def render_screen(screen, website):
         else:
             button("SHOW")
             button("PROFILES", c["PROFILES"] + ": " + profile + " ▾")
+            button("MY_DECISIONS")
             button("HELP")
+            button("RETRY")
+            button("RESUME")
             if view != "MENU":
                 button("MENU")
         if view == 'ERROR' and safe_url((screen.get('card') or {}).get('url')):

@@ -48,6 +48,10 @@ data "archive_file" "telegram_worker" {
     content  = file("${path.module}/../telegram/telegram_browsing.py")
     filename = "telegram_browsing.py"
   }
+  source {
+    content  = file("${path.module}/../telegram/telegram_decisions.py")
+    filename = "telegram_decisions.py"
+  }
 }
 
 resource "aws_sqs_queue" "telegram_dlq" {

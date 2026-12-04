@@ -50,6 +50,7 @@ class WorkerPreparationTest(unittest.TestCase):
             "databaseCreate", "schemaCreate", "tableAccess", "columnAccess",
             "sequenceAccess", "otherFunctions")}
         self.migrations = "3"
+        self.upgrade_migrations = "4"
 
         def execute(**kwargs):
             query = kwargs["sql"]
@@ -57,7 +58,7 @@ class WorkerPreparationTest(unittest.TestCase):
             if query == "SELECT current_user::text":
                 value = worker.ROLE if kwargs["secretArn"] == self.worker_secret else worker.base.MIGRATOR
             elif "flyway_schema_history" in query:
-                value = self.migrations
+                value = self.upgrade_migrations if "'40'" in query else self.migrations
             elif "telegram_receipt_stats()" in query:
                 value = json.dumps({"count": 2, "oldestAt": "2026-12-02T00:00:00Z",
                                     "totalBytes": 16384})
@@ -242,6 +243,16 @@ class WorkerPreparationTest(unittest.TestCase):
         self.assertFalse(any(q.startswith(('CREATE ROLE','ALTER ROLE')) for q in self.sql))
         self.secrets.create_secret.assert_not_called()
         self.secrets.get_secret_value.assert_not_called()
+
+    def test_upgrade_requires_v40_without_mutation(self):
+        self.state = self.valid_state()
+        self.secrets.describe_secret.side_effect = None
+        self.secrets.describe_secret.return_value = {'ARN': self.worker_secret}
+        self.upgrade_migrations = '3'
+        with self.assertRaisesRegex(RuntimeError, 'V37-V40'):
+            self.invoke('upgrade', self.worker_secret)
+        self.assertFalse(any(q.startswith(('GRANT','ALTER ROLE','CREATE ROLE')) for q in self.sql))
+        self.secrets.create_secret.assert_not_called()
 
     def test_upgrade_fails_closed_for_extra_privileges_and_uncertain_secret(self):
         self.state = self.valid_state()
