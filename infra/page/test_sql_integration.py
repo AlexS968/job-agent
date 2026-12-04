@@ -409,11 +409,11 @@ ROLLBACK;
     def test_telegram_b2a_process_dedup_and_silent(self):
         rows = self.sql("""
 BEGIN;
-SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
- 'synthetic-owner')::text;
-UPDATE public.agent_accounts SET ui_locale='de' WHERE role='OWNER';
-SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
- '123','OWNER_CONNECT',456,sha256(convert_to('b2a-token','UTF8')));
+SELECT account_id::text FROM public.telegram_create_tester(gen_random_uuid(),
+ statement_timestamp()+interval '1 day');
+UPDATE public.agent_accounts SET ui_locale='de' WHERE role='TESTER' AND state='ACTIVE';
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='TESTER' AND state='ACTIVE'),
+ '123','TESTER_CONNECT',456,sha256(convert_to('b2a-token','UTF8')));
 SELECT outcome FROM public.telegram_process_update('123',10,'START_LINK',
  sha256(convert_to('b2a-token','UTF8')),457,457);
 SELECT count(*) FROM public.telegram_update_receipts;
@@ -439,13 +439,50 @@ ROLLBACK;
                           "0", "REPLAY|t|t", "CONFLICT|t|t",
                           "OK|STATUS_PENDING_CONFIRMATION|de", "2", "1"], rows[1:])
 
-    def test_telegram_b2a_claim_and_reconcile(self):
+    def test_telegram_owner_start_connects_atomically(self):
         rows = self.sql("""
 BEGIN;
 SELECT public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic',
  'synthetic-owner')::text;
 SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
- '123','OWNER_CONNECT',456,sha256(convert_to('claim-token','UTF8')));
+ '123','OWNER_CONNECT',456,sha256(convert_to('owner-start-token','UTF8')));
+SELECT outcome FROM public.telegram_process_update('123',30,'START_LINK',
+ sha256(convert_to('owner-start-token','UTF8')),457,457);
+SELECT state,code_verifier IS NULL FROM public.telegram_account_links;
+SELECT count(*) FROM public.telegram_update_receipts;
+SELECT count(*) FROM public.telegram_link_audit WHERE event_type IN ('LINK_CAPTURE','LINK_CONFIRM');
+CREATE TEMP TABLE owner_start AS SELECT * FROM public.telegram_process_update('123',30,'START_LINK',
+ sha256(convert_to('owner-start-token','UTF8')),456,456);
+SELECT outcome,message_key,confirmation_code IS NULL,claim_capability IS NULL FROM owner_start;
+SELECT l.state,l.code_verifier IS NULL,i.state FROM public.telegram_account_links l
+ JOIN public.account_external_identities i ON i.id=l.confirmed_identity_id;
+SELECT connection_state FROM public.telegram_connection_status('123',456,456);
+SELECT reply_kind,result_code,message_key,claim_verifier IS NULL FROM public.telegram_update_receipts;
+SELECT outcome,confirmation_code IS NULL,claim_capability IS NULL
+ FROM public.telegram_process_update('123',30,'START_LINK',
+ sha256(convert_to('owner-start-token','UTF8')),456,456);
+SELECT outcome FROM public.telegram_process_update('123',30,'STATUS',NULL,456,456);
+SELECT count(*) FROM public.telegram_link_audit WHERE event_type='LINK_CAPTURE';
+SELECT count(*) FROM public.telegram_link_audit WHERE event_type='LINK_CONFIRM';
+SELECT outcome,message_key FROM public.telegram_claim_reply('123',30,'START_LINK',
+ sha256(convert_to('owner-start-token','UTF8')),456,456,NULL);
+ROLLBACK;
+""")
+        self.assertRegex(rows[0], r"^[0-9a-f-]{36}$")
+        self.assertEqual([
+            "OK", "SILENT", "ISSUED|t", "0", "0",
+            "OK|STATUS_ACTIVE|t|t", "CONFIRMED|t|ACTIVE", "ACTIVE",
+            "ORDINARY|ACTIVE|STATUS_ACTIVE|t", "REPLAY|t|t", "CONFLICT", "1", "1",
+            "OK|STATUS_ACTIVE",
+        ], rows[1:])
+
+    def test_telegram_b2a_claim_and_reconcile(self):
+        rows = self.sql("""
+BEGIN;
+SELECT account_id::text FROM public.telegram_create_tester(gen_random_uuid(),
+ statement_timestamp()+interval '1 day');
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='TESTER' AND state='ACTIVE'),
+ '123','TESTER_CONNECT',456,sha256(convert_to('claim-token','UTF8')));
 CREATE TEMP TABLE first_code AS SELECT * FROM public.telegram_process_update('123',20,'START_LINK',
  sha256(convert_to('claim-token','UTF8')),456,456);
 SELECT outcome,delivery_state FROM public.telegram_reconcile_update('123',20,'START_LINK',
@@ -465,7 +502,7 @@ SELECT outcome,claim_id IS NULL FROM public.telegram_claim_reply('123',20,'START
  sha256(convert_to('claim-token','UTF8')),456,456,(SELECT claim_capability FROM first_code));
 SELECT outcome,message_key FROM public.telegram_process_update('123',21,'STATUS',NULL,456,456);
 SELECT public.telegram_confirm_link((SELECT id FROM public.telegram_account_links),
- '123','OWNER_CONNECT',456,(SELECT confirmation_code FROM first_code));
+ '123','TESTER_CONNECT',456,(SELECT confirmation_code FROM first_code));
 CREATE TEMP TABLE status_claim_1 AS SELECT * FROM public.telegram_claim_reply('123',21,'STATUS',NULL,456,456,NULL);
 SELECT outcome,message_key FROM status_claim_1;
 SELECT public.telegram_complete_reply('123',21,'STATUS',NULL,456,456,
@@ -483,13 +520,16 @@ SELECT public.telegram_complete_reply('123',21,'STATUS',NULL,456,456,
 SELECT outcome FROM public.telegram_claim_reply('123',21,'STATUS',NULL,456,456,NULL);
 SELECT attempt_count,delivery_state FROM public.telegram_update_receipts WHERE update_id=21;
 SELECT outcome,message_key FROM public.telegram_process_update('123',22,'STATUS',NULL,456,456);
-SELECT public.telegram_disconnect_owner((SELECT id FROM public.agent_accounts WHERE role='OWNER'));
+SELECT public.telegram_revoke_tester((SELECT id FROM public.agent_accounts WHERE role='TESTER' AND state='ACTIVE'));
 SELECT outcome FROM public.telegram_claim_reply('123',22,'STATUS',NULL,456,456,NULL);
 SELECT outcome,delivery_state FROM public.telegram_reconcile_update('123',22,'STATUS',NULL,456,456);
 SELECT outcome,confirmation_code IS NULL,claim_capability IS NULL FROM
  public.telegram_process_update('123',20,'START_LINK',sha256(convert_to('claim-token','UTF8')),456,456);
-SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='OWNER'),
- '123','OWNER_CONNECT',457,sha256(convert_to('lost-code-token','UTF8')));
+-- Revocation suspends the first tester; a separate active tester exercises lost-code recovery.
+DO $$ BEGIN PERFORM public.telegram_create_tester(gen_random_uuid(),
+ statement_timestamp()+interval '1 day'); END $$;
+SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_accounts WHERE role='TESTER' AND state='ACTIVE'),
+ '123','TESTER_CONNECT',457,sha256(convert_to('lost-code-token','UTF8')));
 SELECT outcome FROM public.telegram_process_update('123',23,'START_LINK',
  sha256(convert_to('lost-code-token','UTF8')),457,457);
 SELECT outcome FROM public.telegram_claim_reply('123',23,'START_LINK',
@@ -642,12 +682,17 @@ SELECT outcome FROM public.telegram_issue_link((SELECT id FROM public.agent_acco
             self.assertFalse(thread.is_alive())
         for reply in result:
             self.assertEqual(0, reply.returncode, safe_error(reply.stderr))
-        self.assertEqual(["OK|t|t", "REPLAY|f|f"], sorted(reply.stdout.strip() for reply in result))
-        self.assertEqual(["1|CAPTURED", "1"], self.sql("""
+        self.assertEqual(["OK|f|f", "REPLAY|f|f"], sorted(reply.stdout.strip() for reply in result))
+        self.assertEqual(["1|CONFIRMED", "1", "1|ACTIVE", "ORDINARY|STATUS_ACTIVE|t"], self.sql("""
 SELECT count(*),state FROM public.telegram_account_links
  WHERE account_id=(SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-b2a-owner')
  GROUP BY state;
 SELECT count(*) FROM public.telegram_update_receipts WHERE bot_id='123' AND update_id=990001;
+SELECT count(*),state FROM public.account_external_identities
+ WHERE account_id=(SELECT id FROM public.agent_accounts WHERE feedback_namespace='synthetic-b2a-owner')
+ AND provider='TELEGRAM' GROUP BY state;
+SELECT reply_kind,message_key,claim_verifier IS NULL FROM public.telegram_update_receipts
+ WHERE bot_id='123' AND update_id=990001;
 """))
 
     def test_telegram_core_crypto_tester_idempotency_and_grant_limits(self):
