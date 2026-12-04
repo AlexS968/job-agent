@@ -1,12 +1,14 @@
 """FIFO Telegram connection worker. B2c packages shared, HTTP and copy modules."""
 
+import json
 import os
 import re
 import time
 import uuid
 
 from telegram_shared import canonical_id, expired, integer, parse_payload
-from telegram_http import send_message
+from telegram_http import send_message, send_screen, answer_callback
+from telegram_browsing import render_screen
 from telegram_messages import MESSAGES, render
 
 CODE = re.compile(r"[0-9a-f]{64}\Z")
@@ -116,10 +118,45 @@ class Database:
         return result
 
 
+class BrowseDatabase(Database):
+    def call(self, operation, payload, **extra):
+        if operation not in ("process", "reconcile", "claim", "complete"):
+            raise ValueError("BROWSE_OPERATION")
+        response = self.client.execute_statement(resourceArn=self.cluster, secretArn=self.secret,
+            database=self.database,
+            sql=f"SELECT public.telegram_browse_{operation}(CAST(:request AS jsonb))::text",
+            parameters=[{"name": "request", "value": {"stringValue": json.dumps(payload, separators=(",", ":"))}}])
+        records = response.get("records") if isinstance(response, dict) else None
+        if not isinstance(records, list) or len(records) != 1 or len(records[0]) != 1:
+            raise ValueError("BROWSE_SHAPE")
+        result = json.loads(value(records[0][0]))
+        allowed = {"process": {"OK", "REPLAY", "CONFLICT", "INVALID", "SILENT", "STALE", "BUSY", "EXPIRED"},
+                   "reconcile": {"FOUND", "NOT_FOUND", "CONFLICT", "INVALID"},
+                   "claim": {"OK", "NOT_FOUND", "INVALID", "CONFLICT", "SILENT", "STALE", "SENT", "UNCERTAIN", "FAILED_PERMANENT"},
+                   "complete": {"SENT", "UNCERTAIN", "FAILED_PERMANENT", "PENDING", "STALE", "INVALID", "NOT_FOUND", "CONFLICT"}}
+        if not isinstance(result, dict) or result.get("outcome") not in allowed[operation]:
+            raise ValueError("BROWSE_OUTCOME")
+        expected = {"outcome"}
+        if operation == "reconcile" and result["outcome"] == "FOUND":
+            expected.add("state")
+            if result.get("state") not in TERMINAL | {"PENDING", "SENDING"}:
+                raise ValueError("BROWSE_STATE")
+        if operation == "claim" and result["outcome"] == "OK":
+            expected |= {"claim", "screen", "message_id"}
+            uuid.UUID(result.get("claim"))
+            if not isinstance(result.get("screen"), dict) or (result.get("message_id") is not None
+                    and not integer(result["message_id"], positive=True)):
+                raise ValueError("BROWSE_CLAIM")
+        if set(result) != expected:
+            raise ValueError("BROWSE_SHAPE")
+        return result
+
+
 class Worker:
     def __init__(self, bot_id, token_parameter, cluster, database, secret,
                  rds=None, ssm=None, sqs=None, queue_url=None,
-                 wall=time.time, monotonic=time.monotonic, sender=send_message):
+                 wall=time.time, monotonic=time.monotonic, sender=send_message, screen_sender=send_screen,
+                 acknowledger=answer_callback, website=None):
         if not canonical_id(bot_id) or database != "job_agent" \
                 or not all(isinstance(item, str) and item
                 for item in (token_parameter, cluster, database, secret, queue_url)):
@@ -128,6 +165,8 @@ class Worker:
         self.cluster, self.database_name, self.secret = cluster, database, secret
         self.rds, self.ssm, self.sqs, self.queue_url = rds, ssm, sqs, queue_url
         self.wall, self.monotonic, self.sender = wall, monotonic, sender
+        self.screen_sender, self.acknowledger = screen_sender, acknowledger
+        self.website = website
         self.cached_token = None
         self.token_until = 0
 
@@ -187,6 +226,8 @@ class Worker:
         if deadline - self.monotonic() < 25:
             self.defer(record)
             return False
+        if payload["v"] == 2:
+            return self.run_browse(record, payload, token, deadline)
         transient_code = None
         capability = None
         lost_code_candidate = False
@@ -352,6 +393,59 @@ class Worker:
         self.defer(record)
         return False
 
+    def run_browse(self, record, payload, token, deadline):
+        if payload["kind"] == "CALLBACK":
+            # No success claim; acknowledge before any Aurora resume/read.
+            self.acknowledger(token, self.bot_id, payload["private_chat_id"],
+                payload["callback_id"], min(deadline, self.monotonic()+2), self.monotonic)
+        db = BrowseDatabase(self.rds or sdk_client("rds-data", 2, 8),
+                            self.cluster, self.database_name, self.secret)
+        try:
+            try:
+                result = db.call("process", payload)
+            except Exception:
+                observed = db.call("reconcile", payload)
+                if observed["outcome"] == "NOT_FOUND":
+                    result = db.call("process", payload)  # Identical update, one explicit retry.
+                elif observed["outcome"] == "FOUND":
+                    result = {"outcome": "REPLAY"}
+                else:
+                    return True
+            if result["outcome"] not in ("OK", "REPLAY"):
+                return True
+            if expired(payload, self.wall()) or deadline-self.monotonic()<20:
+                self.defer(record)
+                return False
+            claim = db.call("claim", payload)
+            if claim["outcome"] != "OK":
+                return True
+            screen = render_screen(claim["screen"], self.website)
+            if expired(payload, self.wall()) or deadline-self.monotonic()<10:
+                delivery, message, retry = "PROVEN_NOT_DELIVERED", None, None
+            else:
+                delivery, message, retry, _ = self.screen_sender(token, self.bot_id,
+                    payload["private_chat_id"], screen, claim["message_id"], deadline,
+                    self.monotonic)
+            if retry is not None and (retry > 60 or self.wall()+retry > payload["received_at"]+300):
+                delivery = "PERMANENT"
+            completion = dict(payload, claim=claim["claim"], result=delivery,
+                              delivered_message_id=message)
+            # Same fenced completion may be retried; HTTP is never repeated here.
+            for attempt in range(3):
+                try:
+                    done = db.call("complete", completion)
+                    break
+                except Exception:
+                    if attempt == 2:
+                        raise
+            if done["outcome"] == "PENDING":
+                self.defer(record, retry or 30)
+                return False
+            return True
+        except Exception:
+            self.defer(record)
+            return False
+
     def handle(self, event, context=None):
         records = event.get("Records") if isinstance(event, dict) else None
         if not isinstance(records, list):
@@ -379,7 +473,8 @@ def lambda_handler(event, context):
                 os.environ["TELEGRAM_BOT_TOKEN_PARAMETER"], os.environ["TELEGRAM_CLUSTER_ARN"],
                 os.environ["TELEGRAM_DATABASE"],
                 os.environ["TELEGRAM_WORKER_SECRET_ARN"],
-                queue_url=os.environ["TELEGRAM_QUEUE_URL"])
+                queue_url=os.environ["TELEGRAM_QUEUE_URL"],
+                website=os.environ.get("TELEGRAM_WEBSITE_URL"))
         return _runtime.handle(event, context)
     except Exception:
         records = event.get("Records", []) if isinstance(event, dict) else []

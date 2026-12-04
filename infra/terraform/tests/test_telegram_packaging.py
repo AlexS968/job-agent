@@ -25,7 +25,7 @@ class TelegramPackagingTest(unittest.TestCase):
     def test_exact_sources_and_isolated_imports(self):
         declared = {
             "telegram_ingress": ["telegram_ingress.py", "telegram_shared.py"],
-            "telegram_worker": ["telegram_worker.py", "telegram_shared.py", "telegram_http.py", "telegram_messages.py"],
+            "telegram_worker": ["telegram_worker.py", "telegram_shared.py", "telegram_http.py", "telegram_messages.py", "telegram_browsing.py"],
         }
         for name, expected in declared.items():
             with self.subTest(name=name):

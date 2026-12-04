@@ -9,7 +9,7 @@ HOST = "api.telegram.org"
 
 
 def send_message(bot_token, bot_id, chat_id, text, is_code, deadline, monotonic,
-                 connection_factory=http.client.HTTPSConnection):
+                 connection_factory=http.client.HTTPSConnection, *, request_payload=None, method="sendMessage"):
     if not isinstance(bot_token, str) or ":" not in bot_token:
         return ("PERMANENT", None, None, "TOKEN_CONFIG")
     prefix, suffix = bot_token.split(":", 1)
@@ -35,9 +35,9 @@ def send_message(bot_token, bot_id, chat_id, text, is_code, deadline, monotonic,
         if remaining <= 0:
             return ("PROVEN_NOT_DELIVERED", None, None, "BUDGET")
         connection.sock.settimeout(min(8, remaining))
-        payload = json.dumps({"chat_id": chat_id, "text": text,
+        payload = json.dumps(request_payload if request_payload is not None else {"chat_id": chat_id, "text": text,
             "protect_content": bool(is_code)}, separators=(",", ":")).encode("utf-8")
-        connection.request("POST", f"/bot{bot_token}/sendMessage", body=payload,
+        connection.request("POST", f"/bot{bot_token}/{method}", body=payload,
             headers={"Content-Type": "application/json"})
         response = connection.getresponse()
         chunks = []
@@ -58,6 +58,8 @@ def send_message(bot_token, bot_id, chat_id, text, is_code, deadline, monotonic,
         except (ValueError, UnicodeDecodeError):
             data = None
         if status == 200:
+            if method == "answerCallbackQuery":
+                return ("DELIVERED", None, None, "OK") if isinstance(data, dict) and data.get("ok") is True and data.get("result") is True else ("AMBIGUOUS", None, None, "BAD_SUCCESS")
             message_id = data.get("result", {}).get("message_id") if isinstance(data, dict) \
                 and isinstance(data.get("result"), dict) and data.get("ok") is True else None
             return (("DELIVERED", message_id, None, "OK") if integer(message_id, positive=True)
@@ -82,3 +84,24 @@ def send_message(bot_token, bot_id, chat_id, text, is_code, deadline, monotonic,
             connection.close()
         except Exception:
             pass
+
+
+def send_screen(bot_token, bot_id, chat_id, screen, message_id, deadline, monotonic,
+                connection_factory=http.client.HTTPSConnection):
+    payload = dict(screen, chat_id=chat_id)
+    method = "sendMessage" if message_id is None else "editMessageText"
+    if message_id is not None:
+        if not integer(message_id, positive=True):
+            return ("PERMANENT", None, None, "REQUEST_CONFIG")
+        payload["message_id"] = message_id
+    return send_message(bot_token, bot_id, chat_id, screen["text"], False, deadline,
+                        monotonic, connection_factory, request_payload=payload, method=method)
+
+
+def answer_callback(bot_token, bot_id, chat_id, callback_id, deadline, monotonic,
+                    connection_factory=http.client.HTTPSConnection):
+    from telegram_shared import CALLBACK_ID
+    if not isinstance(callback_id, str) or not CALLBACK_ID.fullmatch(callback_id):
+        return ("PERMANENT", None, None, "REQUEST_CONFIG")
+    return send_message(bot_token, bot_id, chat_id, "ack", False, deadline, monotonic,
+        connection_factory, request_payload={"callback_query_id": callback_id}, method="answerCallbackQuery")

@@ -151,7 +151,7 @@ import telegram_operator
                 return True
             if method == "getWebhookInfo":
                 return {"url": "https://abc123def4.execute-api.us-east-1.amazonaws.com/telegram/webhook",
-                        "allowed_updates": ["message"], "max_connections": 2}
+                        "allowed_updates": ["message", "callback_query"], "max_connections": 2}
             return True
         token = f"{BOT}:" + "x" * 35
         tool.verify_bot(token, BOT, send)
@@ -167,7 +167,7 @@ import telegram_operator
         attempts = [payload for url, payload in calls if url.endswith("/setWebhook")]
         self.assertEqual(2, len(attempts))
         self.assertEqual(attempts[0], attempts[1])
-        self.assertEqual({"url": endpoint, "allowed_updates": ["message"], "max_connections": 2,
+        self.assertEqual({"url": endpoint, "allowed_updates": ["message", "callback_query"], "max_connections": 2,
                           "drop_pending_updates": False, "secret_token": "synthetic-secret"}, attempts[0])
         def stop_send(url, payload):
             if url.endswith("/getWebhookInfo"):
@@ -268,7 +268,7 @@ import telegram_operator
         def malformed_readback(url, payload):
             calls.append(url.rsplit("/", 1)[-1])
             if url.endswith("/getWebhookInfo"):
-                return {"url": endpoint, "allowed_updates": ["message"], "max_connections": 3}
+                return {"url": endpoint, "allowed_updates": ["message", "callback_query"], "max_connections": 3}
             raise tool.Stopped("uncertain")
         with self.assertRaises(tool.Stopped):
             tool.register_webhook(token, "synthetic", endpoint, malformed_readback)

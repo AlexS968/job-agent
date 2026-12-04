@@ -70,6 +70,8 @@ def parse_update(body, bot_id, wall_time):
     update = strict_json(body)
     if not isinstance(update, dict):
         raise ValueError("invalid update")
+    if isinstance(update, dict) and "callback_query" in update:
+        return parse_callback(update, bot_id, wall_time)
     if "message" not in update:
         return None  # Edited messages and other unsupported Telegram update kinds.
     message = update["message"]
@@ -117,7 +119,12 @@ def parse_update(body, bot_id, wall_time):
     if not any(entity["type"] == "bot_command" and entity["offset"] == 0
                and entity["length"] == len(command) for entity in entities):
         return None
-    if text in ("/start", "/status"):
+    if text in ("/start", "/help"):
+        return {"v": 2, "bot_id": bot_id, "update_id": update["update_id"],
+                "kind": "MENU" if text == "/start" else "HELP", "user_id": user,
+                "private_chat_id": private_chat, "message_date": date,
+                "received_at": int(wall_time)}
+    if text == "/status":
         kind, digest = "STATUS", None
     else:
         match = START.fullmatch(text)
@@ -134,6 +141,8 @@ def parse_update(body, bot_id, wall_time):
 
 
 def validate_payload(value):
+    if isinstance(value, dict) and value.get("v") == 2:
+        return validate_browse_payload(value)
     if not isinstance(value, dict) or set(value) != ({"v", "bot_id", "update_id", "kind",
             "user_id", "private_chat_id", "message_date"} |
             ({"token_digest"} if value.get("kind") == "START_LINK" else set())):
@@ -160,10 +169,69 @@ def parse_payload(data, bot_id, wall_time):
         raise ValueError("invalid queue body")
     value = strict_json(data)
     validate_payload(value)
-    if value["bot_id"] != bot_id or value["message_date"] > wall_time + 60:
+    if value["bot_id"] != bot_id or value.get("message_date", value.get("received_at")) > wall_time + 60 or value.get("received_at", 0) > wall_time + 60:
         raise ValueError("wrong bot or future command")
     return value
 
 
 def expired(value, wall_time):
-    return wall_time - value["message_date"] > 300
+    return wall_time - value.get("message_date", value.get("received_at", 0)) > 300
+
+
+ACTION = re.compile(r"c:[0-9a-f]{32}\Z")
+CALLBACK_ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+
+
+def parse_callback(update, bot_id, wall_time):
+    """Receipt time is supplied by the authenticated ingress, never Telegram input."""
+    callback = update["callback_query"]
+    if not isinstance(callback, dict) or not integer(update.get("update_id")):
+        raise ValueError("invalid callback")
+    if "inline_message_id" in callback:
+        return None
+    message, sender = callback.get("message"), callback.get("from")
+    if not isinstance(message, dict) or not isinstance(sender, dict):
+        return None
+    chat, author = message.get("chat"), message.get("from")
+    if not isinstance(chat, dict) or chat.get("type") != "private":
+        return None
+    if not isinstance(author, dict) or author.get("is_bot") is not True \
+            or not integer(author.get("id"), positive=True) or author.get("id") != int(bot_id) or FORWARD_MARKERS.intersection(message):
+        return None
+    user, private_chat = sender.get("id"), chat.get("id")
+    if not integer(user, positive=True) or not integer(private_chat, positive=True) \
+            or not integer(message.get("message_id"), positive=True) \
+            or type(sender.get("is_bot")) is not bool:
+        raise ValueError("invalid callback actor")
+    if user != private_chat or sender["is_bot"]:
+        return None
+    if not isinstance(callback.get("data"), str) or not ACTION.fullmatch(callback["data"]):
+        return None
+    result = {"v": 2, "bot_id": bot_id, "update_id": update["update_id"],
+              "kind": "CALLBACK", "user_id": user, "private_chat_id": private_chat,
+              "message_id": message["message_id"], "callback_id": callback.get("id"),
+              "action": callback["data"], "received_at": int(wall_time)}
+    validate_browse_payload(result)
+    return result
+
+
+def validate_browse_payload(value):
+    common = {"v", "bot_id", "update_id", "kind", "user_id", "private_chat_id", "received_at"}
+    callback = value.get("kind") == "CALLBACK"
+    expected = common | ({"message_id", "callback_id", "action"} if callback else {"message_date"})
+    if set(value) != expected or type(value["v"]) is not int or value["v"] != 2 \
+            or value["kind"] not in ("MENU", "HELP", "CALLBACK") \
+            or not canonical_id(value["bot_id"]) or not integer(value["update_id"]) \
+            or not integer(value["user_id"], positive=True) \
+            or not integer(value["private_chat_id"], positive=True) \
+            or value["user_id"] != value["private_chat_id"] \
+            or not integer(value["received_at"], positive=True):
+        raise ValueError("invalid browse payload")
+    if callback:
+        if not integer(value["message_id"], positive=True) \
+                or not isinstance(value["callback_id"], str) or not CALLBACK_ID.fullmatch(value["callback_id"]) \
+                or not isinstance(value["action"], str) or not ACTION.fullmatch(value["action"]):
+            raise ValueError("invalid callback payload")
+    elif not integer(value["message_date"], positive=True):
+        raise ValueError("invalid browse timestamp")
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=True)

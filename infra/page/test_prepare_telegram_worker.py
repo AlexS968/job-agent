@@ -182,9 +182,9 @@ class WorkerPreparationTest(unittest.TestCase):
 
     def test_safe_partial_recovery_restores_only_missing_grants(self):
         self.state = self.valid_state()
-        self.state.update(connect=False, schemaUsage=False, allowedFunctions=2)
+        self.state.update(connect=False, schemaUsage=False, allowedFunctions=len(worker.FUNCTIONS)-2)
         original = self.rds.execute_statement.side_effect
-        missing_functions = set(worker.FUNCTIONS[2:])
+        missing_functions = set(worker.FUNCTIONS[-2:])
 
         def execute(**kwargs):
             query = kwargs["sql"]
@@ -212,6 +212,47 @@ class WorkerPreparationTest(unittest.TestCase):
         self.assertEqual(4, len(grants))
         self.assertEqual(2, sum(query.startswith("GRANT EXECUTE") for query in grants))
         self.assertTrue(any(query.startswith("ALTER ROLE") for query in self.sql))
+
+    def test_upgrade_adds_only_missing_c1_grants_without_secret_or_password_changes(self):
+        self.state = self.valid_state()
+        self.state['allowedFunctions'] = len(worker.LEGACY_FUNCTIONS)
+        self.secrets.describe_secret.side_effect = None
+        self.secrets.describe_secret.return_value = {'ARN': self.worker_secret}
+        original = self.rds.execute_statement.side_effect
+        missing = set(worker.BROWSE_FUNCTIONS)
+        def execute(**kwargs):
+            query = kwargs['sql']
+            if query.startswith('SELECT has_function_privilege'):
+                self.sql.append(query)
+                present = not any("'"+name+"'" in query for name in missing)
+                return {'records': [[{'stringValue': 'true' if present else 'false'}]]}
+            if query.startswith('GRANT EXECUTE'):
+                name = query.split('FUNCTION ', 1)[1].split(' TO ', 1)[0]
+                self.assertIn(name, missing)
+                missing.remove(name)
+                self.state['allowedFunctions'] += 1
+            return original(**kwargs)
+        self.rds.execute_statement.side_effect = execute
+        self.assertEqual('UPGRADED', self.invoke('upgrade', self.worker_secret))
+        self.assertFalse(missing)
+        count = len([q for q in self.sql if q.startswith('GRANT')])
+        self.assertEqual(len(worker.BROWSE_FUNCTIONS), count)
+        self.assertEqual('UPGRADED', self.invoke('upgrade', self.worker_secret))
+        self.assertEqual(count, len([q for q in self.sql if q.startswith('GRANT')]))
+        self.assertFalse(any(q.startswith(('CREATE ROLE','ALTER ROLE')) for q in self.sql))
+        self.secrets.create_secret.assert_not_called()
+        self.secrets.get_secret_value.assert_not_called()
+
+    def test_upgrade_fails_closed_for_extra_privileges_and_uncertain_secret(self):
+        self.state = self.valid_state()
+        self.state['otherFunctions'] = 1
+        with self.assertRaisesRegex(RuntimeError, 'effective privileges'):
+            self.invoke('upgrade', self.worker_secret)
+        self.state = self.valid_state()
+        self.secrets.describe_secret.side_effect = RuntimeError('uncertain')
+        with self.assertRaisesRegex(RuntimeError, 'uncertain'):
+            self.invoke('upgrade', self.worker_secret)
+        self.assertFalse(any(q.startswith(('GRANT','ALTER ROLE','CREATE ROLE')) for q in self.sql))
 
     def test_uncertain_or_present_secret_never_rotates_password(self):
         self.state = self.valid_state()

@@ -178,6 +178,285 @@ class SqlIntegrationTest(unittest.TestCase):
             raise AssertionError(result.stderr[:1000])
         return result.stdout.strip().splitlines()
 
+    def c1_fixture(self):
+        # Every mutation, including role/ACL changes in these tests, rolls back
+        # on session exit even if SQL or a Python assertion fails.
+        return """
+BEGIN;
+DO $$ DECLARE a uuid; BEGIN
+ a:=public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner');
+ PERFORM public.telegram_issue_link(a,'123','OWNER_CONNECT',456,sha256(convert_to('c1-token','UTF8')));
+ PERFORM public.telegram_process_update('123',90000,'START_LINK',sha256(convert_to('c1-token','UTF8')),456,456);
+END $$;
+CREATE TEMP TABLE c1_request AS SELECT jsonb_build_object('v',2,'bot_id','123','update_id',90001,
+ 'kind','MENU','user_id',456,'private_chat_id',456,
+ 'received_at',extract(epoch FROM statement_timestamp())::bigint,
+ 'message_date',extract(epoch FROM statement_timestamp())::bigint) p;
+"""
+
+    def c1_sent_menu(self):
+        return self.c1_fixture() + """
+DO $$ BEGIN PERFORM public.telegram_browse_process((SELECT p FROM c1_request)); END $$;
+CREATE TEMP TABLE c1_claim AS SELECT public.telegram_browse_claim(p) c FROM c1_request;
+DO $$ BEGIN PERFORM public.telegram_browse_complete((SELECT p || jsonb_build_object(
+ 'claim',(SELECT c->>'claim' FROM c1_claim),'result','DELIVERED','delivered_message_id',800) FROM c1_request)); END $$;
+CREATE TEMP TABLE c1_callback AS SELECT (p-'message_date') || jsonb_build_object(
+ 'update_id',90002,'kind','CALLBACK','callback_id','synthetic_callback','message_id',800,
+ 'action',(SELECT c->'screen'->'actions'->>'PROFILES' FROM c1_claim)) p FROM c1_request;
+"""
+
+    def test_telegram_c1_menu_profiles_locale(self):
+        rows = self.sql(self.c1_sent_menu() + """
+SELECT c->'screen'->>'view',c->'screen'->>'profile',c->'screen'->>'locale' FROM c1_claim;
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+SELECT public.telegram_browse_claim(p)->'screen'->>'view' FROM c1_callback;
+SELECT public.telegram_browse_process(p||jsonb_build_object('received_at',extract(epoch FROM statement_timestamp())::bigint+30))->>'outcome' FROM c1_callback;
+SELECT count(*) FROM public.review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['MENU|alex-de|en','OK','PROFILES','REPLAY','0'], rows)
+        rows = self.sql(self.c1_sent_menu() + """
+UPDATE public.telegram_browse_actions SET action='LANG_RU' WHERE action='HELP';
+UPDATE c1_callback SET p=jsonb_set(p,'{action}',to_jsonb((SELECT 'c:'||replace(id::text,'-','') FROM public.telegram_browse_actions WHERE action='LANG_RU')));
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+SELECT ui_locale FROM public.agent_accounts WHERE role='OWNER';
+SELECT profile_id FROM public.telegram_browse_navigation;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','ru','alex-de'],rows)
+
+    def test_telegram_c1_callback_ownership_replay_and_revocation(self):
+        rows=self.sql(self.c1_sent_menu()+"""
+SELECT public.telegram_browse_process(p||jsonb_build_object('user_id',457,'private_chat_id',457))->>'outcome' FROM c1_callback;
+SELECT public.telegram_browse_process(jsonb_set(p,'{message_id}','801'))->>'outcome' FROM c1_callback;
+SELECT public.telegram_browse_process(p||jsonb_build_object('action',NULL))->>'outcome' FROM c1_callback;
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+SELECT public.telegram_browse_process(jsonb_set(p,'{callback_id}','"other"'))->>'outcome' FROM c1_callback;
+SELECT public.telegram_browse_process(jsonb_set(p,'{update_id}','90003'))->>'outcome' FROM c1_callback;
+DO $$ BEGIN PERFORM public.telegram_disconnect_owner((SELECT id FROM public.agent_accounts WHERE role='OWNER')); END $$;
+SELECT public.telegram_browse_claim(p)->>'outcome' FROM c1_callback;
+SELECT public.telegram_browse_process((p-'message_date')||jsonb_build_object('update_id',90004))->>'outcome' FROM c1_request;
+ROLLBACK;
+""")
+        self.assertEqual(['SILENT','STALE','INVALID','OK','CONFLICT','STALE','SILENT','INVALID'],rows)
+        rows=self.sql(self.c1_sent_menu()+"""
+UPDATE public.telegram_browse_actions SET expires_at=statement_timestamp()-interval '1 second';
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+UPDATE public.telegram_browse_actions SET expires_at=statement_timestamp()+interval '1 hour';
+UPDATE public.account_profile_grants SET revoked_at=statement_timestamp() WHERE profile_id='alex-de';
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+ROLLBACK;
+""")
+        self.assertEqual(['STALE','SILENT'],rows)
+
+
+    def c1_vacancies(self):
+        return """
+INSERT INTO public.employers(id,source_namespace,external_id,name) OVERRIDING SYSTEM VALUE VALUES(88001,'synthetic','c1','Synthetic employer');
+INSERT INTO public.vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(88001,88001,'himalayas','c1-1','Java <Backend>','Germany',repeat('a',64)),
+ (88002,88001,'himalayas','c1-2','Java Backend 2','Austria',repeat('a',64));
+INSERT INTO public.source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(88001,'himalayas','c1-1','himalayas','c1-1','https://example.test/1',now(),'{}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64)),
+ (88002,'himalayas','c1-2','himalayas','c1-2','https://example.test/2',now(),'{}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64));
+INSERT INTO public.vacancy_sources(vacancy_id,source_item_id) VALUES(88001,88001),(88002,88002);
+"""
+
+    def test_telegram_c1_navigation_and_context(self):
+        # Server cursor and exact-context checks, with no writes to feedback or acquisition.
+        rows=self.sql(self.c1_sent_menu()+self.c1_vacancies()+"""
+UPDATE c1_callback SET p=jsonb_set(p,'{action}',to_jsonb((SELECT 'c:'||replace(id::text,'-','') FROM public.telegram_browse_actions WHERE action='SHOW')));
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+CREATE TEMP TABLE card_claim AS SELECT public.telegram_browse_claim(p) c FROM c1_callback;
+SELECT c->'screen'->'card'->>'vacancyId',c->'screen'->'card'->>'url',c->'screen'->>'view' FROM card_claim;
+DO $$ BEGIN PERFORM public.telegram_browse_complete((SELECT p||jsonb_build_object('claim',(SELECT c->>'claim' FROM card_claim),'result','DELIVERED','delivered_message_id',800) FROM c1_callback)); END $$;
+UPDATE c1_callback SET p=p||jsonb_build_object('update_id',90003,'action',(SELECT c->'screen'->'actions'->>'DETAILS' FROM card_claim));
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+CREATE TEMP TABLE details_claim AS SELECT public.telegram_browse_claim(p) c FROM c1_callback;
+SELECT c->'screen'->>'expanded',c->'screen'->'card'->>'vacancyId' FROM details_claim;
+DO $$ BEGIN PERFORM public.telegram_browse_complete((SELECT p||jsonb_build_object('claim',(SELECT c->>'claim' FROM details_claim),'result','DELIVERED','delivered_message_id',800) FROM c1_callback)); END $$;
+INSERT INTO public.vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(88003,88001,'himalayas','c1-new','New arrival','Austria',repeat('a',64));
+INSERT INTO public.source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(88003,'himalayas','c1-new','himalayas','c1-new','https://example.test/new',now(),'{}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64));
+INSERT INTO public.vacancy_sources(vacancy_id,source_item_id) VALUES(88003,88003);
+UPDATE c1_callback SET p=p||jsonb_build_object('update_id',90004,'action',(SELECT c->'screen'->'actions'->>'NEXT' FROM details_claim));
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+CREATE TEMP TABLE next_claim AS SELECT public.telegram_browse_claim(p) c FROM c1_callback;
+SELECT c->'screen'->'card'->>'vacancyId' FROM next_claim;
+DO $$ BEGIN PERFORM public.telegram_browse_complete((SELECT p||jsonb_build_object('claim',(SELECT c->>'claim' FROM next_claim),'result','DELIVERED','delivered_message_id',800) FROM c1_callback)); END $$;
+UPDATE c1_callback SET p=p||jsonb_build_object('update_id',90005,'action',(SELECT c->'screen'->'actions'->>'NEXT' FROM next_claim));
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+SELECT public.telegram_browse_claim(p)->'screen'->>'view' FROM c1_callback;
+SELECT count(*) FROM public.review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','88002|https://example.test/2|CARD','OK','true|88002','OK','88001','OK','END','0'],rows)
+        rows=self.sql(self.c1_sent_menu()+"""
+UPDATE c1_callback SET p=jsonb_set(p,'{action}',to_jsonb((SELECT 'c:'||replace(id::text,'-','') FROM public.telegram_browse_actions WHERE action='SHOW')));
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+SELECT public.telegram_browse_claim(p)->'screen'->>'view' FROM c1_callback;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','EMPTY'],rows)
+        rows=self.sql(self.c1_sent_menu()+self.c1_vacancies()+"""
+UPDATE c1_callback SET p=jsonb_set(p,'{action}',to_jsonb((SELECT 'c:'||replace(id::text,'-','') FROM public.telegram_browse_actions WHERE action='SHOW')));
+DO $$ BEGIN PERFORM public.telegram_browse_process((SELECT p FROM c1_callback)); END $$;
+CREATE TEMP TABLE cc AS SELECT public.telegram_browse_claim(p) c FROM c1_callback;
+DO $$ BEGIN PERFORM public.telegram_browse_complete((SELECT p||jsonb_build_object('claim',(SELECT c->>'claim' FROM cc),'result','DELIVERED','delivered_message_id',800) FROM c1_callback)); END $$;
+UPDATE public.vacancies SET title='Changed source title' WHERE id=88002;
+UPDATE c1_callback SET p=p||jsonb_build_object('update_id',90003,'action',(SELECT c->'screen'->'actions'->>'DETAILS' FROM cc));
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
+SELECT count(*) FROM public.telegram_browse_receipts;
+ROLLBACK;
+""")
+        self.assertEqual(['STALE','2'],rows)
+        rows=self.sql(self.c1_fixture()+self.c1_vacancies()+"""
+-- Legacy feedback retains a real historical evaluation identity, without owner/context attribution.
+INSERT INTO public.evaluation_profiles(profile_id,profile_version,criteria_hash,first_seen_at)
+VALUES('alex-de','c1-legacy',repeat('b',64),statement_timestamp()-interval '1 day');
+INSERT INTO public.vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,
+ profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,
+ reasons,unknowns,evidence,original_url)
+VALUES(88002,88002,repeat('b',64),'alex-de','c1-legacy',repeat('b',64),'rules-v3',
+ 'NEEDS_REVIEW',1,'RESERVE','[]','[]','[]','https://example.test/2');
+INSERT INTO public.review_feedback(request_id,vacancy_id,evaluation_id,profile_id,
+ profile_version,vacancy_revision,owner_decision,owner_reason)
+SELECT gen_random_uuid(),88002,id,'alex-de',profile_version,vacancy_revision,'NOT_INTERESTED','OTHER'
+FROM public.vacancy_evaluations WHERE vacancy_id=88002 AND profile_version='c1-legacy';
+SELECT public.telegram_browse_card('alex-de','c1-owner',88002)->>'vacancyId';
+CREATE TEMP TABLE tester AS SELECT * FROM public.telegram_create_tester(gen_random_uuid(),statement_timestamp()+interval '1 day');
+CREATE TEMP TABLE tester_card AS SELECT public.telegram_browse_card('alex-de',feedback_namespace,88002) c FROM tester;
+SELECT c->>'vacancyId',c->>'decision' FROM tester_card;
+INSERT INTO public.review_feedback(request_id,vacancy_id,profile_id,owner_decision,owner_reason,
+ evaluation_id,profile_version,vacancy_revision,owner_subject,source_item_id,context_version,context_hash,review_context)
+SELECT gen_random_uuid(),88002,'alex-de','NEED_MORE_INFO','ROLE_DETAILS_UNKNOWN',
+ (c->'reviewContext'->>'evaluation')::bigint,c->'reviewContext'->>'profileVersion',c->'reviewContext'->>'revision',
+ c->'reviewContext'->>'owner',(c->'reviewContext'->>'source')::bigint,'review-v1',c->>'contextHash',c->'reviewContext' FROM tester_card;
+SELECT public.telegram_browse_card('alex-de',feedback_namespace,88002)->>'decision' FROM tester;
+SELECT public.telegram_browse_card('alex-de','c1-owner',88002)->>'vacancyId';
+SELECT count(*) FROM public.review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['88001','88002|','NEED_MORE_INFO','88001','2'],rows)
+
+
+
+    def test_telegram_c1_delivery_uncertainty(self):
+        rows=self.sql(self.c1_fixture()+"""
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_request;
+SELECT public.telegram_browse_claim(p)->>'outcome' FROM c1_request;
+SELECT public.telegram_browse_claim(p)->>'outcome' FROM c1_request;
+SELECT public.telegram_browse_reconcile(p)->>'state' FROM c1_request;
+SELECT public.telegram_browse_process(jsonb_set(p,'{update_id}','90002'))->>'outcome' FROM c1_request;
+SELECT public.telegram_browse_claim(jsonb_set(p,'{update_id}','90002'))->>'outcome' FROM c1_request;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','OK','UNCERTAIN','UNCERTAIN','OK','OK'],rows)
+        rows=self.sql(self.c1_fixture()+"""
+DO $$ DECLARE q jsonb; c jsonb; BEGIN
+ SELECT p INTO q FROM c1_request;
+ PERFORM public.telegram_browse_process(q);
+ FOR i IN 1..3 LOOP
+  c:=public.telegram_browse_claim(q);
+  PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','PROVEN_NOT_DELIVERED','delivered_message_id',NULL));
+ END LOOP;
+END $$;
+SELECT public.telegram_browse_claim(p)->>'outcome' FROM c1_request;
+SELECT attempts,state FROM public.telegram_browse_receipts;
+ROLLBACK;
+""")
+        self.assertEqual(['FAILED_PERMANENT','3|FAILED_PERMANENT'],rows)
+
+    def test_telegram_c1_concurrent_duplicate(self):
+        # Register cleanup before committed fixtures; preserve unrelated roles/data.
+        self.addCleanup(lambda: self.sql("""
+DELETE FROM public.telegram_browse_receipts WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c1-race');
+DELETE FROM public.telegram_browse_actions WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c1-race');
+DELETE FROM public.telegram_browse_navigation WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c1-race');
+DELETE FROM public.telegram_update_receipts WHERE bot_id='123' AND update_id=990101;
+DELETE FROM public.telegram_link_audit WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c1-race');
+DELETE FROM public.telegram_account_links WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c1-race');
+DELETE FROM public.account_external_identities WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c1-race');
+DELETE FROM public.account_profile_grants WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c1-race');
+DELETE FROM public.agent_accounts WHERE feedback_namespace='c1-race';
+"""))
+        self.sql("""
+DO $$ DECLARE a uuid; BEGIN
+ a:=public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-race');
+ PERFORM public.telegram_issue_link(a,'123','OWNER_CONNECT',990101,sha256(convert_to('c1-race','UTF8')));
+ PERFORM public.telegram_process_update('123',990101,'START_LINK',sha256(convert_to('c1-race','UTF8')),990101,990101);
+END $$;
+""")
+        command=['docker','exec','-i',self.container,'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1','-U','postgres','-d','job_agent']
+        gate=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1)
+        def close_gate():
+            if gate.poll() is None:
+                gate.kill(); gate.communicate(timeout=5)
+            for stream in (gate.stdin,gate.stdout,gate.stderr):
+                if stream and not stream.closed:
+                    stream.close()
+        self.addCleanup(close_gate)
+        gate.stdin.write("BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('123:990102',39)); SELECT 'GATE';\n")
+        gate.stdin.flush()
+        for _ in range(3):
+            if gate.stdout.readline().strip()=='GATE':
+                break
+        else:
+            self.fail('C1 update gate was not acquired')
+        request=json.dumps({'v':2,'bot_id':'123','update_id':990102,'kind':'MENU','user_id':990101,
+                            'private_chat_id':990101,'received_at':int(time.time()),'message_date':int(time.time())})
+        statement="SELECT public.telegram_browse_process('"+request+"'::jsonb)->>'outcome';"
+        results=[None,None]
+        def submit(index):
+            results[index]=subprocess.run(command,input=statement,text=True,capture_output=True,timeout=15)
+        threads=[threading.Thread(target=submit,args=(i,),daemon=True) for i in range(2)]
+        # Join before fixture cleanup even after an assertion failure.
+        self.addCleanup(lambda: [t.join(timeout=20) for t in threads if t.ident is not None])
+        for t in threads:
+            t.start()
+        for _ in range(40):
+            waiting=self.sql("SELECT count(*) FROM pg_stat_activity WHERE datname='job_agent' AND wait_event_type='Lock' AND query LIKE '%telegram_browse_process%';")[0]
+            if waiting=='2':
+                break
+            time.sleep(0.05)
+        else:
+            self.fail('Two C1 calls did not reach the held update gate')
+        gate.stdin.write('COMMIT;\n'); gate.stdin.flush()
+        for t in threads:
+            t.join(timeout=15)
+            self.assertFalse(t.is_alive())
+        for result in results:
+            self.assertEqual(0,result.returncode,safe_error(result.stderr))
+        self.assertEqual(['OK','REPLAY'],sorted(r.stdout.strip() for r in results))
+        self.assertEqual(['1','1'],self.sql("""
+SELECT count(*) FROM public.telegram_browse_receipts WHERE bot_id='123' AND update_id=990102;
+SELECT count(*) FROM public.telegram_browse_navigation WHERE account_id=(SELECT id FROM public.agent_accounts WHERE feedback_namespace='c1-race');
+"""))
+
+    def test_telegram_c1_runtime_acl(self):
+        role='c1_worker_'+uuid.uuid4().hex[:12]
+        grant=';\n'.join(f'GRANT EXECUTE ON FUNCTION {name} TO {role}' for name in telegram_worker_prep.BROWSE_FUNCTIONS)+';\n'
+        rows=self.sql(self.c1_fixture()+f"CREATE ROLE {role} NOLOGIN NOINHERIT; GRANT USAGE ON SCHEMA public TO {role};\n"+grant+f"""
+SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+ WHERE n.nspname='public' AND p.proname LIKE 'telegram_browse_%' AND a.grantee=0 AND a.privilege_type='EXECUTE';
+GRANT SELECT ON c1_request TO {role};
+SET LOCAL ROLE {role};
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_request;
+SELECT public.telegram_browse_claim(p)->>'outcome' FROM c1_request;
+DO $$ BEGIN
+ BEGIN PERFORM 1 FROM public.telegram_browse_navigation; RAISE EXCEPTION 'unexpected table access'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.telegram_browse_card('alex-de','c1-owner',0); RAISE EXCEPTION 'unexpected helper access'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.telegram_create_tester(gen_random_uuid(),now()+interval '1 day'); RAISE EXCEPTION 'unexpected admin access'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+ROLLBACK;
+""")
+        self.assertEqual(['0','OK','OK'],rows)
+
     def test_telegram_b2c3_worker_recovery_privileges(self):
         # All role/ACL changes are in one psql transaction; even a psql failure
         # closes the session and rolls them back. No pre-existing role is touched.
@@ -936,8 +1215,8 @@ ROLLBACK;
                       f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO {role};\n")
         docker("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database,
                input_text=setup)
-        for version in (34, 35, 36):
-            migration = next((ROOT / "src/main/resources/db/migration").glob(f"V{version}__*.sql"))
+        for migration in sorted((ROOT / "src/main/resources/db/migration").glob("V*.sql"),
+                                key=lambda path: int(path.name.split("__")[0][1:])):
             docker("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database,
                    input_text=migration.read_text())
         query = """
@@ -949,14 +1228,20 @@ SELECT r.rolname,
  has_function_privilege(r.rolname,'public.telegram_create_tester(uuid,timestamptz)','EXECUTE'),
  has_table_privilege(r.rolname,'public.telegram_update_receipts','SELECT'),
  has_function_privilege(r.rolname,
-  'public.telegram_process_update(text,bigint,text,bytea,bigint,bigint)','EXECUTE')
+  'public.telegram_process_update(text,bigint,text,bytea,bigint,bigint)','EXECUTE'),
+ EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+   WHERE n.nspname='public' AND c.relname LIKE 'telegram_browse_%' AND c.relkind='r'
+   AND has_table_privilege(r.rolname,c.oid,'SELECT,INSERT,UPDATE,DELETE')),
+ EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname='public' AND p.proname LIKE 'telegram_browse_%'
+   AND has_function_privilege(r.rolname,p.oid,'EXECUTE'))
 FROM pg_roles r WHERE r.rolname IN
  ('job_agent_app','job_agent_page_reader','job_agent_feedback_writer')
 ORDER BY r.rolname;
 """
         output = docker("psql", "-X", "-q", "-A", "-t", "-F", "|", "-v", "ON_ERROR_STOP=1",
                         "-U", "postgres", "-d", database, input_text=query)
-        self.assertEqual([f"{role}|f|f|f|f|f|f" for role in sorted(roles)], output.splitlines())
+        self.assertEqual([f"{role}|f|f|f|f|f|f|f|f" for role in sorted(roles)], output.splitlines())
 
     def test_telegram_deadlines_constraints_and_tester_revocation(self):
         rows = self.sql("""
