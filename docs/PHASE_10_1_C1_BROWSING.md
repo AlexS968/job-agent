@@ -769,3 +769,74 @@ Executed: `python3 -m unittest discover -s infra/terraform/tests`: 15 tests,
 OK (0.178 seconds), including the exact worker archive and isolated-import check.
 The final `git diff --check` result accompanies this handoff. No external calls,
 PostgreSQL/Maven reruns, deployment, commit, push or PR were performed.
+
+## CI isolation correction — run 47313320156
+
+The shared-database predecessor test
+`test_current_profiles_sources_pagination_and_reader_permissions` commits supported
+Greenhouse observations (including cmp-* rows) outside a rollback transaction.
+Their IDs are below the C1 navigation fixtures. V39's descending keyset legitimately
+returns another matching stored observation after 88001; the same inherited corpus
+also invalidates an EMPTY assumption. The reported CI output does not identify the
+exact extra card, so no exact CI vacancy ID is claimed.
+
+Only navigation/context scenarios opt into corpus isolation: c1_fixture starts
+BEGIN, then TRUNCATEs vacancies/source_items/employers/evaluation_profiles with
+transactional RESTART IDENTITY CASCADE before bootstrap and test data. All four
+scenario transactions, including EMPTY and historical decisions, roll back on normal
+completion or psql session exit after an error. Other C1 fixtures keep their original
+behavior. Production filtering, V39, runtime and END expectations are unchanged.
+
+The new pre-existing-vacancy regression commits one owned supported observation,
+proves it is a candidate after 88001 before isolation, runs navigation/EMPTY/context
+checks, then compares its row snapshot and corpus counts after rollback. It also
+forces a SQL error after the transactional TRUNCATE and checks restoration. Cleanup
+is registered before mutations and removes only its identified synthetic fixtures;
+the preservation check is registered before invoking the navigation test.
+
+Proposed one-container PostgreSQL command (not executed yet):
+
+```bash
+JOB_AGENT_TEST_NO_PULL=1 python3 -m unittest infra.page.test_sql_integration.SqlIntegrationTest.test_current_profiles_sources_pagination_and_reader_permissions infra.page.test_sql_integration.SqlIntegrationTest.test_telegram_c1_navigation_and_context_with_preexisting_vacancies
+```
+
+This ordered run includes the real committed predecessor and an explicit additional
+browseable fixture; it is not an empty-database-only navigation check. The existing
+harness uses --pull=never and removes its isolated container. No PostgreSQL run,
+Maven, Terraform, AWS, deployment, scan, commit or push was performed for this
+correction before approval. Prior execution/failure records remain unchanged.
+
+## Approved isolation regression run — 2026-12-04
+
+Executed the exact two-test command above once, with JOB_AGENT_TEST_NO_PULL=1.
+Result: 2 tests in 9.215 seconds, FAILED (1 failure).
+
+- The real committed predecessor passed.
+- The new regression proved its pre-existing vacancy was browseable, completed
+  navigation/EMPTY/context assertions and checked its unchanged snapshot.
+- It then failed in the deliberately induced SQL-error assertion. TRUNCATE CASCADE
+  emits many NOTICE lines; the existing sql helper keeps only stderr[:1000], so
+  the expected `division by zero` text was outside the retained prefix.
+  assertRaisesRegex therefore failed on truncated diagnostic text. This is a
+  test-diagnostic issue, not an observed production filtering defect.
+- Registered preservation/fixture cleanup produced no additional failure; the
+  harness completed teardown. No rerun or automatic correction was performed.
+
+The focused check remains failed until the diagnostic assertion is corrected and
+an affected rerun is authorized. All prior failures/results are retained. No Maven,
+Terraform, AWS, deployment, scan, commit or push was performed.
+
+## Approved diagnostic correction and affected rerun — 2026-12-04
+
+Only the isolated test SQL transaction now sets
+`SET LOCAL client_min_messages = warning` before TRUNCATE CASCADE. ERROR output
+and the deliberate division-by-zero assertion remain enabled; production code and
+the shared sql helper are unchanged. The setting ends with the transaction.
+
+The identical two-test PostgreSQL command was repeated once using
+JOB_AGENT_TEST_NO_PULL=1 (--pull=never): 2 tests, OK, 7.339 seconds. It covers the
+real committed predecessor, navigation/EMPTY with pre-existing data, restoration
+of fixtures and rollback after the deliberately induced SQL error. Container
+teardown completed. This successful rerun supersedes the earlier failed diagnostic
+checkpoint while retaining its history. The final git diff --check result accompanies
+this handoff. No additional suite, AWS, deployment, commit or push was performed.

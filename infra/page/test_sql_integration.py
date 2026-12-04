@@ -178,11 +178,14 @@ class SqlIntegrationTest(unittest.TestCase):
             raise AssertionError(result.stderr[:1000])
         return result.stdout.strip().splitlines()
 
-    def c1_fixture(self):
+    def c1_fixture(self, isolate_vacancies=False):
         # Every mutation, including role/ACL changes in these tests, rolls back
         # on session exit even if SQL or a Python assertion fails.
-        return """
-BEGIN;
+        isolation = ("SET LOCAL client_min_messages = warning;\n"
+                     "TRUNCATE public.vacancies, public.source_items, public.employers, "
+                     "public.evaluation_profiles RESTART IDENTITY CASCADE;\n"
+                     if isolate_vacancies else "")
+        return "BEGIN;\n" + isolation + """
 DO $$ DECLARE a uuid; BEGIN
  a:=public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner');
  PERFORM public.telegram_issue_link(a,'123','OWNER_CONNECT',456,sha256(convert_to('c1-token','UTF8')));
@@ -194,8 +197,8 @@ CREATE TEMP TABLE c1_request AS SELECT jsonb_build_object('v',2,'bot_id','123','
  'message_date',extract(epoch FROM statement_timestamp())::bigint) p;
 """
 
-    def c1_sent_menu(self):
-        return self.c1_fixture() + """
+    def c1_sent_menu(self, isolate_vacancies=False):
+        return self.c1_fixture(isolate_vacancies=isolate_vacancies) + """
 DO $$ BEGIN PERFORM public.telegram_browse_process((SELECT p FROM c1_request)); END $$;
 CREATE TEMP TABLE c1_claim AS SELECT public.telegram_browse_claim(p) c FROM c1_request;
 DO $$ BEGIN PERFORM public.telegram_browse_complete((SELECT p || jsonb_build_object(
@@ -264,8 +267,9 @@ INSERT INTO public.vacancy_sources(vacancy_id,source_item_id) VALUES(88001,88001
 """
 
     def test_telegram_c1_navigation_and_context(self):
-        # Server cursor and exact-context checks, with no writes to feedback or acquisition.
-        rows=self.sql(self.c1_sent_menu()+self.c1_vacancies()+"""
+        # Isolate all four scenarios, including EMPTY, inside their own rollback transaction.
+        # TRUNCATE and its cascades roll back on psql session exit even after SQL failure.
+        rows=self.sql(self.c1_sent_menu(isolate_vacancies=True)+self.c1_vacancies()+"""
 UPDATE c1_callback SET p=jsonb_set(p,'{action}',to_jsonb((SELECT 'c:'||replace(id::text,'-','') FROM public.telegram_browse_actions WHERE action='SHOW')));
 SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
 CREATE TEMP TABLE card_claim AS SELECT public.telegram_browse_claim(p) c FROM c1_callback;
@@ -294,14 +298,14 @@ SELECT count(*) FROM public.review_feedback;
 ROLLBACK;
 """)
         self.assertEqual(['OK','88002|https://example.test/2|CARD','OK','true|88002','OK','88001','OK','END','0'],rows)
-        rows=self.sql(self.c1_sent_menu()+"""
+        rows=self.sql(self.c1_sent_menu(isolate_vacancies=True)+"""
 UPDATE c1_callback SET p=jsonb_set(p,'{action}',to_jsonb((SELECT 'c:'||replace(id::text,'-','') FROM public.telegram_browse_actions WHERE action='SHOW')));
 SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
 SELECT public.telegram_browse_claim(p)->'screen'->>'view' FROM c1_callback;
 ROLLBACK;
 """)
         self.assertEqual(['OK','EMPTY'],rows)
-        rows=self.sql(self.c1_sent_menu()+self.c1_vacancies()+"""
+        rows=self.sql(self.c1_sent_menu(isolate_vacancies=True)+self.c1_vacancies()+"""
 UPDATE c1_callback SET p=jsonb_set(p,'{action}',to_jsonb((SELECT 'c:'||replace(id::text,'-','') FROM public.telegram_browse_actions WHERE action='SHOW')));
 DO $$ BEGIN PERFORM public.telegram_browse_process((SELECT p FROM c1_callback)); END $$;
 CREATE TEMP TABLE cc AS SELECT public.telegram_browse_claim(p) c FROM c1_callback;
@@ -313,7 +317,7 @@ SELECT count(*) FROM public.telegram_browse_receipts;
 ROLLBACK;
 """)
         self.assertEqual(['STALE','2'],rows)
-        rows=self.sql(self.c1_fixture()+self.c1_vacancies()+"""
+        rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+"""
 -- Legacy feedback retains a real historical evaluation identity, without owner/context attribution.
 INSERT INTO public.evaluation_profiles(profile_id,profile_version,criteria_hash,first_seen_at)
 VALUES('alex-de','c1-legacy',repeat('b',64),statement_timestamp()-interval '1 day');
@@ -343,6 +347,55 @@ ROLLBACK;
         self.assertEqual(['88001','88002|','NEED_MORE_INFO','88001','2'],rows)
 
 
+
+    def test_telegram_c1_navigation_and_context_with_preexisting_vacancies(self):
+        # A committed, browseable predecessor must survive every isolated scenario.
+        # Register targeted cleanup before creating it, including on assertion failure.
+        self.addCleanup(lambda: self.sql("""
+DELETE FROM public.vacancy_sources WHERE vacancy_id IN
+ (SELECT id FROM public.vacancies WHERE id=87001 AND listing_id='c1-preexisting-isolation');
+DELETE FROM public.source_items WHERE id=87001 AND source_item_id='c1-preexisting-isolation';
+DELETE FROM public.vacancies WHERE id=87001 AND listing_id='c1-preexisting-isolation';
+DELETE FROM public.employers WHERE id=87001 AND external_id='c1-preexisting-isolation';
+"""))
+        self.sql("""
+INSERT INTO public.employers(id,source_namespace,external_id,name) OVERRIDING SYSTEM VALUE
+VALUES(87001,'synthetic','c1-preexisting-isolation','Pre-existing employer');
+INSERT INTO public.vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+OVERRIDING SYSTEM VALUE VALUES(87001,87001,'himalayas','c1-preexisting-isolation',
+ 'Pre-existing Java vacancy','Germany',repeat('c',64));
+INSERT INTO public.source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,
+ original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+OVERRIDING SYSTEM VALUE VALUES(87001,'himalayas','c1-preexisting-isolation','himalayas',
+ 'c1-preexisting-isolation','https://example.test/preexisting',statement_timestamp(),
+ '{}','himalayas-search-v1','v1',repeat('c',64),repeat('c',64));
+INSERT INTO public.vacancy_sources(vacancy_id,source_item_id) VALUES(87001,87001);
+""")
+        snapshot_sql = """
+SELECT jsonb_build_object('vacancy',to_jsonb(v),'source',to_jsonb(s),
+ 'employer',to_jsonb(e),'link',to_jsonb(l),
+ 'vacancies',(SELECT count(*) FROM public.vacancies),
+ 'sources',(SELECT count(*) FROM public.source_items),
+ 'feedback',(SELECT count(*) FROM public.review_feedback))::text
+FROM public.vacancies v JOIN public.source_items s ON s.id=87001
+JOIN public.employers e ON e.id=v.employer_id
+JOIN public.vacancy_sources l ON l.vacancy_id=v.id AND l.source_item_id=s.id
+WHERE v.id=87001;
+"""
+        before = self.sql(snapshot_sql)
+        self.assertEqual(1, len(before))
+        # Without isolation this is precisely another card after 88001, and EMPTY
+        # would also be false. Do not mask the problem by changing production filters.
+        self.assertEqual(['87001'], self.sql("""
+SELECT public.telegram_browse_card('alex-de','c1-owner',88002,88001)->>'vacancyId';
+"""))
+        self.addCleanup(lambda: self.assertEqual(before, self.sql(snapshot_sql)))
+        self.test_telegram_c1_navigation_and_context()
+        self.assertEqual(before, self.sql(snapshot_sql))
+        # Exercise rollback when psql exits on an error after the transactional TRUNCATE.
+        with self.assertRaisesRegex(AssertionError, 'division by zero'):
+            self.sql(self.c1_fixture(isolate_vacancies=True) + "SELECT 1/0;")
+        self.assertEqual(before, self.sql(snapshot_sql))
 
     def test_telegram_c1_delivery_uncertainty(self):
         rows=self.sql(self.c1_fixture()+"""
