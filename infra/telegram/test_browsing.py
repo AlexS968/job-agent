@@ -84,6 +84,18 @@ class BrowsingTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "COUNTER_SHAPE"):
                 ui.counter_header({"filter":"NORMAL","counters":bad},"en")
 
+    def test_back_directions_and_unavailable_have_no_stale_card(self):
+        for locale in ('en','de','ru'):
+            for keys in (('BACK',), ('NEXT',), ('BACK','NEXT'), ()):
+                value=screen('UNAVAILABLE',locale)
+                value.update(card=None,actions={k:'c:'+'a'*32 for k in (*keys,'MENU')})
+                rendered=ui.render_screen(value,None)
+                rows=rendered['reply_markup']['inline_keyboard']
+                self.assertEqual([ui.COPY[locale][k] for k in (*keys,'MENU')],
+                                 [b['text'] for row in rows for b in row])
+                self.assertNotIn('Synthetic',rendered['text'])
+                self.assertNotIn('url',str(rows))
+
     def test_worker_archive_imports_without_repository_path_or_sdk(self):
         root=pathlib.Path(__file__).resolve().parents[2]
         terraform=(root/'infra/terraform/telegram.tf').read_text()
