@@ -85,7 +85,7 @@ class SqsEvaluationIT {
     void clear() throws Exception {
         jdbc.execute("TRUNCATE sqs_evaluation_effects, sqs_vacancy_observations, vacancy_evaluations, "
                 + "evaluation_profiles, consumer_deliveries, outbox_events, vacancy_sources, source_items, "
-                + "vacancies, employers, agent_runs RESTART IDENTITY CASCADE");
+                + "vacancies, employers, agent_runs, telegram_intake_boundary RESTART IDENTITY CASCADE");
         when(transport.get(any(URI.class), any(Duration.class))).thenReturn(himalayasResponse(200, "{\"jobs\":[]}"));
     }
 
@@ -115,6 +115,7 @@ class SqsEvaluationIT {
 
     @Test
     void scheduledBatchImportsHimalayasOncePublishesItsEventAndEvaluatesBothProfiles() throws Exception {
+        jdbc.execute("SELECT public.telegram_start_corrected_intake()");
         doReturn(himalayasResponse(200, """
                 {"jobs":[{"guid":"https://himalayas.app/companies/example/jobs/java-engineer",
                   "title":"Java Engineer","description":"Develop Java backend services",
@@ -139,12 +140,30 @@ class SqsEvaluationIT {
         assertNotNull(queue.sent);
         assertNull(queue.body);
         assertEquals(1, count("sqs_evaluation_effects WHERE outcome='EVALUATED'"));
-        assertEquals(2, count("vacancy_evaluations WHERE profile_id IN ('alex-de','alex-at') "
-                + "AND country_eligibility='UNKNOWN'"));
+        assertEquals(2, count("vacancy_evaluations"));
+        assertEquals(1, count("vacancy_evaluations WHERE profile_id='alex-de' "
+                + "AND country_eligibility='CONFIRMED' AND decision='NEEDS_REVIEW' "
+                + "AND role_classification='PREFERRED'"));
+        assertEquals(1, count("vacancy_evaluations WHERE profile_id='alex-at' "
+                + "AND country_eligibility='INCOMPATIBLE' AND decision='EXCLUDED' "
+                + "AND role_classification='PREFERRED'"));
+        assertEquals(2, count("vacancy_evaluations WHERE policy_version='rules-himalayas-facts-v1' "
+                + "AND country_evidence_policy='country-himalayas-facts-v1'"));
+        assertEquals(1, count("sqs_evaluation_effects effect JOIN vacancy_evaluations evaluation "
+                + "ON evaluation.id=effect.evaluation_id WHERE effect.outcome='EVALUATED' "
+                + "AND evaluation.profile_id='alex-de'"));
         assertEquals(0, count("scheduled_result_items"));
         assertEquals(0, count("scheduled_result_reports"));
         assertEquals(0, count("scheduled_batch_reports"));
         assertEquals(1, count("scheduled_batch_invocations WHERE status='COMPLETE'"));
+
+        queue.body = queue.sent;
+        assertEquals(1, consumer(queue).consume(1, scheduledProfile("DE")).duplicates());
+        assertNull(queue.body);
+        assertEquals(1, count("outbox_events WHERE state='PUBLISHED'"));
+        assertEquals(2, count("vacancy_evaluations"));
+        assertEquals(1, count("sqs_evaluation_effects"));
+        assertEquals(1, count("consumer_deliveries"));
     }
 
     private LoadedProfileDTO scheduledProfile(String country) {
