@@ -29,7 +29,7 @@ class FeedbackBootstrapTest(unittest.TestCase):
             elif any(name in sql for name in ("'public.vacancy_evaluation_inputs'::regclass", "'public.vacancy_date_facts'::regclass")):
                 value = "job_agent_migrator"
             elif "pg_get_userbyid(relowner)" in sql:
-                value = "job_agent_migrator:33"
+                value = "job_agent_migrator:45"
             else:
                 return {"records": []}
             return {"records": [[{"stringValue": value}]]}
@@ -58,7 +58,7 @@ class FeedbackBootstrapTest(unittest.TestCase):
             sql = kwargs["sql"]
             value = ("job_agent_migrator" if sql == "SELECT current_user::text" else
                      "job_agent_migrator" if any(name in sql for name in ("'public.vacancy_evaluation_inputs'::regclass", "'public.vacancy_date_facts'::regclass")) else
-                     "job_agent_migrator:33" if "pg_get_userbyid(relowner)" in sql else
+                     "job_agent_migrator:45" if "pg_get_userbyid(relowner)" in sql else
                      "job_agent_feedback_writer")
             return {"records": [[{"stringValue": value}]]}
         self.rds.execute_statement.side_effect = existing_role
@@ -79,7 +79,7 @@ class FeedbackBootstrapTest(unittest.TestCase):
             if any(name in sql for name in ("'public.vacancy_evaluation_inputs'::regclass", "'public.vacancy_date_facts'::regclass")):
                 return {"records": [[{"stringValue": "job_agent_migrator"}]]}
             if "pg_get_userbyid(relowner)" in sql:
-                return {"records": [[{"stringValue": "job_agent_migrator:33"}]]}
+                return {"records": [[{"stringValue": "job_agent_migrator:45"}]]}
             if sql.startswith("GRANT SELECT"):
                 raise RuntimeError("synthetic grant failure")
             return {"records": []}
@@ -213,7 +213,8 @@ class FeedbackGrantUpgradeTest(unittest.TestCase):
                 feedback.upgrade_inputs(self.sts,self.clusters,self.rds,self.secrets,self.account,
                     self.cluster,self.secret,self.writer,decisions=True)
         grants=[c.kwargs["sql"] for c in self.rds.execute_statement.call_args_list if c.kwargs["sql"].startswith("GRANT")]
-        self.assertEqual(len(feedback.DECISION_SELECT)+2,len(grants))
+        self.assertEqual(len(feedback.DECISION_SELECT)+4,len(grants))
+        self.assertEqual(2,grants.count(feedback.REASON_FUNCTION_GRANT))
         self.assertFalse(any("raw_payload" in sql or "UPDATE" in sql or "DELETE" in sql for sql in grants))
         bad=writer_state(feedback.EXPECTED_SELECT | {"source_items.raw_payload"})
         with patch.object(feedback,"inspect_writer",return_value=bad):

@@ -261,6 +261,279 @@ INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profi
 DO $$ BEGIN PERFORM pg_temp.c2_click('MENU'); PERFORM pg_temp.c2_click('SHOW'); END $$;
 """
 
+    def test_shared_reasons_concurrent_save(self):
+        boundary=self.sql("SELECT row_to_json(b)::text FROM telegram_intake_boundary b;")
+        restore="TRUNCATE telegram_intake_boundary;"
+        if boundary:
+            saved=json.loads(boundary[0]);restore+="INSERT INTO telegram_intake_boundary(started_at,vacancy_ceiling) VALUES ('"+saved['started_at']+"',"+str(saved['vacancy_ceiling'])+");"
+        self.addCleanup(lambda:self.sql(restore))
+        # Never commit the isolated fixture's TRUNCATE. This case adds only owned rows.
+        self.assertEqual(['0'],self.sql("SELECT (SELECT count(*) FROM public.vacancies WHERE id IN (88001,88002))+(SELECT count(*) FROM public.source_items WHERE id IN (88001,88002))+(SELECT count(*) FROM public.employers WHERE id=88001);"))
+        boundary_before = self.sql("SELECT row_to_json(b)::text FROM public.telegram_intake_boundary b;")
+        restore = "TRUNCATE public.telegram_intake_boundary;"
+        if boundary_before:
+            b = json.loads(boundary_before[0])
+            restore += "INSERT INTO public.telegram_intake_boundary(started_at,vacancy_ceiling) VALUES ('"+b['started_at']+"',"+str(b['vacancy_ceiling'])+");"
+        self.addCleanup(lambda: self.sql(restore))
+        profiles_before = set(self.sql("SELECT profile_id FROM evaluation_profiles WHERE profile_version='selection-v1';"))
+        created_profiles = [x for x in ('alex-de','alex-at') if x not in profiles_before]
+        if created_profiles:
+            self.addCleanup(lambda: self.sql("DELETE FROM public.evaluation_profiles WHERE profile_version='selection-v1' AND profile_id IN ("+','.join("'"+x+"'" for x in created_profiles)+");"))
+        self.addCleanup(lambda: self.sql("""
+DELETE FROM public.telegram_browse_receipts WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+DELETE FROM public.telegram_browse_actions WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+DELETE FROM public.telegram_browse_navigation WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+DELETE FROM public.telegram_decision_requests WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+DELETE FROM public.review_feedback WHERE owner_subject='c2-race';
+DELETE FROM public.telegram_update_receipts WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+DELETE FROM public.telegram_link_audit WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+DELETE FROM public.telegram_account_links WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+DELETE FROM public.account_external_identities WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+DELETE FROM public.account_profile_grants WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+DELETE FROM public.agent_accounts WHERE feedback_namespace='c2-race';
+DELETE FROM public.vacancy_evaluations WHERE vacancy_id IN (88001,88002);
+DELETE FROM public.vacancy_evaluation_inputs WHERE vacancy_id IN (88001,88002);
+DELETE FROM public.vacancy_sources WHERE vacancy_id IN (88001,88002);
+DELETE FROM public.vacancies WHERE id IN (88001,88002);
+DELETE FROM public.source_items WHERE id IN (88001,88002);
+DELETE FROM public.employers WHERE id=88001;
+"""))
+        rows=self.sql(self.c2_fixture(isolate_vacancies=False).replace("'c1-owner'","'c2-race'")+"""
+DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_NEED_MORE_INFO'); PERFORM pg_temp.c2_click('REASON_SALARY_UNKNOWN'); PERFORM pg_temp.c2_click('REASON_OTHER'); PERFORM pg_temp.c2_click('SAVE_REASONS',false); END $$;
+SELECT p::text FROM c2_state;
+COMMIT;
+""")
+        request=json.loads(rows[-1])
+        command=['docker','exec','-i',self.container,'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1','-U','postgres','-d','job_agent']
+        gate=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1)
+        def close_gate():
+            if gate.poll() is None:
+                gate.kill();gate.communicate(timeout=5)
+            for stream in (gate.stdin,gate.stdout,gate.stderr):
+                if stream and not stream.closed:
+                    stream.close()
+        self.addCleanup(close_gate)
+        gate.stdin.write("BEGIN; SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race' FOR UPDATE; SELECT 'GATE';\n");gate.stdin.flush()
+        for _ in range(3):
+            if gate.stdout.readline().strip()=='GATE':break
+        else:self.fail('Save account gate was not acquired')
+        statement="SELECT public.telegram_browse_claim('"+json.dumps(request)+"'::jsonb)->>'outcome';"
+        results=[None,None]
+        def submit(index):results[index]=subprocess.run(command,input=statement,text=True,capture_output=True,timeout=15)
+        threads=[threading.Thread(target=submit,args=(i,),daemon=True) for i in range(2)]
+        self.addCleanup(lambda:[t.join(timeout=20) for t in threads if t.ident is not None])
+        for t in threads:t.start()
+        for _ in range(40):
+            if self.sql("SELECT count(*) FROM pg_stat_activity WHERE datname='job_agent' AND wait_event_type='Lock' AND query LIKE '%telegram_browse_claim%';")[0]=='2':break
+            time.sleep(0.05)
+        else:self.fail('Two saves did not reach the held account lock')
+        gate.stdin.write('COMMIT;\n');gate.stdin.flush()
+        for t in threads:
+            t.join(timeout=15);self.assertFalse(t.is_alive())
+        for result in results:self.assertEqual(0,result.returncode,safe_error(result.stderr))
+        self.assertEqual(['OK','UNCERTAIN'],sorted(r.stdout.strip() for r in results))
+        self.assertEqual(['1','SAVED','UNCERTAIN','1|2|1'],self.sql("""
+SELECT count(*) FROM public.review_feedback WHERE owner_subject='c2-race';
+SELECT state FROM public.telegram_decision_requests WHERE account_id=(SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+SELECT state FROM public.telegram_browse_receipts WHERE pending_request IS NOT NULL AND account_id=(SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+SELECT list_position,list_total,public.telegram_list_counters(account_id)->>'undecided' FROM public.telegram_browse_navigation WHERE account_id=(SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+"""))
+
+    def test_shared_reasons_toggle_cancel_revision_retry_and_navigation(self):
+        allowed=list(page.REASONS['NEED_MORE_INFO'])
+        for selected in ([allowed[1]],allowed[:2],allowed):
+            with self.subTest(selected=selected):
+                toggles=''.join("PERFORM pg_temp.c2_click('REASON_"+x+"');" for x in reversed(selected))
+                literal=json.dumps(selected)
+                rows=self.sql(self.c2_fixture()+"""
+DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_NEED_MORE_INFO'); END $$;
+SELECT result->'screen'->'actions' ? 'SAVE_REASONS',(SELECT count(*) FROM review_feedback) FROM c2_state;
+"""+"DO $$ BEGIN "+toggles+" END $$;"+"""
+SELECT result->'screen'->>'view',result->'screen'->'selectedReasons',(SELECT count(*) FROM review_feedback) FROM c2_state;
+SELECT pg_temp.c2_click('SAVE_REASONS');
+SELECT result->'screen'->>'notice',result->'screen'->'card'->'ownerReasons',result->'screen'->'counters'->>'undecided' FROM c2_state;
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c2_state;
+SELECT public.telegram_decision_apply(p,(SELECT pending_request FROM telegram_browse_navigation)) FROM c2_state;
+SELECT pg_temp.c2_click('NEXT'); SELECT pg_temp.c2_click('BACK');
+SELECT result->'screen'->'card'->'ownerReasons',result->'screen'->'counters'->>'position' FROM c2_state;
+DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_NEED_MORE_INFO'); PERFORM pg_temp.c2_click('REASON_OTHER'); PERFORM pg_temp.c2_click('SAVE_REASONS'); END $$;
+SELECT count(*),public.review_reason_set((array_agg(owner_reason ORDER BY id))[1],(array_agg(owner_reasons ORDER BY id))[1]) FROM review_feedback;
+DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_NEED_MORE_INFO'); PERFORM pg_temp.c2_click('REASON_SALARY_UNKNOWN'); PERFORM pg_temp.c2_click('CANCEL'); END $$;
+SELECT count(*) FROM review_feedback;
+ROLLBACK;
+""")
+                self.assertEqual(['f|0',f'REASONS|{literal}|0','OK',f'SAVED|{literal}|1','REPLAY','SAVED','OK','OK',f'{literal}|1',f'2|{literal}','2'],rows)
+
+    def test_shared_reasons_history_reader_owner_and_legacy(self):
+        def bind(statement, **values):
+            for key in sorted(values, key=len, reverse=True):
+                value = values[key]
+                literal = str(value) if isinstance(value, int) else "'" + value.replace("'", "''") + "'"
+                statement = statement.replace(':' + key, literal)
+            return statement
+
+        inserts = ''
+        for owner in ('c1-owner', 'another-owner'):
+            inserts += bind(page.INSERT_FEEDBACK_SET_SQL, request=str(uuid.uuid4()),
+                profile='alex-de', vacancy=88002, decision='NEED_MORE_INFO', reason='SALARY_UNKNOWN',
+                selected_reasons='["SALARY_UNKNOWN","OTHER"]', owner=owner,
+                context_hash='CONTEXT_HASH') + ';'
+        inserts = inserts.replace("'CONTEXT_HASH'", '(SELECT context_hash FROM telegram_browse_navigation)')
+        grants = ';'.join(reader.GRANTS) + ';GRANT SELECT (' + ','.join(feedback.READ_COLUMNS) + ') ON public.review_feedback TO job_agent_page_reader;'
+        query = page.FEEDBACK_HISTORY_SQL
+        def history(legacy='', **overrides):
+            values = dict(owner='c1-owner', legacy_owner=legacy, profile='alex-de',
+                          vacancy=88002, before=9223372036854775807)
+            values.update(overrides)
+            return bind(query, **values) + ';'
+        rows = self.sql(self.c2_fixture() + inserts + """
+INSERT INTO review_feedback(request_id,vacancy_id,evaluation_id,profile_id,profile_version,
+ vacancy_revision,owner_decision)
+SELECT gen_random_uuid(),88002,e.id,'alex-de',e.profile_version,e.vacancy_revision,'INTERESTED'
+FROM vacancy_evaluations e WHERE e.vacancy_id=88002 AND e.profile_id='alex-de' LIMIT 1;
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN
+  CREATE ROLE job_agent_page_reader;
+ END IF;
+END $$;
+""" + grants + """
+SET LOCAL ROLE job_agent_page_reader;
+SELECT has_table_privilege(current_user,'public.agent_accounts','SELECT');
+DO $$ BEGIN
+ BEGIN
+  PERFORM 1 FROM public.agent_accounts;
+  RAISE EXCEPTION 'reader unexpectedly accessed accounts';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+END $$;
+SELECT 'DENIED';
+""" + history() + "SELECT 'ALLOWED';" + history('c1-owner') +
+            "SELECT 'WRONG_BINDING';" + history('another-owner') +
+            "SELECT 'SCOPED';" + history('c1-owner', profile='alex-at') +
+            history('c1-owner', vacancy=88001) + history('c1-owner', before=1) + 'ROLLBACK;')
+        self.assertEqual('f', rows[0])
+        denied = rows[rows.index('DENIED')+1:rows.index('ALLOWED')]
+        allowed = rows[rows.index('ALLOWED')+1:rows.index('WRONG_BINDING')]
+        wrong = rows[rows.index('WRONG_BINDING')+1:rows.index('SCOPED')]
+        self.assertEqual(1, len(denied))
+        self.assertEqual('["SALARY_UNKNOWN", "OTHER"]', denied[0].split('|')[3])
+        self.assertEqual(2, len(allowed))
+        self.assertEqual('INTERESTED', allowed[0].split('|')[1])
+        self.assertEqual(denied, allowed[1:])
+        self.assertGreater(int(allowed[0].split('|')[0]), int(allowed[1].split('|')[0]))
+        self.assertEqual(denied, wrong)
+        self.assertEqual([], rows[rows.index('SCOPED')+1:])
+
+    def test_shared_reasons_website_sql_roundtrip_and_legacy(self):
+        stmt=page.INSERT_FEEDBACK_SET_SQL
+        values={'request':"'00000000-0000-4000-8000-000000000045'",'profile':"'alex-de'",'vacancy':'88002',
+                'decision':"'NEED_MORE_INFO'",'reason':"'WORK_COUNTRY_UNCONFIRMED'",'selected_reasons':"'[\"WORK_COUNTRY_UNCONFIRMED\",\"SALARY_UNKNOWN\"]'",'owner':"'c1-owner'",'context_hash':'(SELECT context_hash FROM telegram_browse_navigation)'}
+        for key in sorted(values,key=len,reverse=True):stmt=stmt.replace(':'+key,values[key])
+        lookup=page.READ_FEEDBACK_SQL.replace(':request',values['request']).replace(':owner',values['owner'])
+        rows=self.sql(self.c2_fixture()+stmt+';'+stmt+';'+"""
+SELECT count(*) FROM review_feedback;
+SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ALL')->'ownerReasons';
+"""+lookup+""";
+DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_NEED_MORE_INFO'); PERFORM pg_temp.c2_click('REASON_REMOTE_POLICY_UNKNOWN'); PERFORM pg_temp.c2_click('REASON_OTHER'); PERFORM pg_temp.c2_click('SAVE_REASONS'); END $$;
+SELECT owner_reasons FROM review_feedback ORDER BY id;
+-- A historical/prepared scalar request keeps its original identity and singleton semantics.
+DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_NEED_MORE_INFO'); END $$;
+UPDATE telegram_decision_requests SET reasons=NULL,reason='SALARY_UNKNOWN',state='PREPARED' WHERE state='CHOOSING';
+SELECT public.telegram_decision_apply(p,(SELECT pending_request FROM telegram_browse_navigation)) FROM c2_state;
+SELECT public.review_reason_set(reason,reasons),reasons IS NULL FROM telegram_decision_requests WHERE request_id=(SELECT pending_request FROM telegram_browse_navigation);
+SELECT count(*) FROM review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual('1',rows[0]);self.assertEqual('["WORK_COUNTRY_UNCONFIRMED", "SALARY_UNKNOWN"]',rows[1])
+        self.assertEqual('["WORK_COUNTRY_UNCONFIRMED", "SALARY_UNKNOWN"]',rows[2].split('|')[-1])
+        self.assertEqual(['["WORK_COUNTRY_UNCONFIRMED", "SALARY_UNKNOWN"]','["REMOTE_POLICY_UNKNOWN", "OTHER"]','SAVED','["SALARY_UNKNOWN"]|t','3'],rows[3:])
+
+    def test_shared_reasons_constraints_and_failed_write_recovery(self):
+        invalid=[[],['OTHER','OTHER'],['OTHER','SALARY_UNKNOWN'],['TECH_STACK'],[None],['other']]
+        for reasons in invalid:
+            value=json.dumps(reasons)
+            self.assertEqual(['f'],self.sql("SELECT public.review_reasons_valid('NEED_MORE_INFO','OTHER','"+value+"'::jsonb);"))
+            # Exercise the table constraint, not just its pure validation helper.
+            rows=self.sql(self.c2_fixture()+"""
+DO $$ BEGIN
+ BEGIN
+  INSERT INTO review_feedback(request_id,vacancy_id,profile_id,owner_decision,owner_reason,owner_reasons,
+   evaluation_id,profile_version,vacancy_revision,owner_subject,source_item_id,context_version,context_hash,review_context)
+  SELECT gen_random_uuid(),88002,'alex-de','NEED_MORE_INFO','OTHER',/*invalid*/,
+   (c->'reviewContext'->>'evaluation')::bigint,c->'reviewContext'->>'profileVersion',
+   c->'reviewContext'->>'revision',c->'reviewContext'->>'owner',(c->'reviewContext'->>'source')::bigint,
+   'review-v1',c->>'contextHash',c->'reviewContext'
+  FROM public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ALL') c;
+  RAISE EXCEPTION 'invalid reason set was inserted';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+END $$;
+SELECT count(*) FROM review_feedback;
+ROLLBACK;
+""".replace('/*invalid*/',"'"+value+"'::jsonb"))
+            self.assertEqual(['0'],rows)
+
+        rows=self.sql(self.c2_fixture()+"""
+DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_NEED_MORE_INFO'); PERFORM pg_temp.c2_click('REASON_SALARY_UNKNOWN'); PERFORM pg_temp.c2_click('REASON_OTHER'); PERFORM pg_temp.c2_click('SAVE_REASONS',false); END $$;
+CREATE FUNCTION pg_temp.reject_multi_save() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE SQLSTATE 'P1234'; END $$;
+CREATE TRIGGER reject_multi_save BEFORE INSERT ON review_feedback FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_multi_save();
+DO $$ BEGIN BEGIN PERFORM public.telegram_browse_claim((SELECT p FROM c2_state)); RAISE EXCEPTION 'expected failure'; EXCEPTION WHEN SQLSTATE 'P1234' THEN NULL; END; END $$;
+SELECT state,reasons,(SELECT count(*) FROM review_feedback) FROM telegram_decision_requests;
+DO $$ BEGIN BEGIN UPDATE telegram_decision_requests SET reasons='["OTHER"]',reason='OTHER'; RAISE SQLSTATE 'P1234'; EXCEPTION WHEN raise_exception THEN NULL; END; END $$;
+SELECT reasons FROM telegram_decision_requests;
+DROP TRIGGER reject_multi_save ON review_feedback;
+SELECT c->>'outcome',c->'screen'->>'notice' FROM c2_state CROSS JOIN LATERAL public.telegram_browse_claim(p) c;
+SELECT count(*),min(owner_reasons::text) FROM review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['PREPARED|["SALARY_UNKNOWN", "OTHER"]|0','["SALARY_UNKNOWN", "OTHER"]','OK|SAVED','1|["SALARY_UNKNOWN", "OTHER"]'],rows)
+
+    def test_shared_reasons_account_insert_guards(self):
+        script = ["""
+BEGIN;
+TRUNCATE account_profile_grants,account_external_identities,agent_accounts RESTART IDENTITY CASCADE;
+TRUNCATE vacancies,source_items,employers,evaluation_profiles RESTART IDENTITY CASCADE;
+INSERT INTO employers(source_namespace,external_id,name)
+ VALUES('synthetic','account-feedback','Synthetic employer');
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(1101,1,'himalayas','1101','Java Engineer',repeat('a',64));
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(1101,'himalayas','1101','himalayas','1101',
+ 'https://example.test/job/1101',now(),'{}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(1101,1101);
+INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash)
+ VALUES('alex-de','v1',repeat('d',64));
+SELECT bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','synthetic-owner');
+"""]
+
+        def submit(request_id, owner="synthetic-owner"):
+            expected = page.review_context_sql("1101")
+            sql = page.INSERT_FEEDBACK_ACCOUNT_SET_SQL.replace(
+                ":context_hash", "(SELECT context_hash FROM (" + expected + ") expected)")
+            values = {"request": f"'{request_id}'", "profile": "'alex-de'", "vacancy": "1101",
+                      "decision": "'NEED_MORE_INFO'", "reason": "'WORK_COUNTRY_UNCONFIRMED'", "selected_reasons": "'[\"WORK_COUNTRY_UNCONFIRMED\",\"SALARY_UNKNOWN\"]'", "owner": f"'{owner}'",
+                      "issuer": "'https://cognito-idp.us-east-1.amazonaws.com/synthetic'",
+                      "subject": "'synthetic-owner'"}
+            for name in sorted(values, key=len, reverse=True):
+                sql = sql.replace(":" + name, values[name])
+            script.extend((sql + ";", "SELECT count(*) FROM review_feedback;"))
+
+        first = str(uuid.uuid4())
+        submit(first)
+        submit(first)  # Exact request replay is still idempotent.
+        script.append("UPDATE account_profile_grants SET expires_at=now()-interval '1 second';")
+        submit(str(uuid.uuid4()))
+        script.append("UPDATE account_profile_grants SET expires_at=now()+interval '1 day', revoked_at=now();")
+        submit(str(uuid.uuid4()))
+        script.append("UPDATE account_profile_grants SET revoked_at=NULL, can_decide=false;")
+        submit(str(uuid.uuid4()))
+        script.append("UPDATE account_profile_grants SET can_decide=true;")
+        submit(str(uuid.uuid4()), owner="acct_wrong")
+        script.append("ROLLBACK;")
+        # A failed SQL statement closes the psql connection and rolls back too.
+        self.assertEqual(["1"] * 6, self.sql("\n".join(script))[-6:])
+
     def test_telegram_back_next_revisits_rejected_members_in_order(self):
         for total in (2,3):
             with self.subTest(total=total):
@@ -575,6 +848,7 @@ ROLLBACK;
             with self.subTest(decision=decision):
                 rows=self.sql(self.c2_fixture()+f"""
 SELECT pg_temp.c2_click('CHOOSE_{decision}'); SELECT pg_temp.c2_click('REASON_{reason}');
+DO $$ BEGIN IF '{decision}'='NEED_MORE_INFO' THEN PERFORM pg_temp.c2_click('SAVE_REASONS'); END IF; END $$;
 SELECT result->'screen'->>'notice',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided' FROM c2_state;
 SELECT pg_temp.c2_click('DETAILS');
 SELECT pg_temp.c2_click('CHOOSE_INTERESTED'); SELECT pg_temp.c2_click('REASON_NULL');
@@ -883,6 +1157,7 @@ ROLLBACK;
 SELECT pg_temp.c2_click('CHOOSE_{decision}');
 SELECT count(*) FROM public.review_feedback;
 SELECT pg_temp.c2_click('REASON_{reason}');
+DO $$ BEGIN IF '{decision}'='NEED_MORE_INFO' THEN PERFORM pg_temp.c2_click('SAVE_REASONS'); END IF; END $$;
 SELECT result->'screen'->>'notice',result->'screen'->'card'->>'decision' FROM c2_state;
 SELECT owner_decision,coalesce(owner_reason,'NULL'),vacancy_id FROM public.review_feedback;
 SELECT vacancy_id FROM public.telegram_browse_navigation;
@@ -999,7 +1274,7 @@ ROLLBACK;
         rows=self.sql(self.c2_fixture()+"""
 DO $$ BEGIN
  PERFORM pg_temp.c2_click('CHOOSE_INTERESTED'); PERFORM pg_temp.c2_click('REASON_NULL');
- PERFORM pg_temp.c2_click('CHOOSE_NEED_MORE_INFO'); PERFORM pg_temp.c2_click('REASON_SALARY_UNKNOWN');
+ PERFORM pg_temp.c2_click('CHOOSE_NEED_MORE_INFO'); PERFORM pg_temp.c2_click('REASON_SALARY_UNKNOWN'); PERFORM pg_temp.c2_click('SAVE_REASONS');
  PERFORM pg_temp.c2_click('CHOOSE_NOT_INTERESTED'); PERFORM pg_temp.c2_click('REASON_OTHER');
 END $$;
 SELECT count(*) FROM public.review_feedback;
@@ -3192,6 +3467,7 @@ INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES
         for table,columns in feedback.WRITER_SELECT.items():
             self.sql('GRANT SELECT ('+','.join(columns)+') ON '+table+' TO job_agent_feedback_writer;')
         self.sql('GRANT USAGE ON SCHEMA public TO job_agent_feedback_writer; GRANT INSERT ('+','.join(feedback.WRITER_INSERT)+') ON review_feedback TO job_agent_feedback_writer; GRANT USAGE ON SEQUENCE review_feedback_id_seq TO job_agent_feedback_writer;')
+        self.sql(feedback.REASON_FUNCTION_GRANT + ';')
         def bind(sql,values):
             for key,value in sorted(values.items(),key=lambda item:-len(item[0])):
                 sql=sql.replace(':'+key,str(value) if type(value) is int else literal(value))
@@ -3308,6 +3584,7 @@ CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         self.sql("ALTER TABLE public.review_feedback OWNER TO job_agent_migrator;")
         # Match V41 executed by the migrator, including the projection's private helper.
         self.sql("ALTER FUNCTION public.source_fact_text(text,integer) OWNER TO job_agent_migrator;")
+        self.sql("ALTER FUNCTION public.review_reason_set(text,jsonb) OWNER TO job_agent_migrator; ALTER FUNCTION public.review_reasons_valid(text,text,jsonb) OWNER TO job_agent_migrator;")
         self.sql("ALTER FUNCTION public.source_facts_projection(jsonb,boolean) OWNER TO job_agent_migrator;")
         for grant in reader.GRANTS[:2]:
             self.sql(grant + ";")
@@ -3321,7 +3598,7 @@ CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
                  "(id, vacancy_id, profile_id, evaluation_id, owner_decision, owner_reason, recorded_at) "
                  "ON public.review_feedback TO job_agent_page_reader;")
         self.sql("SET ROLE job_agent_migrator; GRANT SELECT "
-                 "(owner_subject, context_version, context_hash) "
+                 "(owner_subject, context_version, context_hash, owner_reasons) "
                  "ON public.review_feedback TO job_agent_page_reader;")
         self.sql(FIXTURE_INPUTS)
         def query(profile, limit, offset):
@@ -3430,6 +3707,7 @@ UPDATE gmail_alert_cards SET advertised_title='Backend Developer', advertised_em
         self.sql("SET ROLE job_agent_migrator; GRANT INSERT (" + ", ".join(feedback.WRITER_INSERT) +
                  ") ON public.review_feedback TO job_agent_feedback_writer; "
                  "GRANT USAGE ON SEQUENCE public.review_feedback_id_seq TO job_agent_feedback_writer;")
+        self.sql("SET ROLE job_agent_migrator; " + feedback.REASON_FUNCTION_GRANT + ";")
         before_writer_upgrade = json.loads(self.sql(feedback.WRITER_STATE_SQL + ";")[0])
         feedback.validate_writer(before_writer_upgrade, complete=False)
         with self.assertRaisesRegex(RuntimeError, "SELECT grants"):
@@ -3677,6 +3955,7 @@ INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profi
             self.sql("GRANT SELECT ("+",".join(columns)+") ON "+table+" TO job_agent_feedback_writer;")
         self.sql("GRANT INSERT ("+",".join(feedback.WRITER_INSERT)+") ON review_feedback TO job_agent_feedback_writer;"
                  "GRANT USAGE ON SEQUENCE review_feedback_id_seq TO job_agent_feedback_writer;")
+        self.sql(feedback.REASON_FUNCTION_GRANT + ';')
 
         def bind(statement, **values):
             for key, value in values.items():

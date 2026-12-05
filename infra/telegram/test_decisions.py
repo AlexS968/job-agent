@@ -71,3 +71,21 @@ class DecisionRenderingTest(unittest.TestCase):
             self.assertTrue(app.run_browse({},payload,'123:synthetic_token',1050))
         self.assertEqual(['process','claim'],[call.args[0] for call in db.call.call_args_list])
         app.screen_sender.assert_not_called()
+
+class MultipleReasonRenderingTest(unittest.TestCase):
+    c2_screen = DecisionRenderingTest.c2_screen
+
+    def test_multiple_toggle_checks_save_and_complete_confirmation(self):
+        for locale in ('en','de','ru'):
+            value=self.c2_screen('REASONS',locale,'NEED_MORE_INFO')
+            value['selectedReasons']=['SALARY_UNKNOWN','OTHER']
+            value['actions']['SAVE_REASONS']='c:'+'c'*32
+            rendered=ui.render_screen(value,None)
+            rows=rendered['reply_markup']['inline_keyboard']
+            self.assertEqual(2,sum(row[0]['text'].startswith('✓ ') for row in rows))
+            self.assertEqual(decisions.COPY[locale]['SAVE_REASONS'],rows[-2][0]['text'])
+            value=self.c2_screen('CARD',locale,'NEED_MORE_INFO')
+            value['card']['ownerReasons']=list(decisions.REASONS['NEED_MORE_INFO'])
+            text=ui.render_screen(value,None)['text']
+            for reason in decisions.REASONS['NEED_MORE_INFO']:
+                self.assertIn(ui.REASON_COPY[locale][reason],text)

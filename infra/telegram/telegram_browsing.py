@@ -204,6 +204,9 @@ def readable_date(value, locale):
 
 
 def card_body(card, expanded, locale, header):
+    saved_reasons = card.get("ownerReasons")
+    if saved_reasons is None: saved_reasons = [card["reason"]] if card.get("reason") else []
+    reason_budget = units("; ".join(REASON_COPY[locale].get(x,COPY[locale]["unknown"]) for x in saved_reasons))
     c, e, f = COPY[locale], EVIDENCE_COPY[locale], FACT_COPY[locale]
     esc = lambda value, n=240: html.escape(clip(value, n))
     source = card.get("sourceFacts") or {}
@@ -300,7 +303,7 @@ def card_body(card, expanded, locale, header):
             # Reserve footer/decision space; extra source records never cause an ERROR screen.
             visible = html.unescape(re.sub(r"<[^>]*>", "", text))
             prefix = label + ": " if label else ""
-            available = 3150 - units(visible) - units(prefix) - 1
+            available = 3150 - max(0, reason_budget-70) - units(visible) - units(prefix) - 1
             if available >= 40:
                 text += "\n" + prefix + esc(clip_words(value, min(limit, available)), min(limit, available))
         shown_source = set(evidence_identities[:6])
@@ -324,9 +327,8 @@ def card_body(card, expanded, locale, header):
             extra_line("", details, 200)
     text += "\n" + c["source"] + ": " + esc(card.get("source") or c["unknown"], 50)
     text += " · " + c["decision"] + ": " + c.get(card.get("decision"), c["none"])
-    if card.get("reason"):
-        reason = REASON_COPY[locale].get(card["reason"], c["unknown"])
-        text += "\n" + e["reason"] + ": " + esc(reason, 70)
+    if saved_reasons:
+        text += "\n" + e["reason"] + ": " + esc("; ".join(REASON_COPY[locale].get(x,c["unknown"]) for x in saved_reasons), 360)
     return text
 
 
@@ -425,13 +427,20 @@ def render_screen(screen, website):
             text += "\n" + title
         if view not in ('REASONS','DECISIONS') and screen.get('selectedDecision'):
             text += f"\n{d['decision']}: {c.get(screen['selectedDecision'], unknown)}"
-            if screen.get('selectedReason'):
-                text += f"\n{d['reason']}: {esc(reasons.get(screen['selectedReason'], unknown), 60)}"
+            selected = screen.get('selectedReasons')
+            if selected is None: selected = [screen['selectedReason']] if screen.get('selectedReason') else []
+            if selected:
+                text += f"\n{d['reason']}: {esc('; '.join(reasons.get(x,unknown) for x in selected),360)}"
         if view == 'REASONS':
             decision = screen.get('selectedDecision')
             text += f"\n{d['decision']}: {c.get(decision, unknown)}"
             for reason in REASONS.get(decision, ()):
-                button('REASON_' + (reason or 'NULL'))
+                key = 'REASON_' + (reason or 'NULL')
+                label = reasons.get(reason) if decision == 'NEED_MORE_INFO' else None
+                if label is not None:
+                    label = ('✓ ' if reason in (screen.get('selectedReasons') or []) else '○ ') + label
+                button(key, label)
+            if decision == 'NEED_MORE_INFO': button('SAVE_REASONS')
             button('CANCEL')
         elif view == 'DECISIONS':
             for key in ('FILTER_INTERESTED','FILTER_NEED_MORE_INFO','FILTER_NOT_INTERESTED','SHOW','ASSESS','MENU'):
@@ -459,8 +468,10 @@ def render_screen(screen, website):
                 title = f'<a href="{html.escape(url, quote=True)}">{title}</a>'
             text += "\n" + title
             text += f"\n{d['decision']}: {c.get(summary.get('decision'), unknown)}"
-            if summary.get('reason'):
-                text += f"\n{d['reason']}: {esc(reasons.get(summary['reason'], unknown), 60)}"
+            selected = summary.get('reasons')
+            if selected is None: selected = [summary['reason']] if summary.get('reason') else []
+            if selected:
+                text += f"\n{d['reason']}: {esc('; '.join(reasons.get(x,unknown) for x in selected),360)}"
         if view == "UNAVAILABLE":
             navigation()
             button("MENU")

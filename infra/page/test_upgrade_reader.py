@@ -72,7 +72,7 @@ class UpgradeReaderTest(unittest.TestCase):
                            upgrade.reader.ENRICHMENT_COLUMNS-upgrade.reader.COUNTRY_EVIDENCE_COLUMNS) | legacy_feedback
         writer_columns=set(feedback.LEGACY_EXPECTED_SELECT)
         writer_inserts={f"public.review_feedback.{c}" for c in feedback.LEGACY_WRITER_INSERT}
-        probes=[]; grants=[]
+        probes=[]; grants=[]; writer_functions=set()
         def inspect_reader(*_args,**_kwargs):
             return reader_state(reader_columns)
         def inspect_writer(*_args,**_kwargs):
@@ -82,6 +82,12 @@ class UpgradeReaderTest(unittest.TestCase):
         def execute(**kwargs):
             sql=kwargs["sql"]; secret=kwargs["secretArn"]
             if sql.startswith("GRANT"):
+                if sql == feedback.REASON_FUNCTION_GRANT:
+                    self.assertEqual(self.migrator, secret)
+                    writer_functions.update(('public.review_reason_set(text,jsonb)',
+                                             'public.review_reasons_valid(text,text,jsonb)'))
+                    grants.append(sql)
+                    return {"records":[]}
                 match=re.fullmatch(r"GRANT (SELECT|INSERT) \(([^)]+)\) ON public\.(\w+) TO (\w+)",sql)
                 self.assertIsNotNone(match,sql)
                 privilege, columns, table, role=match.groups(); grants.append(sql)
@@ -98,7 +104,7 @@ class UpgradeReaderTest(unittest.TestCase):
             if sql=="SELECT current_user::text":
                 return {"records":[[{"stringValue":actor}]]}
             if "pg_get_userbyid(relowner)" in sql:
-                return {"records":[[{"stringValue":upgrade.reader.MIGRATOR+(":33" if "flyway_schema_history" in sql else "")}]]}
+                return {"records":[[{"stringValue":upgrade.reader.MIGRATOR+(":45" if "flyway_schema_history" in sql else "")}]]}
             if secret in (reader_secret,writer_secret):
                 available=reader_columns if secret==reader_secret else writer_columns
                 if "vacancy_date_facts" in sql:
@@ -118,10 +124,19 @@ class UpgradeReaderTest(unittest.TestCase):
                 self.assertEqual(upgrade.reader.EXPECTED_COLUMNS | upgrade.FEEDBACK_READ_COLUMNS,reader_columns)
                 self.assertEqual(feedback.EXPECTED_SELECT,writer_columns)
                 self.assertEqual({f"public.review_feedback.{c}" for c in feedback.WRITER_INSERT},writer_inserts)
+                self.assertEqual({'public.review_reason_set(text,jsonb)',
+                                  'public.review_reasons_valid(text,text,jsonb)'},writer_functions)
                 for name,original in baselines.items():
                     self.assertEqual(original,getattr(upgrade,name),name)
             self.assertTrue(any("FROM public.vacancy_evaluation_inputs" in sql for _,sql in probes))
             self.assertTrue(any("vacancy_date_facts" in sql for _,sql in probes))
+            for forbidden in ('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO job_agent_feedback_writer',
+                              feedback.REASON_FUNCTION_GRANT.replace(feedback.ROLE, 'PUBLIC'),
+                              feedback.REASON_FUNCTION_GRANT.replace('review_reason_set', 'unreviewed_function')):
+                before=len(grants)
+                with self.assertRaises(AssertionError):
+                    execute(sql=forbidden,secretArn=self.migrator)
+                self.assertEqual(before,len(grants))
             for extra in ("source_items.raw_payload","source_observation_facts.facts"):
                 reader_columns.add(extra); before=len(grants)
                 with self.assertRaises(RuntimeError):
