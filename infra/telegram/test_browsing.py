@@ -93,9 +93,103 @@ class BrowsingTest(unittest.TestCase):
         value['card']['dateFacts'] = {'publication': {'kind':'RELATIVE','wording':'2 days ago','observedAt':'2026-12-01T10:00:00Z'}}
         text = ui.render_screen(value, None)['text']
         self.assertIn('Source wording: 2 days ago', text)
-        self.assertIn('Observed: 2026-12-01', text)
+        self.assertIn('Observed: 01.12.2026 · 10:00 (UTC)', text)
         value['card']['dateFacts'] = {'publication':{'kind':'DATE_ONLY','value':'2026-12-01'},'publicationDisagreement':True}
         self.assertNotIn('Publication evidence: 2026-12-01', ui.render_screen(value,None)['text'])
+
+    def test_source_facts_compact_card_and_useful_details(self):
+        value = screen('CARD','ru')
+        value['card'].update(employer='Employer not verified', description='', countryEligibility='CONFIRMED',
+            dateFacts={'publication':{'kind':'TIMESTAMP','field':'pubDate','value':'2026-12-03T20:23:44Z'}},
+            sourceFacts={'employer':'micro1','employerVerification':'UNVERIFIED','contract':'Contractor',
+                'remoteScope':'WORLDWIDE','arrangement':'REMOTE','workload':'~15 hrs a week',
+                'salary':{'minSalary':80,'maxSalary':120,'currency':'USD','period':'hourly'},
+                'summary':'Train AI systems using software engineering workflows.',
+                'description':'Detailed responsibilities: reproducible environments and reference solutions.',
+                'skills':[{'name':'JAVA','key':'java','requirement':'REQUIRED','evidence':'C++, Python, JAVA or Rust'}],
+                'conditions':['Compensation is output-based; experts are paid per task.']})
+        compact=ui.render_screen(value,None)['text']
+        self.assertIn('micro1',compact)
+        self.assertIn('80–120 USD / час',compact)
+        self.assertIn('Весь мир',compact)
+        self.assertIn('03.12.2026 · 20:23 (UTC)',compact)
+        self.assertEqual(1,compact.count('⚠'))
+        self.assertNotIn('Employer not verified',compact)
+        self.assertNotIn('структурированных данных нет',compact)
+        self.assertNotIn('2026-12-03T',compact)
+        value['expanded']=True
+        detailed=ui.render_screen(value,None)['text']
+        self.assertIn('reproducible environments',detailed)
+        self.assertIn('C++, Python, JAVA or Rust',detailed)
+        value['card']['dateFacts']['publication']['field']='updatedAt'
+        self.assertIn('Обновлено:',ui.render_screen(value,None)['text'])
+        self.assertNotIn('Опубликовано:',ui.render_screen(value,None)['text'])
+
+    def test_fact_payload_remains_bounded_with_non_ascii_and_all_sections(self):
+        value=screen('CARD','ru');value['expanded']=True
+        value['card']['sourceFacts']={'employer':'😀'*400,'summary':'😀'*600,'description':'😀'*6000,
+            'contract':'😀'*300,'workload':'😀'*300,'arrangement':'REMOTE',
+            'locationRestrictions':['😀'*300]*5,'salary':{'minSalary':80,'maxSalary':120,'period':'hourly','currency':'USD'},
+            'skills':[{'name':'😀'*100,'evidence':'😀'*500} for _ in range(32)],'conditions':['😀'*500]*5}
+        rendered=ui.render_screen(value,None)
+        visible=html.unescape(re.sub(r'<[^>]*>','',rendered['text']))
+        self.assertLessEqual(ui.units(visible),3500)
+        self.assertIn('80–120 USD / час',visible)
+        self.assertLessEqual(visible.count('⚠'),1)
+        self.assertIn('Допустимость работы из вашей страны нужно уточнить',visible)
+
+    def test_real_himalayas_fixtures_all_locales_and_prioritized_details(self):
+        cards=json.loads((pathlib.Path(__file__).parent/'card_examples.json').read_text())
+        for card in cards:
+            for locale in ('en','de','ru'):
+                value=screen('CARD',locale);value['card']=card
+                for expanded in (False,True):
+                    value['expanded']=expanded
+                    rendered=ui.render_screen(value,None)
+                    text=html.unescape(re.sub('<[^>]*>','',rendered['text']))
+                    self.assertLessEqual(ui.units(text),3500)
+                    self.assertIn(ui.FACT_COPY[locale]['updated']+':',text)
+                    self.assertNotIn(ui.FACT_COPY[locale]['published']+':',text)
+                    self.assertIn(ui.FACT_COPY[locale]['countryUnknown'],text)
+                    self.assertIn(ui.FACT_COPY[locale]['REQUIRED']+':',text)
+                    if card['sourceFacts']['employer']=='micro1':
+                        self.assertIn('paid per task',text)
+                    if expanded and card['sourceFacts']['employer']=='Rockstardevelopers GmbH':
+                        self.assertIn('Frankfurt am Main',text);self.assertIn('alle paar Wochen',text)
+                        self.assertIn(ui.FACT_COPY[locale]['PREFERRED']+':',text)
+        card=cards[0];value=screen('CARD','ru');value['card']={**card,'assessment':'EXCLUDED'}
+        text=ui.render_screen(value,None)['text']
+        self.assertIn(ui.EVIDENCE_COPY['ru']['excluded'],text)
+        self.assertIn('Допустимость работы из вашей страны нужно уточнить',text)
+
+    def test_evidence_priority_deduplication_and_word_boundaries(self):
+        value=screen('CARD','en');value['expanded']=True
+        value['card']['sourceFacts']={'skills':[
+            {'name':'Git','key':'git','requirement':'MENTIONED','evidence':'Some secondary tool mention.'},
+            {'name':'Java','key':'java','requirement':'REQUIRED','evidence':'Java or Kotlin required.'},
+            {'name':'Kotlin','key':'kotlin','requirement':'REQUIRED','evidence':'Java or Kotlin required.'},
+            {'name':'Python','key':'python','requirement':'PREFERRED','evidence':'Python is explicitly preferred.'}]}
+        text=ui.render_screen(value,None)['text']
+        self.assertEqual(1,text.count('Java or Kotlin required.'))
+        self.assertLess(text.index('Java or Kotlin required.'),text.index('Some secondary tool mention.'))
+        self.assertEqual('Some complete…',ui.clip_words('Some complete words after this',17))
+
+    def test_source_candidates_are_distinct_from_known_skills_and_requirement_text(self):
+        value=screen('CARD','ru');value['expanded']=True
+        value['card']['sourceFacts']={'skillGroups':{'REQUIRED':['Java']},'skills':[
+            {'name':'Java','key':'java','requirement':'REQUIRED','evidence':'Required skills: Java, Temporal'}],
+            'skillCandidates':[{'name':'Temporal','key':'temporal','requirement':'REQUIRED',
+                'status':'UNRECOGNIZED','evidence':'Required skills: Java, Temporal'}],
+            'unparsedRequirements':[{'text':'Design reliable workflows across multiple distributed systems',
+                'requirement':'REQUIRED','truncated':False}]}
+        rendered=ui.render_screen(value,None)
+        self.assertIn('Названия источника — нормализация не проверена',rendered['text'])
+        self.assertIn('Temporal',rendered['text'])
+        self.assertIn('Текст требований: Design reliable workflows',rendered['text'])
+        self.assertNotIn('UNRECOGNIZED',rendered['text'])
+        self.assertNotIn('temporal',rendered['text'])
+        self.assertIn('Требуется: Java',rendered['text'])
+        self.assertLessEqual(ui.units(html.unescape(re.sub('<[^>]*>','',rendered['text']))),3500)
 
     def callback(self):
         return {'update_id':9,'callback_query': {'id':'synthetic_callback','data':'c:'+'a'*32,

@@ -80,6 +80,116 @@ class HimalayasIntakeIT {
     @MockitoBean BoundedSourceHttpTransport transport;
     @MockitoBean Clock clock;
 
+    @Autowired com.alexs.jobagent.source.service.HimalayasFactsService factsService;
+
+    @Test
+    void factsBackfillIsIdempotentAndDoesNotMutateSourceOrFeedback() {
+        jdbc.update("INSERT INTO source_items(source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest) VALUES('himalayas','facts-test','himalayas','facts-test','https://example.test/facts',now(),?::jsonb,'himalayas-search-v1','v1','facts-test')",
+                "{\"companyName\":\"Synthetic employer\",\"description\":\"<p>Required skills: Java, Temporal</p>\"}");
+        // A pre-upgrade cache must be augmented from the same immutable stored raw payload.
+        long sourceId = jdbc.queryForObject("SELECT id FROM source_items WHERE source_item_id='facts-test'", Long.class);
+        String rawBefore = jdbc.queryForObject("SELECT raw_payload::text FROM source_items WHERE id=?",String.class,sourceId);
+        jdbc.update("INSERT INTO source_item_facts(source_item_id,facts) VALUES (?,?::jsonb)", sourceId,
+                "{\"version\":\"himalayas-facts-v1\",\"employer\":\"Synthetic employer\"}");
+        long before = jdbc.queryForObject("SELECT count(*) FROM review_feedback", Long.class);
+        assertEquals(1, factsService.backfill(0, 100).examined());
+        String first = jdbc.queryForObject("SELECT facts::text FROM source_item_facts", String.class);
+        var augmented = json.readTree(first);
+        assertEquals("Temporal",augmented.path("skillCandidates").get(0).path("name").asText());
+        assertEquals("UNRECOGNIZED",augmented.path("skillCandidates").get(0).path("status").asText());
+        assertEquals(sourceId,jdbc.queryForObject("SELECT source_item_id FROM source_item_facts",Long.class));
+        assertEquals(rawBefore,jdbc.queryForObject("SELECT raw_payload::text FROM source_items WHERE id=?",String.class,sourceId));
+        assertEquals(1, factsService.backfill(0, 100).examined());
+        assertEquals(first, jdbc.queryForObject("SELECT facts::text FROM source_item_facts", String.class));
+        assertEquals(before, jdbc.queryForObject("SELECT count(*) FROM review_feedback", Long.class));
+        assertEquals(0, factsService.backfill(Long.MAX_VALUE,100).examined());
+        org.mockito.Mockito.verifyNoInteractions(transport);
+        assertThrows(IllegalArgumentException.class, () -> factsService.backfill(-1,100));
+    }
+
+    @Test
+    void factsWriteFailureDoesNotRollbackVacancyOrStopNextPosting() throws Exception {
+        var first = job(POSTING_URL,"Java facts failure","Java backend development",List.of("Germany"));
+        StringBuilder large = new StringBuilder("<h3>Required skills</h3>");
+        for (int i=0;i<120;i++) large.append("<p>Required skills: Java, Temporal").append(i)
+                .append("</p><p>Design reliable workflows ").append(i).append(" ")
+                .append("技術設計 😀 ".repeat(130)).append("</p>");
+        var next = job("https://himalayas.app/companies/example/jobs/facts-next","Java next posting",large.toString(),List.of("Germany"));
+        respond(page(first,next),page(),page());
+        try (var diagnostics = new FactsDiagnostics()) {
+            try {
+                installFactsFailure();
+                var result=intake.run();
+                assertEquals(2,result.created());assertEquals(0,result.failed());
+                assertEquals(2,count("vacancies"));assertEquals(2,count("source_items"));
+                assertEquals(1,count("source_item_facts"));
+                assertEquals(1,count("vacancies WHERE title='Java next posting'"));
+                assertTrue(jdbc.queryForObject("SELECT octet_length(facts::text) FROM source_item_facts",Integer.class)<=64000);
+                assertEquals(true,jdbc.queryForObject("SELECT (facts->>'skillCandidatesTruncated')::boolean FROM source_item_facts",Boolean.class));
+                assertEquals(true,jdbc.queryForObject("SELECT (facts->>'unparsedRequirementsTruncated')::boolean FROM source_item_facts",Boolean.class));
+                diagnostics.assertOneRedactedFailure();
+            } finally { removeFactsFailure(); }
+        }
+    }
+
+    @Test
+    void factsBackfillContinuesAfterWriteFailure() {
+        for (String id : List.of("backfill-facts-first","backfill-facts-fail","backfill-facts-last")) {
+            jdbc.update("INSERT INTO source_items(source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest) VALUES('himalayas',?,'himalayas',?,'https://example.test/facts',now(),?::jsonb,'himalayas-search-v1','v1','facts-test')",
+                    id,id,"{\"description\":\"<p>Required skills: Java, Temporal</p>\"}");
+        }
+        jdbc.update("INSERT INTO source_item_facts(source_item_id,facts) SELECT id,'{\"version\":\"himalayas-facts-v1\",\"legacy\":true}'::jsonb FROM source_items WHERE source_item_id='backfill-facts-fail'");
+        try (var diagnostics = new FactsDiagnostics()) {
+            try {
+                installFactsFailure();
+                var result=factsService.backfill(0,100);
+                assertEquals(3,result.examined());assertEquals(1,result.failed());
+                assertEquals(3,count("source_items"));assertEquals(3,count("source_item_facts"));
+                assertEquals(2,count("source_item_facts WHERE jsonb_exists(facts,'skillCandidates')"));
+                assertEquals(1,count("source_item_facts WHERE facts->>'legacy'='true'"));
+                assertEquals(jdbc.queryForObject("SELECT max(id) FROM source_items",Long.class),result.lastSourceItemId());
+                diagnostics.assertOneRedactedFailure();
+                removeFactsFailure();
+                assertEquals(0,factsService.backfill(0,100).failed());
+                assertEquals(3,count("source_item_facts WHERE jsonb_exists(facts,'skillCandidates')"));
+            } finally { removeFactsFailure(); }
+        }
+        org.mockito.Mockito.verifyNoInteractions(transport);
+    }
+
+    private void installFactsFailure() {
+        jdbc.execute("""
+CREATE FUNCTION public.synthetic_reject_facts() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF EXISTS(SELECT FROM public.source_items WHERE id=NEW.source_item_id
+  AND (raw_payload->>'title'='Java facts failure' OR source_item_id='backfill-facts-fail')) THEN
+  RAISE EXCEPTION 'synthetic-confidential-detail' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER synthetic_reject_facts BEFORE INSERT OR UPDATE ON public.source_item_facts
+ FOR EACH ROW EXECUTE FUNCTION public.synthetic_reject_facts();
+""");
+    }
+
+    private void removeFactsFailure() {
+        jdbc.execute("DROP TRIGGER IF EXISTS synthetic_reject_facts ON public.source_item_facts; DROP FUNCTION IF EXISTS public.synthetic_reject_facts();");
+    }
+
+    private static final class FactsDiagnostics implements AutoCloseable {
+        private final ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger)
+                org.slf4j.LoggerFactory.getLogger(com.alexs.jobagent.source.service.HimalayasFactsService.class);
+        private final ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        FactsDiagnostics() { appender.start();logger.addAppender(appender); }
+        void assertOneRedactedFailure() {
+            assertEquals(1,appender.list.size());
+            assertEquals("HIMALAYAS_FACTS_STORE_FAILED",appender.list.getFirst().getFormattedMessage());
+            assertEquals(null,appender.list.getFirst().getThrowableProxy());
+        }
+        @Override public void close() { logger.detachAppender(appender);appender.stop(); }
+    }
+
     @BeforeEach
     void clearDomain() {
         jdbc.execute("TRUNCATE verified_source_registry, source_verification_decisions, source_verification_attempts, "

@@ -2,6 +2,8 @@
 
 from telegram_decisions import COPY as DECISION_COPY, DECISION_VIEWS, REASONS, labels
 
+from datetime import datetime, timezone
+
 import html
 import re
 from urllib.parse import urlsplit
@@ -128,6 +130,206 @@ def safe_url(value):
         return None
 
 
+FACT_COPY = {
+    "ru": {"contract":"Договор", "workload":"Нагрузка", "skills":"Навыки", "salary":"Оплата", "AT_LEAST":"от ",
+        "hourly":"час", "monthly":"месяц", "annual":"год", "weekly":"неделю", "daily":"день",
+        "Contractor":"Контракт", "Full Time":"Полная занятость", "Part Time":"Частичная занятость",
+        "countries":"Страны по данным источника", "WORLDWIDE":"Весь мир", "published":"Опубликовано",
+        "updated":"Обновлено", "stored":"Сохранено", "sourceClaim":"по данным источника",
+        "conditions":"Условия из описания", "evidence":"Фрагменты с навыками", "Berlin":"Берлин"},
+    "de": {"contract":"Vertrag", "workload":"Arbeitszeit", "skills":"Kenntnisse", "salary":"Vergütung", "AT_LEAST":"ab ",
+        "hourly":"Stunde", "monthly":"Monat", "annual":"Jahr", "weekly":"Woche", "daily":"Tag",
+        "Contractor":"Auftrag", "Full Time":"Vollzeit", "Part Time":"Teilzeit",
+        "countries":"Länder laut Quelle", "WORLDWIDE":"Weltweit", "published":"Veröffentlicht",
+        "updated":"Aktualisiert", "stored":"Gespeichert", "sourceClaim":"laut Quelle",
+        "conditions":"Bedingungen aus der Beschreibung", "evidence":"Kenntnisbelege", "Berlin":"Berlin"},
+    "en": {"contract":"Contract", "workload":"Workload", "skills":"Skills", "salary":"Pay", "AT_LEAST":"from ",
+        "hourly":"hour", "monthly":"month", "annual":"year", "weekly":"week", "daily":"day",
+        "countries":"Countries reported by source", "WORLDWIDE":"Worldwide", "published":"Published",
+        "updated":"Updated", "stored":"Stored", "sourceClaim":"source claim",
+        "conditions":"Conditions from description", "evidence":"Skill evidence", "Berlin":"Berlin"},
+}
+
+for _locale, _values in {
+    "ru": {"REQUIRED":"Требуется", "PREFERRED":"Желательно", "MENTIONED":"Упоминается",
+        "countryUnknown":"Допустимость работы из вашей страны нужно уточнить", "predominantlyRemote":"Преимущественно удалённо"},
+    "en": {"REQUIRED":"Required", "PREFERRED":"Preferred", "MENTIONED":"Mentioned",
+        "countryUnknown":"Eligibility to work from your country needs clarification", "predominantlyRemote":"Predominantly remote"},
+    "de": {"REQUIRED":"Erforderlich", "PREFERRED":"Wünschenswert", "MENTIONED":"Erwähnt",
+        "countryUnknown":"Zulässigkeit der Arbeit aus Ihrem Land muss geklärt werden", "predominantlyRemote":"Überwiegend remote"},
+}.items():
+    FACT_COPY[_locale].update(_values)
+
+for _locale, _values in {
+    "ru": {"sourceCandidates":"Названия источника — нормализация не проверена", "requirementText":"Текст требований"},
+    "en": {"sourceCandidates":"Source names — normalization unverified", "requirementText":"Requirement text"},
+    "de": {"sourceCandidates":"Quellenbezeichnungen — Normalisierung ungeprüft", "requirementText":"Anforderungstext"},
+}.items():
+    FACT_COPY[_locale].update(_values)
+
+
+def clip_words(value, limit):
+    value = str(value or "")
+    shortened = clip(value, limit)
+    if shortened == value:
+        return value
+    prefix = shortened.rstrip("…")
+    # Only complete source words, including when a UTF-16 boundary splits a word.
+    return re.sub(r"\s+\S*$", "", prefix).rstrip() + "…"
+
+
+def ordered_skills(source):
+    priority = {"REQUIRED": 0, "PREFERRED": 1, "MENTIONED": 2}
+    selected = {}
+    for item in sorted(source.get("skills") or [], key=lambda x: priority.get(x.get("requirement"), 2)):
+        key = item.get("key") or str(item.get("name") or "").casefold()
+        selected.setdefault(key, item)
+    return list(selected.values())
+
+
+
+def readable_date(value, locale):
+    if not isinstance(value, str):
+        return None
+    try:
+        if len(value) == 10:
+            return datetime.strptime(value, "%Y-%m-%d").strftime("%d.%m.%Y")
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if instant.tzinfo is None:
+            return None
+        local = instant.astimezone(timezone.utc)
+        return local.strftime("%d.%m.%Y · %H:%M") + " (" + "UTC" + ")"
+    except (ValueError, OverflowError):
+        return None
+
+
+def card_body(card, expanded, locale, header):
+    c, e, f = COPY[locale], EVIDENCE_COPY[locale], FACT_COPY[locale]
+    esc = lambda value, n=240: html.escape(clip(value, n))
+    source = card.get("sourceFacts") or {}
+    url = safe_url(card.get("url"))
+    title = esc(card.get("title") or c["unknown"], 180)
+    if url:
+        title = f'<a href="{html.escape(url, quote=True)}">{title}</a>'
+    text = header + "\n" + title
+    employer = source.get("employer") or card.get("employer")
+    if employer and employer not in ("Employer unknown", "Employer not verified"):
+        text += "\n" + esc(employer, 160) + " · " + f["sourceClaim"]
+    location = source.get("locationRestrictions") or []
+    arrangement = source.get("arrangement") or card.get("arrangement")
+    remote = str(source.get("remoteEvidence") or "").casefold()
+    places = [f["predominantlyRemote"] if "überwiegend" in remote else c[arrangement]] if arrangement in ("REMOTE", "HYBRID", "ONSITE") else []
+    if source.get("remoteScope") == "WORLDWIDE":
+        places.append(f["WORLDWIDE"])
+    if location:
+        places.append(f["countries"] + ": " + ", ".join(str(x) for x in location))
+    elif card.get("location"):
+        places.append(card["location"])
+    if places:
+        text += "\n" + esc(" · ".join(places), 260)
+    terms = []
+    if source.get("contract"):
+        terms.append(f.get(source["contract"], source["contract"]))
+    if source.get("workload"):
+        terms.append(source["workload"])
+    if terms:
+        text += "\n" + esc(" · ".join(terms), 180)
+    pay = source.get("salary") or {}
+    if pay.get("minSalary") is not None or pay.get("maxSalary") is not None:
+        bounds = [str(pay[k]).rstrip("0").rstrip(".") if "." in str(pay[k]) else str(pay[k])
+                  for k in ("minSalary", "maxSalary") if pay.get(k) is not None]
+        text += "\n" + f["salary"] + ": " + f.get(pay.get("qualifier"), "") + esc("–".join(dict.fromkeys(bounds)) + " " +
+            str(pay.get("currency") or "") + (" / " + f.get(pay["period"], pay["period"]) if pay.get("period") else ""), 120)
+    summary = source.get("summary") or card.get("description")
+    if summary:
+        text += "\n\n" + esc(summary, 350)
+    groups = source.get("skillGroups") or {}
+    if not groups:
+        for skill in ordered_skills(source):
+            groups.setdefault(skill.get("requirement", "MENTIONED"), []).append(skill.get("name", ""))
+    for requirement in ("REQUIRED", "PREFERRED", "MENTIONED"):
+        names = list(dict.fromkeys(groups.get(requirement) or []))
+        if names:
+            text += "\n" + f[requirement] + ": " + esc(clip_words(", ".join(names), 110), 110)
+    dates = card.get("dateFacts") or {}
+    publication = dates.get("publication") or {}
+    valid = not dates.get("publicationDisagreement") and not dates.get("evidenceLimitReached")
+    date = readable_date(publication.get("value"), locale) if valid and publication.get("kind") in ("DATE_ONLY", "TIMESTAMP") else None
+    if publication.get("kind") == "RELATIVE" and publication.get("wording"):
+        text += "\n" + c["relative"] + ": " + esc(publication["wording"], 100)
+        observed = readable_date(publication.get("observedAt"), locale)
+        if observed:
+            text += " · " + c["observed"] + ": " + observed
+    if date:
+        field = str(publication.get("field") or "").lower()
+        text += "\n" + f["updated" if field in ("updatedat", "updated_at", "updateddate", "lastmodified") or (field == "pubdate" and (card.get("source") == "HIMALAYAS" or publication.get("namespace") == "himalayas")) else "published"] + ": " + date
+    else:
+        date = readable_date(dates.get("firstStoredAt"), locale)
+        if date:
+            text += "\n" + f["stored"] + ": " + date
+    # Country eligibility is independent of payment and other warning priorities.
+    if card.get("countryEligibility") != "CONFIRMED":
+        text += "\n" + f["countryUnknown"]
+    conditions = list(dict.fromkeys(source.get("conditions") or []))
+    pay_condition = source.get("payCondition") or next((x for x in conditions if "paid per task" in x.lower() or "output-based" in x.lower()), None)
+    warning = e["excluded"] if card.get("assessment") == "EXCLUDED" else c["earlier"] if card.get("earlierDecisionContext") else pay_condition
+    if warning:
+        text += "\n\n⚠ " + esc(clip_words(warning, 180), 180)
+    if expanded:
+        # Conditions get individual limits; a preceding broad paragraph cannot consume their budget.
+        if conditions:
+            text += "\n<b>" + f["conditions"] + "</b>"
+            for condition in conditions[:3]:
+                text += "\n" + esc(clip_words(condition, 160), 160)
+        seen_evidence = set()
+        evidence = []
+        evidence_identities = []
+        for skill in ordered_skills(source):
+            original = skill.get("evidence") or ""
+            identity = " ".join(original.split()).casefold()
+            if identity and identity not in seen_evidence:
+                seen_evidence.add(identity)
+                evidence.append(f.get(skill.get("requirement"), f["MENTIONED"]) + ": " + clip_words(original, 120))
+                evidence_identities.append(identity)
+        if evidence:
+            text += "\n<b>" + f["evidence"] + "</b>"
+            for line in evidence[:6]:
+                text += "\n" + esc(line, 145)
+        def extra_line(label, value, limit):
+            nonlocal text
+            # Reserve footer/decision space; extra source records never cause an ERROR screen.
+            visible = html.unescape(re.sub(r"<[^>]*>", "", text))
+            prefix = label + ": " if label else ""
+            available = 3150 - units(visible) - units(prefix) - 1
+            if available >= 40:
+                text += "\n" + prefix + esc(clip_words(value, min(limit, available)), min(limit, available))
+        shown_source = set(evidence_identities[:6])
+        candidate_preview = (source.get("skillCandidates") or [])[:3]
+        if candidate_preview:
+            names = "; ".join(str(item.get("name") or "") + " · " + f.get(item.get("requirement"), f["MENTIONED"]) for item in candidate_preview)
+            extra_line(f["sourceCandidates"], names, 220)
+            for item in candidate_preview:
+                proof = item.get("evidence") or ""
+                identity = " ".join(proof.split()).casefold()
+                if identity and identity not in shown_source:
+                    extra_line(f["evidence"], proof, 120)
+                    shown_source.add(identity)
+                    break
+        for requirement in (source.get("unparsedRequirements") or [])[:1]:
+            value = requirement.get("text") or ""
+            if " ".join(value.split()).casefold() not in shown_source:
+                extra_line(f["requirementText"], value, 140)
+        details = source.get("description") or card.get("description")
+        if details and not source.get("skillCandidates") and not source.get("unparsedRequirements"):
+            extra_line("", details, 200)
+    text += "\n" + c["source"] + ": " + esc(card.get("source") or c["unknown"], 50)
+    text += " · " + c["decision"] + ": " + c.get(card.get("decision"), c["none"])
+    if card.get("reason"):
+        reason = REASON_COPY[locale].get(card["reason"], c["unknown"])
+        text += "\n" + e["reason"] + ": " + esc(reason, 70)
+    return text
+
+
 def render_screen(screen, website):
     """Bound every section before escaping; Telegram counts rendered UTF-16 text."""
     c = COPY.get(screen.get("locale"), COPY["en"])
@@ -150,38 +352,8 @@ def render_screen(screen, website):
     if view == "CARD":
         card = screen["card"]
         url = safe_url(card.get("url"))
-        title = esc(card.get("title") or unknown, 180)
-        title = f'<a href="{html.escape(url, quote=True)}">{title}</a>' if url else title
-        text = f"{header} · {c['decision']}: {c.get(card.get('decision'), c['none'])}\n{title}\n{esc(card.get('employer') or unknown, 140)}"
-        text += f"\n{c['location']}: {esc(card.get('location') or unknown, 180)}"
-        text += f"\n{c['arrangement']}: {esc(c.get(card.get('arrangement'), unknown), 60)}\n{c['salary']}"
-        facts = card.get("dateFacts") or {}
-        pub = facts.get("publication") or {}
-        # Do not convert relative wording, precision or conflicts into a publication instant.
-        publication = (pub.get("value") if pub.get("kind") in ("DATE_ONLY", "TIMESTAMP")
-                       and not facts.get("publicationDisagreement") and not facts.get("evidenceLimitReached") else None)
-        text += f"\n{c['publication']}: {esc(publication or unknown, 100)}"
-        if pub.get("kind") == "RELATIVE" and pub.get("wording"):
-            text += f"\n{c['relative']}: {esc(pub['wording'], 100)} · {c['observed']}: {esc(pub.get('observedAt') or unknown, 60)}"
-        text += f"\n{c['stored']}: {esc(facts.get('firstStoredAt') or unknown, 60)}\n{c['skills']}"
-        why = e['noAssessment'] if card.get('evaluationState') != 'CURRENT' else e['excluded'] if card.get('assessment') == 'EXCLUDED' else c['observation']
-        text += f"\n<b>{c['why']}</b>\n{why}"
-        text += f"\n<b>{c['clarify']}</b>\n{c['country']}"
-        questions = list(dict.fromkeys(e.get(code, e['other']) for code in (card.get('unknowns') or [])[:6]))
-        if questions:
-            text += "\n" + esc(" ".join(questions), 240)
-        if card.get('countryEvidence'):
-            text += f"\n{e['evidence']}: {esc(card['countryEvidence'], 160)}"
-        if card.get('reason'):
-            text += f"\n{e['reason']}: {esc(reasons.get(card['reason'], unknown), 60)}"
-        if facts.get('latestAlertReceivedAt'):
-            text += f"\n{e['sourceDate']}: {esc(facts['latestAlertReceivedAt'], 40)}"
-        if card.get("earlierDecisionContext"):
-            text += f"\n{c['earlier']}"
-        if screen.get("expanded"):
-            text += f"\n<b>{c['excerpt']}</b>\n{esc(card.get('description') or unknown, 450)}"
-        text += f"\n{c['source']}: {esc(card.get('source') or unknown, 50)}"
-        text += f" · {c['availability']}: {esc(c.get((facts.get('availability') or {}).get('status') or card.get('availability'), unknown), 70)}"
+        locale = screen.get("locale") if screen.get("locale") in COPY else "en"
+        text = card_body(card, screen.get("expanded"), locale, header)
         if url:
             rows.append([{"text": c["posting"], "url": url}])
         button("COLLAPSE" if screen.get("expanded") else "DETAILS")

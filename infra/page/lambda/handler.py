@@ -355,7 +355,7 @@ WITH profile AS (
 )
 SELECT entries.id, entries.vacancy_id,
        coalesce(entries.advertised_title, entries.title),
-       coalesce(entries.advertised_employer, nullif(entries.employer, 'Employer unknown')),
+       coalesce(source_facts.facts->>'employer', entries.advertised_employer, nullif(nullif(entries.employer, 'Employer unknown'),'Employer not verified')),
        entries.original_url, entries.decision, entries.role_classification, entries.reasons::text,
        entries.unknowns::text, entries.profile_version, entries.vacancy_revision,
        entries.feedback_id, entries.owner_decision, entries.owner_reason, entries.feedback_evaluation_id,
@@ -365,9 +365,10 @@ SELECT entries.id, entries.vacancy_id,
        entries.description_excerpt, entries.description_truncated, entries.posted_date_reported, entries.posted_relative,
        entries.date_precision, entries.working_arrangement, entries.availability_status, entries.acquired_at::text, entries.description_source,
        (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget, entries.country_evidence,
-       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, entries.date_facts::text
+       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, entries.date_facts::text, public.source_facts_projection(source_facts.facts,false)::text AS source_facts
 FROM (SELECT count(*) AS total FROM filtered) totals
 LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY /* publication_order */ LIMIT :limit OFFSET :offset) entries ON TRUE
+LEFT JOIN public.source_item_facts source_facts ON source_facts.source_item_id=entries.source_item_id
 LEFT JOIN LATERAL ({review_context_sql('entries.vacancy_id')}) rc ON TRUE
 """
 
@@ -401,6 +402,8 @@ def filtered_vacancy_sql(filters):
 # Exact owner/profile recovery uses the same projection, including supported expired
 # observations. It never makes an expired observation a recommendation.
 VACANCY_LOOKUP_SQL = SQL.replace(
+    "public.source_facts_projection(source_facts.facts,false)", "public.source_facts_projection(source_facts.facts,true)"
+).replace(
     "WHERE ((v.source_namespace", "WHERE v.id = :vacancy_id AND ((v.source_namespace", 1
 ).replace("    AND (expires_at IS NULL OR expires_at > now())\n", "", 1)
 
@@ -1049,6 +1052,7 @@ def decode_row(row):
     item["reviewContext"] = {"version": "review-v1", "hash": values[38]} if len(values)>38 and values[38] else None
     item["earlierDecisionContext"] = bool(item["reviewed"] and (len(values)<41 or values[39]!=values[38] or values[40] is None))
     item["dateFacts"] = json.loads(values[41]) if len(values)>41 and values[41] else {}
+    item["sourceFacts"] = json.loads(values[42]) if len(values)>42 and values[42] else {}
     item["applicationUrl"] = safe_link(item.get("applicationUrl"))
     item["explanation"] = explain_vacancy(item)
     for key in ("reasons", "unknowns"):
@@ -1087,7 +1091,7 @@ def explain_vacancy(item):
                  if item.get("roleClassification") in ("PREFERRED", "RESERVE") else
                  "Role relevance is not established. Job Agent needs more title or description evidence.")
     questions = {
-        "SALARY_UNKNOWN": "Salary is not stated — check the posting or ask the employer.",
+        "SALARY_UNKNOWN": "The stored assessment has unresolved salary terms — compare the saved source evidence or ask the employer.",
         "WORK_ELIGIBILITY_UNCONFIRMED": "Permission to work from the selected country is unconfirmed — ask the employer; the owner must check personal authorization separately.",
         "ROLE_NOT_ESTABLISHED": "Role details are unclear — Job Agent needs source evidence; the owner can inspect the posting.",
         "ROLE_CANDIDATE_UNCERTAIN": "Java/backend relevance is unclear — Job Agent needs more description evidence; the owner can inspect the posting.",

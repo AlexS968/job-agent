@@ -37,13 +37,14 @@ public class HimalayasIntakeService {
     private final CandidateAssessmentService candidates;
     private final OutboxService outbox;
     private final SourceContentDigest digests;
+    private final HimalayasFactsService facts;
     private final Clock clock;
     private final TransactionTemplate transaction;
 
     public HimalayasIntakeService(HimalayasSearchAdapter search, AgentRunService runs,
                                   SourceItemRepository sources, SourceObservationService observations, VacancyPersistenceService vacancies,
                                   CandidateAssessmentService candidates, OutboxService outbox,
-                                  SourceContentDigest digests, Clock clock, PlatformTransactionManager manager) {
+                                  SourceContentDigest digests, HimalayasFactsService facts, Clock clock, PlatformTransactionManager manager) {
         this.search = search;
         this.runs = runs;
         this.sources = sources;
@@ -52,6 +53,7 @@ public class HimalayasIntakeService {
         this.candidates = candidates;
         this.outbox = outbox;
         this.digests = digests;
+        this.facts = facts;
         this.clock = clock;
         this.transaction = new TransactionTemplate(manager);
     }
@@ -138,6 +140,7 @@ public class HimalayasIntakeService {
         } else if (stored.change() == VacancyChangeDTO.UPDATED) {
             outbox.vacancyUpdated(stored.vacancyId(), runId);
         }
+        facts.store(sourceId, snapshot.rawPayload());
         runs.succeedLive(runId, RunResultDTO.valueOf(stored.change().name()));
         return new PostingOutcome(stored.change(), "CANDIDATE".equals(assessment.decision()));
     }

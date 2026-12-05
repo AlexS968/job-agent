@@ -44,6 +44,7 @@ COUNTRY_EVIDENCE_GRANTS = {"vacancy_evaluations": ("country_evidence",)}
 COUNTRY_EVIDENCE_COLUMNS = {"vacancy_evaluations.country_evidence"}
 TABLE_COLUMNS = {
     **DATE_GRANTS,
+    "source_item_facts": ("source_item_id", "facts"),
     **EVALUATION_INPUT_GRANTS,
     **ENRICHMENT_GRANTS,
     "source_items": ("id", "source_namespace", "listing_id", "content_digest", "input_version", "fetched_at"),
@@ -66,6 +67,7 @@ EXPECTED_COLUMNS = {f"{table}.{column}" for table, columns in TABLE_COLUMNS.item
 GRANTS = (
     f"GRANT CONNECT ON DATABASE {DATABASE} TO {ROLE}",
     f"GRANT USAGE ON SCHEMA public TO {ROLE}",
+    f"GRANT EXECUTE ON FUNCTION public.source_facts_projection(jsonb,boolean) TO {ROLE}",
     *(f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {ROLE}"
       for table, columns in TABLE_COLUMNS.items()),
 )

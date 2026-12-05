@@ -1,0 +1,267 @@
+[
+  {
+    "raw": {
+      "guid": "https://himalayas.app/companies/micro1/jobs/senior-software-engineer-320247539",
+      "title": "Senior Software Engineer",
+      "excerpt": "Job Title: Senior Software Engineer Job Type: Contractor (~15 hrs a week) Location: Remote (Globally) Job Summary: In this role, you'll apply your expertise to help train next-generation AI systems.",
+      "pubDate": 1796329424,
+      "currency": "USD",
+      "maxSalary": 120,
+      "minSalary": 80,
+      "seniority": [
+        "Senior"
+      ],
+      "categories": [
+        "Principal-Engineer",
+        "Software-Engineer",
+        "Developer",
+        "Software-Developer"
+      ],
+      "expiryDate": 1801513424,
+      "companyLogo": "https://cdn-images.himalayas.app/91oa56akgt3qjqc1nh3uoruub40c",
+      "companyName": "micro1",
+      "companySlug": "micro1",
+      "description": "<p><strong>Job Title:</strong> Senior Software Engineer</p><p><strong>Job Type:</strong> Contractor (~15 hrs a week)</p><p><strong>Location:</strong> Remote (Globally)</p><p><strong>Job Summary:</strong> In this role, you'll apply your expertise to help train next-generation AI systems. Your work will shape how models learn, reason, and perform through high-quality, real-world input. No prior experience in AI is required — your domain knowledge is what matters.</p><p>As an expert you will be creating Reinforcement Learning Environments which test an AI model's ability to solve complex software engineering workflows. These workflows are similar in scope to common DevOps | CI/CD | Debugging workflows using common cli tools such as git, docker, gdb, asan, ffmpeg and many more. Your task will be to create reproducible rl environments that test a model's ability to solve these workflows along with a golden reference solution.</p><h3>Required Skills and Qualifications:</h3><ol>\n<li>Proficiency in C++, Python, JAVA, GoLang, Typescript, or Rust.</li>\n<li>Deep understanding of algorithms, data structures, and performance tuning.</li>\n<li>Demonstrated experience in debugging complex software issues and delivering maintainable solutions.</li>\n<li>Strong background in feature development and codebase refactoring.</li>\n<li>Proven ability to optimize software for performance and scalability.</li>\n<li>Exceptional written and verbal communication skills, with a keen attention to detail.</li>\n<li>Track record of success in collaborative, cross-functional teams, ideally in remote settings.</li>\n</ol><h3>Preferred Qualifications:</h3><ol>\n<li>Previous experience working on large-scale, distributed codebases.</li>\n<li>Familiarity with modern AI or machine learning systems is a plus, though not required.</li>\n<li>Background in participating in rigorous code reviews and contributing to the development of software best practices.</li>\n</ol><h3>Process:</h3><ol>\n<li>Apply to the role, filling out the screening questions</li>\n<li>Complete AI interview (aprox. 30 minutes)</li>\n<li>Technical Assessment (Tentative)</li>\n<li>Hiring Manager review</li>\n</ol><h3>Compensation Structure</h3><p>Compensation is output-based; experts are paid per task that meets the project specifications. The time required to complete work may vary depending on the expert’s experience and workflow. Minimum submission requirements apply. Experts must submit a minimum of tasks per week.</p><h3>Start Timeline &amp; Availability</h3><p>We typically fill roles within 48 hours and are looking for experts ready to jump in right away. If selected, we expect you to start your first tasks within 24–48 hours of completing onboarding.</p><p>Originally posted on <a href=\"https://himalayas.app\">Himalayas</a></p>",
+      "salaryPeriod": "hourly",
+      "employmentType": "Contractor",
+      "applicationLink": "https://himalayas.app/companies/micro1/jobs/senior-software-engineer-320247539?utm_source=api",
+      "parentCategories": [
+        "Developer"
+      ],
+      "locationRestrictions": [],
+      "timezoneRestrictions": [
+        -11,
+        -10,
+        -9.5,
+        -9,
+        -8,
+        -7,
+        -6,
+        -5,
+        -4,
+        -3.5,
+        -3,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        3.5,
+        4,
+        4.5,
+        5,
+        5.5,
+        5.75,
+        6,
+        6.5,
+        7,
+        8,
+        8.75,
+        9,
+        9.5,
+        10,
+        10.5,
+        11,
+        12,
+        12.75,
+        13,
+        14
+      ]
+    },
+    "dateFacts": {
+      "version": "vacancy-dates-v1",
+      "publication": {
+        "day": "2026-12-03",
+        "kind": "TIMESTAMP",
+        "field": "pubDate",
+        "value": "2026-12-03T20:23:44Z",
+        "offset": "Z",
+        "wording": "2026-12-03T20:23:44Z",
+        "namespace": "himalayas",
+        "precision": "SOURCE_REPORTED",
+        "observedAt": "2026-12-04T18:02:35.986384Z",
+        "sourceItemId": 1728
+      },
+      "availability": {
+        "basis": "NO_ACCEPTED_STATUS_EVIDENCE",
+        "status": "UNVERIFIED"
+      },
+      "firstStoredAt": "2026-12-04T18:02:38.542370Z",
+      "firstStoredBasis": "source_items.created_at",
+      "publicationEvidence": [
+        {
+          "day": "2026-12-03",
+          "kind": "TIMESTAMP",
+          "field": "pubDate",
+          "value": "2026-12-03T20:23:44Z",
+          "offset": "Z",
+          "wording": "2026-12-03T20:23:44Z",
+          "namespace": "himalayas",
+          "precision": "SOURCE_REPORTED",
+          "observedAt": "2026-12-04T18:02:35.986384Z",
+          "sourceItemId": 1728
+        }
+      ],
+      "evidenceLimitReached": false,
+      "firstAlertReceivedAt": null,
+      "latestAlertReceivedAt": null,
+      "firstStoredSourceItemId": 1728,
+      "publicationDisagreement": false
+    }
+  },
+  {
+    "raw": {
+      "guid": "https://himalayas.app/companies/angeheuert-gmbh-personalberatung/jobs/java-backend-entwickler-m-w-d",
+      "title": "Java Backend Entwickler (m/w/d)",
+      "excerpt": "📍 Salzburg | 100 % Remote | Vollzeit 38,5 Stunden Du bist erfahren in der Java Backend Entwicklung und möchtest nicht einfach nur Code schreiben, sondern technische Lösungen und Architekturen aktiv mitgestalten?",
+      "pubDate": 1796261299,
+      "currency": "EUR",
+      "maxSalary": 3600,
+      "minSalary": 3600,
+      "seniority": [
+        "Senior"
+      ],
+      "categories": [
+        "Java-Backend-Developer",
+        "Backend-Engineer",
+        "Java-Developer",
+        "Software-Engineer"
+      ],
+      "expiryDate": 1801445299,
+      "companyLogo": "https://cdn-images.himalayas.app/nd69qi22cwbnmtvup5jkqmjqd2b8",
+      "companyName": "ANGEHEUERT GmbH Personalberatung",
+      "companySlug": "angeheuert-gmbh-personalberatung",
+      "description": "<p>📍 Salzburg | 100 % Remote | Vollzeit 38,5 Stunden</p><p>Du bist erfahren in der Java Backend Entwicklung und möchtest nicht einfach nur Code schreiben, sondern technische Lösungen und Architekturen aktiv mitgestalten?</p><p>Du hast Freude daran, komplexe technische Herausforderungen zu lösen, legst Wert auf sauberen Code und möchtest gemeinsam mit Development, Product und externen Partnern die Weiterentwicklung einer modernen Plattform vorantreiben?</p><h3>Dann lies weiter!</h3><p>Unser Kunde ist ein wachstumsstarkes Tech Unternehmen im Smart City Umfeld und baut eines der größten anbieterneutralen Smart Locker Netzwerke im DACH Raum auf. Damit gestaltet das Unternehmen die letzte Meile der Paketlogistik neu und sorgt für weniger Emissionen, mehr Effizienz und eine bessere Infrastruktur für Städte, Unternehmen und Menschen.</p><p>Als Java Backend Entwickler (m/w/d) übernimmst du eine zentrale Rolle bei der Weiterentwicklung der Plattform. Dabei geht es nicht nur um die Umsetzung einzelner Features, sondern auch um Architekturentscheidungen, technische Konzepte und nachhaltige Lösungen für komplexe Herausforderungen.</p><h3>Das erwartet dich</h3><ul>\n<li><p>100 % Remote: Du kannst vollständig remote arbeiten</p></li>\n<li><p>Arbeitszeit: Vollzeit mit 38,5 Stunden pro Woche</p></li>\n<li><p>Gehalt: ab mind. 3.600 € brutto Monatlich, abhängig von Erfahrung und Qualifikation ist natürlich Raum nach oben</p></li>\n<li><p>Workation Möglichkeit bis zu 30 Tage pro Jahr innerhalb der EU</p></li>\n<li><p>Autonomes Arbeiten mit viel Vertrauen, Transparenz, Ownership und gelebten flachen Hierarchien</p></li>\n<li><p>Bikeleasing und EGYM Wellpass für deine Gesundheit</p></li>\n<li><h3>Klimaticket für nachhaltiges Pendeln</h3></li>\n<li><p>Events wie Firmenfeiern oder spontane Afterwork Meet Ups</p></li>\n<li><p>Modernes Tech Umfeld mit viel Gestaltungsspielraum und kurzen Entscheidungswegen</p></li>\n<li><p>Ein dynamisches Entwicklungsumfeld mit Raum für technische Entscheidungen und eigene Ideen</p></li>\n<li><p>Du wünschst dir einen Benefit, der hier nicht aufgeführt ist? Unser Kunde ist offen für deine Wünsche 🔥</p></li>\n</ul><h3>Deine Aufgaben als Java Backend Entwickler</h3><p>Als Senior Developer entwickelst du robuste Backend Services und Integrationen und gestaltest gleichzeitig die technische Weiterentwicklung der Plattform aktiv mit.</p><h3>🔍 Das heißt konkret:</h3><ul>\n<li><p>Konzeption und Entwicklung von robusten Backend Services und Integrationen für die Plattform</p></li>\n<li><p>Gestaltung technischer Lösungen gemeinsam mit Development, Product und externen Partnern</p></li>\n<li><p>Treffen und Weiterentwicklung von fundierten Technologie und Architekturentscheidungen</p></li>\n<li><p>Analyse komplexer und kritischer technischer Herausforderungen und Entwicklung nachhaltiger Lösungen</p></li>\n<li><p>Weiterentwicklung und Bewertung bestehender Softwarearchitekturen</p></li>\n<li><p>Anwendung von Clean Code, Test Driven Development und Code Reviews</p></li>\n<li><p>Sicherstellung einer hohen Codequalität und Testabdeckung</p></li>\n<li><p>Austausch mit Product, Kunden und weiteren Stakeholdern auf Augenhöhe</p></li>\n<li><p>Nachvollziehbare Kommunikation und Erklärung technischer Entscheidungen</p></li>\n<li><p>Aktiver Wissenstransfer innerhalb des Development Teams</p></li>\n</ul><h3>Das bringst du mit</h3><ul>\n<li><p>Mehrjährige Berufserfahrung in der professionellen Java Backend und Webapplikationsentwicklung</p></li>\n<li><p>Sehr gute Kenntnisse in Java, der JVM und dem relevanten Java Ökosystem</p></li>\n<li><p>Sehr gute Kenntnisse in Spring und Hibernate beziehungsweise JPA</p></li>\n<li><p>Erfahrung mit der Konzeption, Bewertung und Weiterentwicklung komplexer Softwarearchitekturen</p></li>\n<li><p>Fähigkeit, komplexe technische Probleme eigenständig zu analysieren und pragmatische sowie nachhaltige Lösungen zu entwickeln</p></li>\n<li><p>Hoher Qualitätsanspruch an Code, Architektur und Testabdeckung</p></li>\n<li><p>Freude daran, technische Entscheidungen verständlich zu erklären und mit verschiedenen Stakeholdern auf Augenhöhe zu kommunizieren</p></li>\n<li><p>Sehr gute Deutschkenntnisse und gute Englischkenntnisse</p></li>\n</ul><h3>Nice to have:</h3><ul><li><h3>Erfahrung mit dem Vaadin UI Framework</h3></li></ul><p>Du möchtest nicht nur Software entwickeln, sondern technische Verantwortung übernehmen und die Architektur einer modernen Plattform aktiv mitgestalten?</p><p>Du suchst ein Umfeld, in dem du deine Erfahrung einbringen kannst und gleichzeitig viel Gestaltungsspielraum bekommst?</p><h3>✉️ Dann sende uns deinen Lebenslauf.</h3><p>Wir geben dir in einem kurzen, unverbindlichen Telefonat gerne weitere Einblicke in das Unternehmen, das Development Team und die Position.</p><p>Originally posted on <a href=\"https://himalayas.app\">Himalayas</a></p>",
+      "salaryPeriod": "monthly",
+      "employmentType": "Full Time",
+      "applicationLink": "https://himalayas.app/companies/angeheuert-gmbh-personalberatung/jobs/java-backend-entwickler-m-w-d?utm_source=api",
+      "parentCategories": [
+        "Developer"
+      ],
+      "locationRestrictions": [
+        "Austria"
+      ],
+      "timezoneRestrictions": [
+        1
+      ]
+    },
+    "dateFacts": {
+      "version": "vacancy-dates-v1",
+      "publication": {
+        "day": "2026-12-03",
+        "kind": "TIMESTAMP",
+        "field": "pubDate",
+        "value": "2026-12-03T01:28:19Z",
+        "offset": "Z",
+        "wording": "2026-12-03T01:28:19Z",
+        "namespace": "himalayas",
+        "precision": "SOURCE_REPORTED",
+        "observedAt": "2026-12-04T18:02:35.986384Z",
+        "sourceItemId": 1718
+      },
+      "availability": {
+        "basis": "NO_ACCEPTED_STATUS_EVIDENCE",
+        "status": "UNVERIFIED"
+      },
+      "firstStoredAt": "2026-12-04T18:02:38.282411Z",
+      "firstStoredBasis": "source_items.created_at",
+      "publicationEvidence": [
+        {
+          "day": "2026-12-03",
+          "kind": "TIMESTAMP",
+          "field": "pubDate",
+          "value": "2026-12-03T01:28:19Z",
+          "offset": "Z",
+          "wording": "2026-12-03T01:28:19Z",
+          "namespace": "himalayas",
+          "precision": "SOURCE_REPORTED",
+          "observedAt": "2026-12-04T18:02:35.986384Z",
+          "sourceItemId": 1718
+        }
+      ],
+      "evidenceLimitReached": false,
+      "firstAlertReceivedAt": null,
+      "latestAlertReceivedAt": null,
+      "firstStoredSourceItemId": 1718,
+      "publicationDisagreement": false
+    }
+  },
+  {
+    "raw": {
+      "guid": "https://himalayas.app/companies/rockstardevelopers-gmbh/jobs/senior-fullstack-developer-java-oder-kotlin-angular-oder-react-spring-boot",
+      "title": "Senior Fullstack Developer Java oder Kotlin / Angular oder React – Spring Boot, ",
+      "excerpt": "Wer wir sind Rockstardevelopers, gegründet 2015 in Mannheim, weitere Büros in Stuttgart und München.",
+      "pubDate": 1796260712,
+      "currency": null,
+      "maxSalary": null,
+      "minSalary": null,
+      "seniority": [
+        "Senior"
+      ],
+      "categories": [
+        "Full-Stack-Developer",
+        "Software-Engineer",
+        "Backend-Engineer",
+        "Front-End-Developer"
+      ],
+      "expiryDate": 1801444712,
+      "companyLogo": "https://cdn-images.himalayas.app/ro36f0htmyo51fbkpus0yydnfg8q",
+      "companyName": "Rockstardevelopers GmbH",
+      "companySlug": "rockstardevelopers-gmbh",
+      "description": "<h3>Wer wir sind</h3><p>Rockstardevelopers, gegründet 2015 in Mannheim, weitere Büros in Stuttgart und München. Wir sind ein Software-Entwickler mit Erfahrung aus hunderten von individuellen Projekten für Enterprise- und Mittelstands-Kunden.</p><p>Kurze Wege, ehrliches Feedback, keine politischen Spielchen. Keine Hierarchie-Ebenen zwischen dir und den Leuten, die Entscheidungen treffen.</p><h3>Deine Aufgaben</h3><p>Du arbeitest in Kundenprojekten bei großen Unternehmen aus Mobilität und Logistik und bei öffentlichen Auftraggebern, eingebettet in deren Teams. Die Teams arbeiten nach Scrum, oft als Teil eines größeren agilen Programms. Projektsprache und Dokumentation sind Deutsch.</p><ul>\n<li><p>Backend-Entwicklung mit Java oder Kotlin und Spring Boot, als Microservices mit REST-Schnittstellen</p></li>\n<li><p>Frontend-Entwicklung mit TypeScript und Angular oder React</p></li>\n<li><p>Betrieb in Containern auf Kubernetes, Lieferung über GitLab CI/CD</p></li>\n<li><p>Unit- und End-to-End-Tests schreiben, Fehler beheben, auch in fremdem Code</p></li>\n<li><p>Architektur mitgestalten, Aufwände schätzen, Code Reviews geben</p></li>\n<li><p>Abstimmung mit Projektleitung, Product Ownern und den anderen Entwicklern</p></li>\n</ul><p>Die Arbeit läuft überwiegend remote. Kundentermine finden meist in Frankfurt am Main statt, alle paar Wochen für einzelne Tage.</p><h3>Wo du landest</h3><ul>\n<li><h3>Großkonzerne aus Mobilität und Logistik</h3></li>\n<li><p>Öffentlicher Sektor / Behörden (z. B. Bundesagentur für Arbeit, ITZBund, Bundesdruckerei)</p></li>\n<li><p>Enterprise- und Mittelstands-Kunden aus verschiedensten Branchen</p></li>\n</ul><p>Unsere Kunden besetzen diese Projekte fast nur mit Festangestellten. Deshalb suchen wir dich in Festanstellung.</p><h3>Was du mitbringst</h3><p>Senior-Level. Unsere Kunden brauchen Leute, die ab Tag eins liefern und eigenständig arbeiten.</p><h3>Das erwarten wir:</h3><ul>\n<li><p>Mindestens fünf Jahre Berufserfahrung als Entwickler, gezählt nach Ausbildung oder Studium</p></li>\n<li><p>Java oder Kotlin mit Spring Boot, mindestens drei Jahre in Projekten</p></li>\n<li><p>TypeScript mit Angular oder React, mindestens drei Jahre in Projekten</p></li>\n<li><h3>Docker und Kubernetes im Projektalltag</h3></li>\n<li><p>Git, GitLab CI/CD, Tests als Teil der Definition of Done</p></li>\n<li><h3>Deutsch mindestens auf Niveau C1</h3></li>\n</ul><h3>Von Vorteil (kein Muss):</h3><ul>\n<li><h3>AWS (viele unserer Projekte laufen dort)</h3></li>\n<li><h3>Kafka oder RabbitMQ, PostgreSQL</h3></li>\n<li><h3>Android-Entwicklung mit Kotlin</h3></li>\n<li><p>End-to-End-Tests mit Playwright oder Cypress</p></li>\n<li><p>LLM-Integration in Anwendungen (RAG, Tool-Calling, Agenten)</p></li>\n<li><p>Erfahrung in SAFe oder anderen großen agilen Programmen (Release Train, PI-Planning)</p></li>\n</ul><p>Du musst nicht alles können. Wichtig ist, dass du auf beiden Seiten sicher bist und dich schnell in neue Stacks reinfindest.</p><h3>AI-Tools sind Pflicht, kein Bonus</h3><p>Claude Code, Copilot, Cursor: Damit musst du produktiv arbeiten können. Nicht weil wir hip sein wollen, sondern weil unsere Kunden das erwarten und wir auch so arbeiten. Wenn du AI-Tools für einen Hype hältst und lieber alles selbst tippst: falsche Firma. Intern investieren wir in deine AI-Skills.</p><h3>Was wir bieten</h3><ul>\n<li><p>Homeoffice, Büro oder Mix, du entscheidest</p></li>\n<li><p>MacBook (außer der Kunde stellt eigene Hardware)</p></li>\n<li><p>Verschiedene Kunden, verschiedene Projekte</p></li>\n<li><p>Die Gründer sind deine direkten Ansprechpartner</p></li>\n<li><h3>Internes Upskilling in AI-Entwicklung</h3></li>\n</ul><h3>Bewerbung</h3><p>Lebenslauf reicht. Kein Anschreiben nötig. Wir melden uns innerhalb weniger Tage.</p><p>Originally posted on <a href=\"https://himalayas.app\">Himalayas</a></p>",
+      "salaryPeriod": "annual",
+      "employmentType": "Full Time",
+      "applicationLink": "https://himalayas.app/companies/rockstardevelopers-gmbh/jobs/senior-fullstack-developer-java-oder-kotlin-angular-oder-react-spring-boot?utm_source=api",
+      "parentCategories": [
+        "Developer"
+      ],
+      "locationRestrictions": [
+        "Germany"
+      ],
+      "timezoneRestrictions": [
+        1
+      ]
+    },
+    "dateFacts": {
+      "version": "vacancy-dates-v1",
+      "publication": {
+        "day": "2026-12-03",
+        "kind": "TIMESTAMP",
+        "field": "pubDate",
+        "value": "2026-12-03T01:18:32Z",
+        "offset": "Z",
+        "wording": "2026-12-03T01:18:32Z",
+        "namespace": "himalayas",
+        "precision": "SOURCE_REPORTED",
+        "observedAt": "2026-12-04T18:02:35.986384Z",
+        "sourceItemId": 1710
+      },
+      "availability": {
+        "basis": "NO_ACCEPTED_STATUS_EVIDENCE",
+        "status": "UNVERIFIED"
+      },
+      "firstStoredAt": "2026-12-04T18:02:38.125685Z",
+      "firstStoredBasis": "source_items.created_at",
+      "publicationEvidence": [
+        {
+          "day": "2026-12-03",
+          "kind": "TIMESTAMP",
+          "field": "pubDate",
+          "value": "2026-12-03T01:18:32Z",
+          "offset": "Z",
+          "wording": "2026-12-03T01:18:32Z",
+          "namespace": "himalayas",
+          "precision": "SOURCE_REPORTED",
+          "observedAt": "2026-12-04T18:02:35.986384Z",
+          "sourceItemId": 1710
+        }
+      ],
+      "evidenceLimitReached": false,
+      "firstAlertReceivedAt": null,
+      "latestAlertReceivedAt": null,
+      "firstStoredSourceItemId": 1710,
+      "publicationDisagreement": false
+    }
+  }
+]
