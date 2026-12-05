@@ -3467,6 +3467,7 @@ INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES
         for table,columns in feedback.WRITER_SELECT.items():
             self.sql('GRANT SELECT ('+','.join(columns)+') ON '+table+' TO job_agent_feedback_writer;')
         self.sql('GRANT USAGE ON SCHEMA public TO job_agent_feedback_writer; GRANT INSERT ('+','.join(feedback.WRITER_INSERT)+') ON review_feedback TO job_agent_feedback_writer; GRANT USAGE ON SEQUENCE review_feedback_id_seq TO job_agent_feedback_writer;')
+        self.sql(feedback.REASON_FUNCTION_GRANT + ';')
         def bind(sql,values):
             for key,value in sorted(values.items(),key=lambda item:-len(item[0])):
                 sql=sql.replace(':'+key,str(value) if type(value) is int else literal(value))
@@ -3954,6 +3955,7 @@ INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profi
             self.sql("GRANT SELECT ("+",".join(columns)+") ON "+table+" TO job_agent_feedback_writer;")
         self.sql("GRANT INSERT ("+",".join(feedback.WRITER_INSERT)+") ON review_feedback TO job_agent_feedback_writer;"
                  "GRANT USAGE ON SEQUENCE review_feedback_id_seq TO job_agent_feedback_writer;")
+        self.sql(feedback.REASON_FUNCTION_GRANT + ';')
 
         def bind(statement, **values):
             for key, value in values.items():
