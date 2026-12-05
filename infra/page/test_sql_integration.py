@@ -2652,6 +2652,9 @@ CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
                       "linkedin_enrichment_owner_notices", "source_observation_facts"):
             self.sql(f"ALTER TABLE public.{table} OWNER TO job_agent_migrator;")
         self.sql("ALTER TABLE public.review_feedback OWNER TO job_agent_migrator;")
+        # Match V41 executed by the migrator, including the projection's private helper.
+        self.sql("ALTER FUNCTION public.source_fact_text(text,integer) OWNER TO job_agent_migrator;")
+        self.sql("ALTER FUNCTION public.source_facts_projection(jsonb,boolean) OWNER TO job_agent_migrator;")
         for grant in reader.GRANTS[:2]:
             self.sql(grant + ";")
         for grant in reader.GRANTS[2:]:
