@@ -134,7 +134,7 @@ class BrowsingTest(unittest.TestCase):
             value=screen('CARD',locale)
             value['expanded']=True
             value['card'].update(title='😀'*240, employer='😀'*160, location='😀'*240,
-                countryEvidence='😀'*300, reason='ROLE_DETAILS_UNKNOWN',
+                countryEvidence='😀'*300, reason='ROLE_DETAILS_UNKNOWN', ownerReasons=list(ui.REASONS['NEED_MORE_INFO']),
                 unknowns=['SALARY_UNKNOWN','REMOTE_POLICY_UNKNOWN','ROLE_NOT_ESTABLISHED','OTHER'],
                 earlierDecisionContext=True,
                 dateFacts={'publication':{'kind':'RELATIVE','wording':'😀'*200,'observedAt':'2026-12-01T10:00:00Z'},
@@ -143,6 +143,7 @@ class BrowsingTest(unittest.TestCase):
             visible=html.unescape(re.sub(r'<[^>]*>','',rendered['text']))
             self.assertLessEqual(ui.units(visible),3500)
             self.assertIn(ui.COPY[locale]['source'],visible)
+            for reason in ui.REASONS['NEED_MORE_INFO']: self.assertIn(ui.REASON_COPY[locale][reason],visible)
             self.assertNotIn('C2', visible)
 
     def test_menu_profiles_help_empty_end_and_no_fake_decisions(self):

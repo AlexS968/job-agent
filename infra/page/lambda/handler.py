@@ -4,6 +4,7 @@ import logging
 from datetime import date
 import time
 import json
+import re
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -281,7 +282,7 @@ WITH profile AS (
          CASE WHEN enrichment.vacancy_id IS NOT NULL THEN {advertised_location_sql('coalesce(v.location, card.advertised_location)')}
               WHEN v.source_namespace = 'linkedin' THEN coalesce(card.parsed_direction, card.advertised_direction, 'UNKNOWN')
               ELSE {advertised_location_sql('v.location')} END AS advertised_direction,
-         f.id AS feedback_id, f.owner_decision, f.owner_reason, f.evaluation_id AS feedback_evaluation_id,
+         f.id AS feedback_id, f.owner_decision, f.owner_reason, f.owner_reasons, f.evaluation_id AS feedback_evaluation_id,
          f.context_hash AS feedback_context_hash, f.context_version AS feedback_context_version,
          CASE WHEN i.vacancy_id IS NULL THEN 'INPUT_REFRESH_REQUIRED'
               WHEN e.id IS NOT NULL THEN 'CURRENT'
@@ -320,7 +321,7 @@ WITH profile AS (
     ORDER BY observation.fetched_at DESC, observation.id DESC LIMIT 1
   ) card ON TRUE
   LEFT JOIN LATERAL (
-    SELECT id, owner_decision, owner_reason, evaluation_id, context_hash, context_version FROM review_feedback f
+    SELECT id, owner_decision, owner_reason, owner_reasons, evaluation_id, context_hash, context_version FROM review_feedback f
     WHERE vacancy_id = v.id AND profile_id = :profile AND {feedback_owner_sql('f')} ORDER BY id DESC LIMIT 1
   ) f ON TRUE
   WHERE ((v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
@@ -365,7 +366,7 @@ SELECT entries.id, entries.vacancy_id,
        entries.description_excerpt, entries.description_truncated, entries.posted_date_reported, entries.posted_relative,
        entries.date_precision, entries.working_arrangement, entries.availability_status, entries.acquired_at::text, entries.description_source,
        (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget, entries.country_evidence,
-       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, entries.date_facts::text, public.source_facts_projection(source_facts.facts,false)::text AS source_facts
+       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, entries.date_facts::text, public.source_facts_projection(source_facts.facts,false)::text AS source_facts, public.review_reason_set(entries.owner_reason,entries.owner_reasons)::text AS owner_reasons
 FROM (SELECT count(*) AS total FROM filtered) totals
 LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY /* publication_order */ LIMIT :limit OFFSET :offset) entries ON TRUE
 LEFT JOIN public.source_item_facts source_facts ON source_facts.source_item_id=entries.source_item_id
@@ -421,17 +422,24 @@ INSERT_FEEDBACK_ACCOUNT_SQL = INSERT_FEEDBACK_SQL.replace(
     "WHERE ctx.context_hash=:context_hash AND EXISTS (SELECT 1 FROM "
     "public.account_actor_for_cognito(:issuer,:subject,:profile,'DECIDE') actor "
     "WHERE actor.feedback_namespace=:owner)")
+# Legacy scalar INSERT remains usable; both forms share the same context/DECIDE guards.
+INSERT_FEEDBACK_SET_SQL = INSERT_FEEDBACK_SQL.replace(
+    "owner_decision,owner_reason,owner_subject", "owner_decision,owner_reason,owner_reasons,owner_subject"
+).replace(":decision,:reason,:owner", ":decision,:reason,CAST(:selected_reasons AS jsonb),:owner")
+INSERT_FEEDBACK_ACCOUNT_SET_SQL = INSERT_FEEDBACK_ACCOUNT_SQL.replace(
+    "owner_decision,owner_reason,owner_subject", "owner_decision,owner_reason,owner_reasons,owner_subject"
+).replace(":decision,:reason,:owner", ":decision,:reason,CAST(:selected_reasons AS jsonb),:owner")
 READ_FEEDBACK_SQL = """
-SELECT id,vacancy_id,profile_id,context_hash::text,owner_decision,owner_reason,evaluation_id
+SELECT id,vacancy_id,profile_id,context_hash::text,owner_decision,owner_reason,evaluation_id,public.review_reason_set(owner_reason,owner_reasons)::text
 FROM review_feedback WHERE request_id=CAST(:request AS uuid) AND owner_subject=:owner
 """
 
 REASONS = {
-    "INTERESTED": {None},
-    "NOT_INTERESTED": {"ROLE_MISMATCH", "SENIORITY", "LOCATION_OR_WORK_COUNTRY",
-                       "REMOTE_POLICY", "SALARY", "TECH_STACK", "COMPANY_OR_BUSINESS_MODEL", "OTHER"},
-    "NEED_MORE_INFO": {"WORK_COUNTRY_UNCONFIRMED", "SALARY_UNKNOWN", "REMOTE_POLICY_UNKNOWN",
-                       "ROLE_DETAILS_UNKNOWN", "OTHER"},
+    "INTERESTED": (None,),
+    "NOT_INTERESTED": ("ROLE_MISMATCH", "SENIORITY", "LOCATION_OR_WORK_COUNTRY", "REMOTE_POLICY",
+                       "SALARY", "TECH_STACK", "COMPANY_OR_BUSINESS_MODEL", "OTHER"),
+    "NEED_MORE_INFO": ("WORK_COUNTRY_UNCONFIRMED", "SALARY_UNKNOWN", "REMOTE_POLICY_UNKNOWN",
+                       "ROLE_DETAILS_UNKNOWN", "OTHER"),
 }
 
 YIELD_SQL = """
@@ -1053,6 +1061,7 @@ def decode_row(row):
     item["earlierDecisionContext"] = bool(item["reviewed"] and (len(values)<41 or values[39]!=values[38] or values[40] is None))
     item["dateFacts"] = json.loads(values[41]) if len(values)>41 and values[41] else {}
     item["sourceFacts"] = json.loads(values[42]) if len(values)>42 and values[42] else {}
+    item["ownerReasons"] = json.loads(values[43]) if len(values)>43 and values[43] else ([item["ownerReason"]] if item.get("ownerReason") else [])
     item["applicationUrl"] = safe_link(item.get("applicationUrl"))
     item["explanation"] = explain_vacancy(item)
     for key in ("reasons", "unknowns"):
@@ -1433,8 +1442,8 @@ def feedback_input(event):
         return result
 
     data = json.loads(body, object_pairs_hook=unique_pairs)
-    if not isinstance(data, dict) or set(data) != {
-            "requestId", "profile", "vacancyId", "context", "decision", "reason"}:
+    fields = {"requestId", "profile", "vacancyId", "context", "decision"}
+    if not isinstance(data, dict) or set(data) not in (fields | {"reason"}, fields | {"reasons"}):
         raise ValueError("Invalid feedback fields")
     try:
         request_id = str(uuid.UUID(data["requestId"], version=4))
@@ -1447,9 +1456,26 @@ def feedback_input(event):
             or context["version"] != "review-v1" or not isinstance(context["hash"], str)
             or len(context["hash"]) != 64 or any(c not in "0123456789abcdef" for c in context["hash"])
             or not isinstance(data["decision"], str) or data["decision"] not in REASONS
-            or (data["reason"] is not None and not isinstance(data["reason"], str))
-            or data["reason"] not in REASONS[data["decision"]]):
+            ):
         raise ValueError("Invalid feedback decision or context")
+    data["_reason_set_input"] = "reasons" in data
+    if "reasons" in data:
+        reasons = data["reasons"]
+        if (not isinstance(reasons, list) or not all(isinstance(x, str) for x in reasons)
+                or len(reasons) != len(set(reasons))):
+            raise ValueError("Invalid reason set")
+        allowed = REASONS[data["decision"]]
+        if (data["decision"] == "INTERESTED" and reasons or
+                data["decision"] == "NOT_INTERESTED" and len(reasons) != 1 or
+                data["decision"] == "NEED_MORE_INFO" and not reasons or
+                any(x not in allowed for x in reasons)):
+            raise ValueError("Invalid reason set")
+        data["reasons"] = [x for x in allowed if x is not None and x in reasons]
+        data["reason"] = data["reasons"][0] if data["reasons"] else None
+    else:
+        if data["reason"] not in REASONS[data["decision"]] or (data["reason"] is not None and not isinstance(data["reason"], str)):
+            raise ValueError("Invalid legacy reason")
+        data["reasons"] = [data["reason"]] if data["reason"] else []
     return data
 
 
@@ -1481,11 +1507,13 @@ def write_feedback(event, client):
             parameter("vacancy", data["vacancyId"]), parameter("context_hash", data["context"]["hash"]),
             parameter("owner", namespace),
             parameter("decision", data["decision"]), parameter("reason", data["reason"])]
+        if data["_reason_set_input"]:
+            parameters.append(parameter("selected_reasons", json.dumps(data["reasons"])))
         if account_enabled:
             parameters += [parameter("issuer", session_context(event)["issuer"]),
                            parameter("subject", owner_subject(event))]
         inserted = client.execute_statement(**connection,
-            sql=INSERT_FEEDBACK_ACCOUNT_SQL if account_enabled else INSERT_FEEDBACK_SQL,
+            sql=(INSERT_FEEDBACK_ACCOUNT_SET_SQL if account_enabled else INSERT_FEEDBACK_SET_SQL) if data["_reason_set_input"] else (INSERT_FEEDBACK_ACCOUNT_SQL if account_enabled else INSERT_FEEDBACK_SQL),
             parameters=parameters)
         found = client.execute_statement(**connection, sql=READ_FEEDBACK_SQL, parameters=[request, parameter("owner", namespace)])
         records = found.get("records", [])
@@ -1493,15 +1521,61 @@ def write_feedback(event, client):
             return response(409, {"error": "The displayed vacancy or profile context changed, or the request is unavailable; reload before a new decision"})
         values = [cell_value(cell) for cell in records[0]]
         expected = [data["vacancyId"], data["profile"], data["context"]["hash"], data["decision"], data["reason"]]
-        if values[1:6] != expected:
+        stored_reasons = json.loads(values[7]) if len(values)>7 and values[7] else ([values[5]] if values[5] else [])
+        if values[1:6] != expected or stored_reasons != data["reasons"]:
             return response(409, {"error": "Request identity was already used for another decision"})
         return response(201 if inserted.get("numberOfRecordsUpdated") == 1 else 200,
-                        {"feedbackId": values[0], "decision": values[4], "reason": values[5],
+                        {"feedbackId": values[0], "decision": values[4], "reason": values[5], "reasons": stored_reasons,
                          "evaluationId": values[6], "reviewed": True, "context": data["context"]})
     except PermissionError:
         return response(403, {"error": "Owner account or profile grant unavailable"})
     except Exception:  # Do not log tokens, SQL, vacancy data or database diagnostics.
         return response(503, {"error": "Decision could not be confirmed; retry the same request"})
+
+
+FEEDBACK_HISTORY_SQL = f"""
+SELECT f.id,f.owner_decision,f.owner_reason,public.review_reason_set(f.owner_reason,f.owner_reasons)::text,
+ to_char(f.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')
+FROM public.review_feedback f WHERE f.vacancy_id=:vacancy AND f.profile_id=:profile
+ AND {feedback_owner_sql('f')}
+ AND f.id<:before ORDER BY f.id DESC LIMIT 21
+"""
+
+
+def read_feedback_history(event, client):
+    if not authorized(event):
+        return response(403, {"error": "Owner access required"})
+    try:
+        query = event.get("queryStringParameters") or {}
+        if set(query) - {"profile", "vacancyId", "before", "history"} or query.get("profile") not in ("alex-de", "alex-at"):
+            raise ValueError()
+        for name in ("vacancyId", "before"):
+            raw = query.get(name, "9223372036854775807")
+            if not isinstance(raw, str) or not re.fullmatch(r"[1-9][0-9]{0,18}", raw):
+                raise ValueError()
+        vacancy = int(query["vacancyId"])
+        before = int(query.get("before", "9223372036854775807"))
+        if not 0 < vacancy <= 9223372036854775807 or not 0 < before <= 9223372036854775807:
+            raise ValueError()
+    except (ValueError, TypeError, KeyError):
+        return response(400, {"error": "Invalid decision history selection"})
+    try:
+        secret = os.environ["DB_READER_SECRET_ARN"]
+        records = client.execute_statement(resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=secret,
+            database="job_agent", sql=FEEDBACK_HISTORY_SQL,
+            parameters=[parameter("vacancy", vacancy), parameter("profile", query["profile"]),
+                        parameter("before", before)] + owner_parameters(
+                            event, client, secret, query["profile"])).get("records", [])
+        items = []
+        for row in records[:20]:
+            value = [cell_value(x) for x in row]
+            items.append({"feedbackId": value[0], "decision": value[1], "reason": value[2],
+                          "reasons": json.loads(value[3]), "recordedAt": value[4]})
+        return response(200, {"items": items, "nextBefore": items[-1]["feedbackId"] if len(records)>20 else None})
+    except PermissionError:
+        return response(403, {"error": "Owner account or profile grant unavailable"})
+    except Exception:
+        return response(503, {"error": "Decision history could not be loaded"})
 
 
 def handler(event, _context):
@@ -1526,6 +1600,8 @@ def handler(event, _context):
         if not authorized(event):
             return response(403, {"error": "Owner access required"})
         return read_source_report(event, boto3.client("rds-data"))
+    if path == "/vacancies" and (event.get("queryStringParameters") or {}).get("history") == "decisions":
+        return read_feedback_history(event, boto3.client("rds-data"))
     if path == "/vacancies":
         return read_page(event, boto3.client("rds-data"))
     if path == "/linkedin":

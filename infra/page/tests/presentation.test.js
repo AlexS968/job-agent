@@ -157,6 +157,7 @@ test("uncertain save retains exact request and does not mark a card reviewed", a
   const section=vm.runInContext('feedbackEditor(item,"alex-de")',context);
   const selects=section.children.filter(c=>c.tag==="label").map(c=>c.children[0]);
   selects[0].value="NEED_MORE_INFO";selects[0].listeners.change();selects[1].value="SALARY_UNKNOWN";
+  section.children.find(c=>c.tag==="fieldset").children.find(c=>c.tag==="label" && c.children[0].value==="SALARY_UNKNOWN").children[0].checked=true;
   const button=section.children.find(c=>c.tag==="button");
   await button.listeners.click();assert.equal(context.item.reviewed,false);
   assert.equal(selects[0].disabled,true);assert.equal(selects[1].disabled,true);
@@ -186,11 +187,12 @@ function editor(context, item, profile = "alex-de") {
 function choose(section, decision="INTERESTED", reason="") {
   const selects=section.children.filter(c=>c.tag==="label").map(c=>c.children[0]);
   selects[0].value=decision; selects[0].listeners.change(); selects[1].value=reason;
+  if (decision==="NEED_MORE_INFO") for (const label of section.children.find(c=>c.tag==="fieldset").children.filter(c=>c.tag==="label")) label.children[0].checked=label.children[0].value===reason;
 }
 const click = section => section.children.find(c=>c.tag==="button").listeners.click();
 const uuid = value => "00000000-0000-4000-8000-" + value.toString(16).padStart(12,"0");
 function success(payload) {
-  return {ok:true,json:async()=>({feedbackId:23,decision:payload.decision,reason:payload.reason,
+  return {ok:true,json:async()=>({feedbackId:23,decision:payload.decision,reason:payload.reason,...(payload.reasons ? {reasons:payload.reasons} : {}),
     context:payload.context,reviewed:true})};
 }
 
@@ -301,7 +303,7 @@ test("409 refreshes context and latest decision before explicit exact-request re
   choose(section); await click(section);
   assert.equal(storage.length, 1); assert.equal(section.children[2].children[0].disabled, true);
   const buttons = section.children.filter(child => child.tag === "button");
-  const refresh = buttons[1], retire = buttons[2];
+  const refresh = buttons.find(b=>b.textContent.startsWith("Refresh current")), retire = buttons.find(b=>b.textContent.startsWith("Retire this"));
   assert.equal(refresh.hidden, false); assert.equal(retire.hidden, true);
   const current = decisionItem({reviewContext:{version:"review-v1",hash:"e".repeat(64)},
     reviewed:true,ownerDecision:"NEED_MORE_INFO",ownerReason:"SALARY_UNKNOWN",feedbackId:9,
@@ -343,7 +345,7 @@ test("uncertain responses cannot unlock retirement and refresh cannot retire a r
   context.crypto = {randomUUID:()=>uuid(++generated)};
   context.fetch = async()=>({ok:false,status:503});
   const section = editor(context,decisionItem());choose(section);await click(section);
-  const buttons = section.children.filter(child=>child.tag==="button");
+  const buttons = section.children.filter(child=>child.tag==="button" && child.textContent!=="Cancel");
   assert.equal(buttons[1].hidden,true); assert.equal(buttons[2].hidden,true);
   context.fetch=async()=>({ok:false,status:409});await click(section);
   context.readRequest=async()=>({ok:true,json:async()=>({profile:"alex-de",items:[decisionItem()],nextOffset:null})});
@@ -362,14 +364,14 @@ test("exact recovery rejects another profile or vacancy without discarding its r
   const context = app(); context.crypto={randomUUID:()=>uuid(1)};
   context.fetch=async()=>({ok:false,status:409});
   const section=editor(context,decisionItem()); choose(section);await click(section);
-  const refresh=section.children.filter(child=>child.tag==="button")[1];
+  const refresh=section.children.filter(child=>child.tag==="button" && child.textContent!=="Cancel")[1];
   for (const page of [{profile:"alex-at",items:[decisionItem()]},
                       {profile:"alex-de",items:[decisionItem({vacancyId:2})]}]) {
     context.readRequest=async()=>({ok:true,json:async()=>page});
     vm.runInContext("readRecovery.read = readRequest",context);
     await refresh.listeners.click();
     assert.match(section.textContent,/context is unavailable/);
-    assert.equal(section.children.filter(child=>child.tag==="button")[2].hidden,true);
+    assert.equal(section.children.filter(child=>child.tag==="button" && child.textContent!=="Cancel")[2].hidden,true);
     assert.equal(vm.runInContext('readPendingDecision(feedbackOwner,"alex-de",1).requestId',context),uuid(1));
   }
 });
@@ -395,7 +397,7 @@ test("two recoveries rerender the displayed card before saving the second refres
     const section = displayed.children[0].children.at(-1);
     choose(section); await click(section);
     assert.equal(storage.length,1);
-    const buttons = section.children.filter(child=>child.tag==="button");
+    const buttons = section.children.filter(child=>child.tag==="button" && child.textContent!=="Cancel");
     context.currentPage = {profile:"alex-de",items:[decisionItem({title,
       reviewContext:{version:"review-v1",hash:hash.repeat(64)}})],nextOffset:null};
     await buttons[1].listeners.click();
@@ -572,7 +574,7 @@ test("a filtered-out pending vacancy recovers by exact identity without sending 
   context.fetch=async(_url,options)=>{sent.push(JSON.parse(options.body));return sent.length===1?{ok:false,status:409}:success(sent.at(-1));};
   const section=card.children.at(-1);await click(section);
   assert.deepEqual(sent[0],pending);
-  const buttons=section.children.filter(child=>child.tag==="button");await buttons[1].listeners.click();buttons[2].listeners.click();
+  const buttons=section.children.filter(child=>child.tag==="button" && child.textContent!=="Cancel");await buttons[1].listeners.click();buttons[2].listeners.click();
   assert.equal(storage.length,0);assert.match(card.textContent,/Pending Germany role/);
   context.crypto={randomUUID:()=>uuid(2)};
   const fresh=card.children.at(-1);choose(fresh);await click(fresh);
@@ -728,4 +730,42 @@ test("unknown source labels remain separate from dictionary skills and prose req
   assert.match(card.textContent,/Temporal/);
   assert.match(card.textContent,/Requirement text: Design reliable workflows/);
   assert.doesNotMatch(card.textContent,/UNRECOGNIZED/);
+});
+
+test('multiple clarification reasons retain a complete immutable retry across reload and explicit cancel',async()=>{
+  const storage=new SessionStore(), sent=[];const first=app(storage);let ids=0;
+  first.crypto={randomUUID:()=>uuid(++ids)};
+  first.fetch=async(_url,options)=>{sent.push(options.body);throw Error('Response lost');};
+  const form=editor(first,decisionItem()); choose(form,'NEED_MORE_INFO');
+  const fieldset=form.children.find(n=>n.tag==='fieldset');
+  assert.match(fieldset.children[0].textContent,/select one or more/);
+  assert.equal(fieldset.children.filter(n=>n.tag==='label').length,5);
+  await click(form);assert.equal(sent.length,0);assert.equal(storage.length,0);
+  const checks=fieldset.children.filter(n=>n.tag==='label').map(n=>n.children[0]);
+  for(const input of checks) input.checked=['OTHER','SALARY_UNKNOWN'].includes(input.value);
+  await click(form);assert.equal(sent.length,1);
+  assert.deepEqual(JSON.parse(sent[0]).reasons,['SALARY_UNKNOWN','OTHER']);
+  assert.equal(JSON.parse(sent[0]).reason,undefined);
+  const second=app(storage);second.fetch=async(_url,options)=>{sent.push(options.body);return success(JSON.parse(options.body));};
+  const restored=editor(second,decisionItem());
+  const selected=restored.children.find(n=>n.tag==='fieldset').children.filter(n=>n.tag==='label'&&n.children[0].checked);
+  assert.equal(selected.length,2);await click(restored);
+  assert.equal(sent[0],sent[1]);assert.equal(storage.length,0);assert.equal(ids,1);
+  assert.match(restored.textContent,/salary unknown; other/);
+  const draft=editor(second,decisionItem());choose(draft,'NEED_MORE_INFO','OTHER');
+  draft.children.find(n=>n.tag==='button'&&n.textContent==='Cancel').listeners.click();
+  assert.equal(sent.length,2);assert.equal(storage.length,0);assert.match(draft.textContent,/No decision was saved/);
+});
+
+test('reason-set validation rejects duplicates and mixed pending forms; history displays the full set',async()=>{
+  const context=app();context.request={requestId:uuid(45),profile:'alex-de',vacancyId:1,context:{version:'review-v1',hash:'a'.repeat(64)},decision:'NEED_MORE_INFO',reasons:['SALARY_UNKNOWN','OTHER']};
+  assert.equal(vm.runInContext('validPendingDecision(request,"alex-de",1)',context),true);
+  context.request.reason='SALARY_UNKNOWN';assert.equal(vm.runInContext('validPendingDecision(request,"alex-de",1)',context),false);
+  delete context.request.reason;context.request.reasons=['OTHER','OTHER'];assert.equal(vm.runInContext('validPendingDecision(request,"alex-de",1)',context),false);
+  const form=editor(context,decisionItem({ownerDecision:'NEED_MORE_INFO',ownerReason:'SALARY_UNKNOWN',ownerReasons:['SALARY_UNKNOWN','OTHER']}));
+  assert.match(form.textContent,/salary unknown; other/);
+  context.readRequest=async url=>{assert.match(url,/history=decisions/);return {ok:true,json:async()=>({items:[{decision:'NEED_MORE_INFO',reasons:['SALARY_UNKNOWN','OTHER'],recordedAt:'2026-12-05T12:00:00Z'}],nextBefore:null})};};
+  vm.runInContext('readRecovery.read=readRequest',context);
+  await form.children.find(n=>n.tag==='button'&&n.textContent==='Decision history').listeners.click();
+  assert.match(form.children.at(-1).textContent,/salary unknown; other/);
 });

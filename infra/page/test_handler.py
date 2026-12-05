@@ -673,6 +673,54 @@ class PageTest(unittest.TestCase):
         return {**event(), "rawPath": "/feedback", "body": json.dumps(values),
                 "requestContext": {**event()["requestContext"], "http": {"method": "POST"}}}
 
+    def test_reason_history_is_scoped_bounded_and_preserves_full_sets(self):
+        query={"profile":"alex-de","vacancyId":"10","history":"decisions"}
+        request={**event(),"queryStringParameters":query}
+        record=[{'longValue':45},{'stringValue':'NEED_MORE_INFO'},{'stringValue':'SALARY_UNKNOWN'},
+                {'stringValue':'["SALARY_UNKNOWN","OTHER"]'},{'stringValue':'2026-12-05T12:00:00Z'}]
+        db=FakeDataApi(records=[record]*21)
+        result=page.read_feedback_history(request,db)
+        self.assertEqual(200,result['statusCode']);body=json.loads(result['body'])
+        self.assertEqual(20,len(body['items']));self.assertEqual(45,body['nextBefore'])
+        self.assertEqual(['SALARY_UNKNOWN','OTHER'],body['items'][0]['reasons'])
+        self.assertEqual(page.FEEDBACK_HISTORY_SQL,db.calls[0]['sql'])
+        self.assertIn(page.feedback_owner_sql('f'),db.calls[0]['sql'])
+        self.assertNotIn('agent_accounts',db.calls[0]['sql'])
+        with patch.dict(os.environ, {'ACCOUNT_FOUNDATION_ENABLED':'false',
+                                     'LEGACY_FEEDBACK_OWNER_SUB':'synthetic-owner'}):
+            db=FakeDataApi(records=[record])
+            self.assertEqual(200,page.read_feedback_history(request,db)['statusCode'])
+            params={p['name']:page.cell_value(p['value']) for p in db.calls[0]['parameters']}
+            self.assertEqual('synthetic-owner',params['owner'])
+            self.assertEqual('synthetic-owner',params['legacy_owner'])
+        self.assertEqual(403,page.read_feedback_history({**request,'requestContext':event(owner=False)['requestContext']},db)['statusCode'])
+        for invalid in ({**query,'vacancyId':True},{**query,'before':'0'},{**query,'profile':'another-profile'}):
+            self.assertEqual(400,page.read_feedback_history({**request,'queryStringParameters':invalid},db)['statusCode'])
+
+    def test_multiple_reason_input_and_legacy_retry_conflict(self):
+        event=self.feedback_event(decision="NEED_MORE_INFO")
+        data=json.loads(event['body']);data.pop('reason');data['reasons']=['OTHER','SALARY_UNKNOWN']
+        event['body']=json.dumps(data)
+        self.assertEqual(['SALARY_UNKNOWN','OTHER'],page.feedback_input(event)['reasons'])
+        for reasons in ([],['OTHER','OTHER'],['TECH_STACK'],[None],"OTHER"):
+            with self.subTest(reasons=reasons):
+                invalid={**event,'body':json.dumps({**data,'reasons':reasons})}
+                self.assertEqual(400,page.write_feedback(invalid,FakeDataApi())['statusCode'])
+        mixed={**event,'body':json.dumps({**data,'reason':'OTHER'})}
+        self.assertEqual(400,page.write_feedback(mixed,FakeDataApi())['statusCode'])
+        class SavedMulti:
+            def execute_statement(self,**kwargs):
+                if 'INSERT INTO' in kwargs['sql']:return {'numberOfRecordsUpdated':0}
+                return {'records':[[{'longValue':3},{'longValue':10},{'stringValue':'alex-de'},
+                 {'stringValue':'a'*64},{'stringValue':'NEED_MORE_INFO'},{'stringValue':'SALARY_UNKNOWN'},
+                 {'isNull':True},{'stringValue':'["SALARY_UNKNOWN","OTHER"]'}]]}
+        with patch.dict(os.environ,{'DB_FEEDBACK_SECRET_ARN':'synthetic'}):
+            self.assertEqual(200,page.write_feedback(event,SavedMulti())['statusCode'])
+            legacy=self.feedback_event(requestId=data['requestId'],decision='NEED_MORE_INFO',reason='SALARY_UNKNOWN')
+            self.assertEqual(409,page.write_feedback(legacy,SavedMulti())['statusCode'])
+            changed={**event,'body':json.dumps({**data,'reasons':['OTHER']})}
+            self.assertEqual(409,page.write_feedback(changed,SavedMulti())['statusCode'])
+
     def test_feedback_auth_and_decision_reason_contract(self):
         db = FakeDataApi()
         denied = self.feedback_event()

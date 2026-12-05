@@ -10,9 +10,11 @@ from botocore.exceptions import ClientError
 
 ROLE = "job_agent_feedback_writer"
 SECRET_NAME = "job-agent-p5a-feedback-writer"
+REASON_FUNCTION_GRANT = ("GRANT EXECUTE ON FUNCTION public.review_reason_set(text,jsonb), "
+                         "public.review_reasons_valid(text,text,jsonb) TO " + ROLE)
 LEGACY_READ_COLUMNS = ("id", "vacancy_id", "profile_id", "evaluation_id", "owner_decision",
                        "owner_reason", "recorded_at")
-DECISION_READ_COLUMNS = ("owner_subject", "context_version", "context_hash")
+DECISION_READ_COLUMNS = ("owner_subject", "context_version", "context_hash", "owner_reasons")
 READ_COLUMNS = LEGACY_READ_COLUMNS + DECISION_READ_COLUMNS
 FINGERPRINT_COLUMNS = ("vacancy_id", "source_item_id", "input_fingerprint", "expires_at")
 WRITER_SELECT = {
@@ -41,7 +43,7 @@ DECISION_SELECT = {
                          "direction_evidence", "parsed_direction", "advertised_direction"),
     "review_feedback": DECISION_READ_COLUMNS,
 }
-DECISION_INSERT = ("owner_subject", "source_item_id", "context_version", "context_hash", "review_context")
+DECISION_INSERT = ("owner_subject", "source_item_id", "context_version", "context_hash", "review_context", "owner_reasons")
 for table, columns in DECISION_SELECT.items():
     WRITER_SELECT[table] = WRITER_SELECT.get(table, ()) + columns
 WRITER_INSERT += DECISION_INSERT
@@ -141,7 +143,7 @@ def upgrade_inputs(sts, clusters, rds, secrets_client, account, cluster, migrato
         raise RuntimeError("Feedback writer secret metadata is unexpected")
     if base.one_text(execute(rds, cluster, migrator, "SELECT current_user::text")) != base.MIGRATOR:
         raise RuntimeError("Grant actor is not the table owner")
-    verify_schema(rds, cluster, migrator, minimum=33 if decisions else 29)
+    verify_schema(rds, cluster, migrator, minimum=45 if decisions else 29)
     state = inspect_writer(rds, cluster, migrator)
     if decisions:
         validate_writer(state, decision_upgrade=True)
@@ -155,6 +157,7 @@ def upgrade_inputs(sts, clusters, rds, secrets_client, account, cluster, migrato
         legacy_feedback = {f"review_feedback.{column}" for column in LEGACY_READ_COLUMNS}
         if present_feedback not in (set(), legacy_feedback, allowed_feedback):
             raise RuntimeError("Reader feedback projection differs from reviewed baseline")
+        execute(rds, cluster, migrator, REASON_FUNCTION_GRANT)
         if not base.DATE_COLUMNS <= set(reader["selectedColumns"]):
             for table, columns in base.DATE_GRANTS.items():
                 execute(rds, cluster, migrator, f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {base.ROLE}")
@@ -223,7 +226,7 @@ def prepare(sts, clusters, rds, secrets_client, account, cluster, admin, migrato
         raise RuntimeError("Unexpected database state")
     if base.one_text(execute(rds, cluster, migrator, "SELECT current_user::text")) != base.MIGRATOR:
         raise RuntimeError("Grant actor is not the table owner")
-    verify_schema(rds, cluster, migrator, minimum=33)
+    verify_schema(rds, cluster, migrator, minimum=45)
     secret_absent(secrets_client)
     existing = base.one_text(execute(rds, cluster, admin,
         f"SELECT rolname::text FROM pg_roles WHERE rolname = '{ROLE}'"))
@@ -259,6 +262,7 @@ def prepare(sts, clusters, rds, secrets_client, account, cluster, admin, migrato
     execute(rds, cluster, migrator,
             f"GRANT INSERT ({', '.join(WRITER_INSERT)}) ON public.review_feedback TO {ROLE}")
     execute(rds, cluster, migrator, f"GRANT USAGE ON SEQUENCE public.review_feedback_id_seq TO {ROLE}")
+    execute(rds, cluster, migrator, REASON_FUNCTION_GRANT)
     validate_writer(inspect_writer(rds, cluster, admin))
     checks = base.one_text(execute(rds, cluster, admin, f"""
         SELECT (has_column_privilege('{ROLE}', 'public.review_feedback', 'request_id', 'INSERT')

@@ -88,15 +88,38 @@ function pendingDecisionKey(owner, selectedProfile, vacancyId) {
   if (!owner) throw Error("Sign in before saving a decision.");
   return pendingDecisionPrefix + encodeURIComponent(owner) + ":" + selectedProfile + ":" + vacancyId;
 }
+function requestReasons(value) {
+  return Object.hasOwn(value, "reasons") ? value.reasons : (value.reason ? [value.reason] : []);
+}
+function canonicalReasons(decision, values) {
+  const allowed = decisionReasons[decision];
+  if (!allowed || !Array.isArray(values) || values.some(x => typeof x !== "string" || !allowed.includes(x))
+      || new Set(values).size !== values.length || (decision === "NEED_MORE_INFO" && !values.length)
+      || (decision === "NOT_INTERESTED" && values.length !== 1)
+      || (decision === "INTERESTED" && values.length)) throw Error("Choose valid reasons.");
+  return allowed.filter(x => values.includes(x));
+}
+function savedReasons(value) {
+  return value.ownerReasons ?? (value.ownerReason ? [value.ownerReason] : []);
+}
+const reasonText = values => values.map(readable).join("; ");
 function validPendingDecision(saved, selectedProfile, vacancyId) {
-  return saved && Object.keys(saved).sort().join(",") === "context,decision,profile,reason,requestId,vacancyId"
+  return saved && ["context,decision,profile,reason,requestId,vacancyId", "context,decision,profile,reasons,requestId,vacancyId"].includes(Object.keys(saved).sort().join(","))
     && typeof saved.requestId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(saved.requestId)
     && ["alex-de", "alex-at"].includes(saved.profile) && saved.profile === selectedProfile
     && Number.isSafeInteger(saved.vacancyId) && saved.vacancyId === vacancyId
     && saved.context && Object.keys(saved.context).sort().join(",") === "hash,version"
     && saved.context.version === "review-v1" && typeof saved.context.hash === "string" && /^[0-9a-f]{64}$/.test(saved.context.hash)
     && Object.hasOwn(decisionReasons, saved.decision)
-    && (saved.decision === "INTERESTED" ? saved.reason === null : decisionReasons[saved.decision].includes(saved.reason));
+    && (Object.hasOwn(saved, "reasons") ? (() => {
+      try { return JSON.stringify(canonicalReasons(saved.decision, saved.reasons)) === JSON.stringify(saved.reasons); }
+      catch { return false; }
+    })() : (saved.decision === "INTERESTED" ? saved.reason === null : decisionReasons[saved.decision].includes(saved.reason)));
+}
+function sealPendingDecision(value) {
+  const sealed = {...value, context:Object.freeze({...value.context})};
+  if (Object.hasOwn(value,"reasons")) sealed.reasons=Object.freeze([...value.reasons]);
+  return Object.freeze(sealed);
 }
 function readPendingDecision(owner, selectedProfile, vacancyId) {
   try {
@@ -105,7 +128,7 @@ function readPendingDecision(owner, selectedProfile, vacancyId) {
     if (raw.length > 1024) throw Error();
     const saved = JSON.parse(raw);
     if (!validPendingDecision(saved, selectedProfile, vacancyId)) throw Error();
-    return saved;
+    return sealPendingDecision(saved);
   } catch { throw Error("Saved pending decision is unavailable. Resolve browser storage before submitting another request."); }
 }
 function retainPendingDecision(owner, request) {
@@ -121,7 +144,7 @@ function retainPendingDecision(owner, request) {
   if (payload.length > 1024) throw Error("Pending decision is too large; no request was sent.");
   try { sessionStorage.setItem(pendingDecisionKey(owner, request.profile, request.vacancyId), payload); }
   catch { throw Error("Pending decision could not be retained. Allow session storage before saving; no request was sent."); }
-  return request;
+  return sealPendingDecision(JSON.parse(payload));
 }
 function clearResolvedDecision(owner, request) {
   const current = readPendingDecision(owner, request.profile, request.vacancyId);
@@ -187,21 +210,48 @@ function renderPendingDecisions(clearCard = true) {
   } catch (error) { panel.hidden = false; message.textContent = error.message; }
 }
 
+function appendFeedbackHistory(section, item, selectedProfile) {
+  const owner = feedbackOwner, epoch = sessionEpoch;
+  const button = document.createElement("button"); button.type = "button"; button.textContent = "Decision history";
+  const history = document.createElement("div"); history.setAttribute("aria-live", "polite");
+  let before;
+  button.addEventListener("click", async () => {
+    if (!epoch || sessionEpoch !== epoch || feedbackOwner !== owner) return;
+    button.disabled = true;
+    try {
+      const query = new URLSearchParams({history:"decisions",profile:selectedProfile,vacancyId:String(item.vacancyId)});
+      if (before) query.set("before",String(before));
+      const response = await readFetch("/vacancies?"+query,{cache:"no-store"});
+      if (!response.ok) throw Error("Decision history could not be loaded.");
+      const data = await response.json();
+      if (sessionEpoch !== epoch || feedbackOwner !== owner) return;
+      if (!before) history.replaceChildren();
+      for (const entry of data.items) history.append(paragraph(
+        new Date(entry.recordedAt).toLocaleString()+" — "+readable(entry.decision)+
+        (requestReasons(entry).length ? " — "+reasonText(requestReasons(entry)) : "")));
+      if (!data.items.length && !before) history.append(paragraph("No decision history recorded."));
+      before = data.nextBefore; button.textContent = before ? "More decision history" : "Reload decision history";
+    } catch (error) { if (feedbackOwner===owner && sessionEpoch===epoch) history.append(paragraph(error.message)); }
+    finally { button.disabled = false; }
+  });
+  section.append(button,history);
+}
+
 function feedbackEditor(item, selectedProfile, replaceCard) {
   const section = document.createElement("section");
   const heading = document.createElement("h3"); heading.textContent = "Your decision";
   const latest = document.createElement("p");
   latest.textContent = item.ownerDecision ?
-    `${readable(item.ownerDecision)}${item.ownerReason ? " — " + readable(item.ownerReason) : ""}` +
+    `${readable(item.ownerDecision)}${savedReasons(item).length ? " — " + reasonText(savedReasons(item)) : ""}` +
       (item.earlierDecisionContext ? " (recorded for an earlier or legacy context)" : "") :
     "No owner decision recorded.";
   section.append(heading, latest);
-  if (!config.feedbackEnabled) return section;
+  if (!config.feedbackEnabled) { appendFeedbackHistory(section,item,selectedProfile); return section; }
   const owner = feedbackOwner, editorEpoch = sessionEpoch;
   let pendingRequest;
   try { pendingRequest = readPendingDecision(owner, selectedProfile, item.vacancyId); }
   catch (error) { section.append(paragraph(error.message)); return section; }
-  if (!item.reviewContext && !pendingRequest) return section;
+  if (!item.reviewContext && !pendingRequest) { appendFeedbackHistory(section,item,selectedProfile); return section; }
   const choice = document.createElement("select");
   const reason = document.createElement("select");
   const button = document.createElement("button"); button.type = "button"; button.textContent = "Save decision";
@@ -212,20 +262,36 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
     const option = document.createElement("option"); option.value = value;
     option.textContent = value ? readable(value) : "Choose a decision"; choice.append(option);
   }
-  function lockSelection(locked) { choice.disabled = locked; reason.disabled = locked; }
+  const reasonGroup = document.createElement("fieldset");
+  let reasonChecks = [];
+  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Cancel";
+  function lockSelection(locked) {
+    choice.disabled = locked; reason.disabled = locked; cancel.disabled = locked;
+    for (const control of reasonChecks) control.disabled = locked;
+  }
   function updateReasons() {
     reason.replaceChildren();
     for (const value of ["", ...(decisionReasons[choice.value] || [])]) {
       const option = document.createElement("option"); option.value = value;
       option.textContent = value ? readable(value) : "Choose a reason"; reason.append(option);
     }
-    reasonLabel.hidden = choice.value === "INTERESTED";
+    reasonLabel.hidden = choice.value === "INTERESTED" || choice.value === "NEED_MORE_INFO";
+    reasonGroup.hidden = choice.value !== "NEED_MORE_INFO";
+    reasonChecks = []; reasonGroup.replaceChildren();
+    const legend = document.createElement("legend"); legend.textContent = "Clarification reasons — select one or more";
+    reasonGroup.append(legend);
+    if (choice.value === "NEED_MORE_INFO") for (const value of decisionReasons.NEED_MORE_INFO) {
+      const label = document.createElement("label"), input = document.createElement("input");
+      input.type = "checkbox"; input.value = value; input.checked = false;
+      label.textContent = readable(value); label.append(input); reasonGroup.append(label); reasonChecks.push(input);
+    }
   }
   choice.addEventListener("change", updateReasons);
 
   updateReasons();
   function restorePending() {
     choice.value = pendingRequest.decision; updateReasons(); reason.value = pendingRequest.reason || "";
+    for (const input of reasonChecks) input.checked = requestReasons(pendingRequest).includes(input.value);
     lockSelection(true); button.textContent = "Retry saved request";
     status.textContent = "An unconfirmed decision is retained in this tab. Resolve it before choosing a replacement.";
   }
@@ -245,7 +311,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
       refreshedItem = await readRecoveryVacancy(owner,selectedProfile,item.vacancyId);
       if (!refreshedItem || !stillPending(rejected)) return;
       latest.textContent = refreshedItem.ownerDecision ?
-        `${readable(refreshedItem.ownerDecision)}${refreshedItem.ownerReason ? " — " + readable(refreshedItem.ownerReason) : ""}` +
+        `${readable(refreshedItem.ownerDecision)}${savedReasons(refreshedItem).length ? " — " + reasonText(savedReasons(refreshedItem)) : ""}` +
           (refreshedItem.earlierDecisionContext ? " (recorded for an earlier or legacy context)" : "") : "No owner decision recorded.";
       retire.hidden = false;
       status.textContent = "Current context and latest saved decision refreshed. Retiring removes only this rejected local retry record. It does not cancel any earlier in-flight request or erase history.";
@@ -275,12 +341,13 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
       // Re-read shared state: another editor may have retained a request since rendering.
       pendingRequest = readPendingDecision(owner, selectedProfile, item.vacancyId);
       if (!pendingRequest) {
-        if (!choice.value || (choice.value !== "INTERESTED" && !reason.value)) {
+        if (!choice.value || (choice.value === "NOT_INTERESTED" && !reason.value) || (choice.value === "NEED_MORE_INFO" && !reasonChecks.some(x => x.checked))) {
           status.textContent = "Choose a decision and its reason."; return;
         }
         pendingRequest = retainPendingDecision(owner, {requestId: crypto.randomUUID(), profile: selectedProfile,
           vacancyId: item.vacancyId, context: {version:item.reviewContext.version,hash:item.reviewContext.hash}, decision: choice.value,
-          reason: choice.value === "INTERESTED" ? null : reason.value});
+          ...(choice.value === "NEED_MORE_INFO" ? {reasons:canonicalReasons(choice.value,reasonChecks.filter(x => x.checked).map(x => x.value))}
+            : {reason:choice.value === "INTERESTED" ? null : reason.value})});
       }
       rejectedRequest = null; refreshedItem = null; refresh.hidden = true; retire.hidden = true;
       restorePending(); status.textContent = "Saving decision…";
@@ -298,7 +365,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
         throw failure;
       }
       const saved = await response.json();
-      if (saved.reviewed !== true || saved.decision !== submitted.decision || saved.reason !== submitted.reason
+      if (saved.reviewed !== true || saved.decision !== submitted.decision || JSON.stringify(requestReasons(saved)) !== JSON.stringify(requestReasons(submitted))
           || saved.context?.hash !== submitted.context.hash || !saved.feedbackId) {
         throw Error("Decision response was not confirmed.");
       }
@@ -310,10 +377,10 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
         return; // A late response must not overwrite a replacement editor/decision.
       }
       item.earlierDecisionContext = submitted.context.hash !== item.reviewContext?.hash;
-      latest.textContent = `${readable(saved.decision)}` + (saved.reason ? ` — ${readable(saved.reason)}` : "")
+      latest.textContent = `${readable(saved.decision)}` + (requestReasons(saved).length ? ` — ${reasonText(requestReasons(saved))}` : "")
         + (item.earlierDecisionContext ? " (recorded for an earlier context)" : "");
       status.textContent = "Decision saved. Earlier decisions remain in history.";
-      item.reviewed = true; item.ownerDecision = saved.decision; item.ownerReason = saved.reason;
+      item.reviewed = true; item.ownerDecision = saved.decision; item.ownerReason = saved.reason; item.ownerReasons = requestReasons(saved);
       item.feedbackId = saved.feedbackId;
       pendingRequest = readPendingDecision(owner, selectedProfile, item.vacancyId);
       if (pendingRequest) restorePending();
@@ -326,7 +393,14 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
       if (!error.permanent) status.textContent += " Retry the saved request; reload restores it after sign-in in this tab.";
     } finally { button.disabled = false; renderPendingDecisions(false); }
   });
-  section.append(choiceLabel, reasonLabel, button, status, refresh, retire);
+  cancel.addEventListener("click", () => {
+    if (readPendingDecision(owner, selectedProfile, item.vacancyId)) {
+      status.textContent = "Resolve the retained request before changing this decision."; return;
+    }
+    choice.value = ""; updateReasons(); status.textContent = "Selection cancelled. No decision was saved.";
+  });
+  section.append(choiceLabel, reasonLabel, reasonGroup, button, cancel, status, refresh, retire);
+  appendFeedbackHistory(section,item,selectedProfile);
   return section;
 }
 const vacancyControls = {
