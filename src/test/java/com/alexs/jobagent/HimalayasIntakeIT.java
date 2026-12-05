@@ -73,6 +73,7 @@ class HimalayasIntakeIT {
     @MockitoBean SearchGateway gateway;
     @MockitoBean SafeHtmlFetcher pages;
     @Autowired EvaluationService evaluation;
+    @Autowired com.alexs.jobagent.vacancy.service.CandidateAssessmentService candidateAssessments;
     @Autowired ProfileFileService profiles;
     @Autowired JdbcTemplate jdbc;
     @Autowired JsonMapper json;
@@ -195,7 +196,60 @@ CREATE TRIGGER synthetic_reject_facts BEFORE INSERT OR UPDATE ON public.source_i
         jdbc.execute("TRUNCATE verified_source_registry, source_verification_decisions, source_verification_attempts, "
                 + "search_pilot_attempts, search_monthly_budget, source_items, vacancies, employers, agent_runs "
                 + "RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE public.telegram_intake_boundary");
+        jdbc.execute("SELECT public.telegram_start_corrected_intake()");
         when(clock.instant()).thenReturn(OBSERVED);
+    }
+
+    @Test
+    void newIntakeEvaluationAndTelegramSelectionPreserveHistoricalBoundary() throws Exception {
+        jdbc.execute("TRUNCATE public.telegram_intake_boundary");
+        var old=job(POSTING_URL,"Java old vacancy","Java backend",List.of("Germany"));
+        respond(page(old),page(),page());assertEquals(1,intake.run().created());
+        long oldId=jdbc.queryForObject("SELECT id FROM vacancies",Long.class);
+        assertFalse(jdbc.queryForObject("SELECT public.telegram_new_arrival(?)",Boolean.class,oldId));
+        assertEquals("rules-v3",evaluation.eventPolicyVersion(oldId));
+        String boundary=jdbc.queryForObject("SELECT public.telegram_start_corrected_intake()::text",String.class);
+        var global=new HashMap<>(job(POSTING_URL+"-new","Java Backend Entwickler (m/w/d)","<p>Remote (Globally)</p><p>Java backend</p>",List.of()));
+        global.put("pubDate",946684800L);
+        var austria=job(POSTING_URL+"-austria","Java Backend Engineer","100% Remote",List.of("Austria"));
+        var unknown=job(POSTING_URL+"-unknown","Software Engineer","Office: Austria. Distributed systems",List.of());
+        var refreshed=job(POSTING_URL,"Java old vacancy updated","100% Remote. Java backend",List.of("Germany"));
+        when(clock.instant()).thenReturn(OBSERVED.plusSeconds(60));
+        respond(page(refreshed,global,austria,unknown),page(),page());
+        assertEquals(3,intake.run().created());
+        long fresh=jdbc.queryForObject("SELECT id FROM vacancies WHERE title='Java Backend Entwickler (m/w/d)'",Long.class);
+        long at=jdbc.queryForObject("SELECT id FROM vacancies WHERE title='Java Backend Engineer'",Long.class);
+        long uncertain=jdbc.queryForObject("SELECT id FROM vacancies WHERE title='Software Engineer'",Long.class);
+        for (String country:List.of("DE","AT")) {
+            var profile=profiles.loadJson(json.writeValueAsString(new SearchProfileDTO("alex-"+country.toLowerCase(),"selection-test",country,
+                    List.of("Java"),List.of("Backend"),List.of(),List.of(),List.of(),true,null)));
+            assertEquals(3,evaluation.evaluate(profile,0,100,RuleEvaluationPolicy.VERSION).created());
+        }
+        assertEquals(0,count("vacancy_evaluations WHERE vacancy_id="+oldId));
+        assertEquals(0,count("vacancy_candidate_assessments WHERE vacancy_id="+oldId));
+        assertEquals(0,candidateAssessments.assessPending().observed());
+        assertFalse(jdbc.queryForObject("SELECT public.telegram_new_arrival(?)",Boolean.class,oldId));
+        assertTrue(jdbc.queryForObject("SELECT public.telegram_new_arrival(?)",Boolean.class,fresh));
+        assertEquals("rules-v3",evaluation.eventPolicyVersion(oldId));
+        assertEquals("rules-himalayas-facts-v1",evaluation.eventPolicyVersion(fresh));
+        for (long id:List.of(fresh,at,uncertain)) {
+            String context=jdbc.queryForObject("SELECT public.telegram_review_card('alex-de','synthetic-owner',9223372036854775807,NULL,?,'ALL')::text",String.class,id);
+            var card=json.readTree(context);
+            assertEquals("CURRENT",card.path("evaluationState").asText());
+            assertEquals("rules-himalayas-facts-v1",card.path("reviewContext").path("policyVersion").asText());
+            assertEquals("review-v1",card.path("reviewContext").path("version").asText());
+            assertEquals(card.path("reviewContext").path("source").asLong(),jdbc.queryForObject("SELECT source_item_id FROM vacancy_evaluation_inputs WHERE vacancy_id=?",Long.class,id));
+        }
+        assertEquals(fresh,jdbc.queryForObject("SELECT (public.telegram_review_card('alex-de','synthetic-owner',9223372036854775807,NULL,NULL,'NORMAL')->>'vacancyId')::bigint",Long.class));
+        assertEquals(at,jdbc.queryForObject("SELECT (public.telegram_review_card('alex-at','synthetic-owner',9223372036854775807,NULL,NULL,'NORMAL')->>'vacancyId')::bigint",Long.class));
+        assertEquals(uncertain,jdbc.queryForObject("SELECT (public.telegram_review_card('alex-de','synthetic-owner',9223372036854775807,NULL,NULL,'ASSESSMENT')->>'vacancyId')::bigint",Long.class));
+        assertEquals(boundary,jdbc.queryForObject("SELECT public.telegram_start_corrected_intake()::text",String.class));
+        assertEquals(0,intake.run().created());
+        assertEquals(4,count("vacancies"));assertEquals(6,count("vacancy_evaluations"));
+        assertFalse(jdbc.queryForObject("SELECT public.telegram_new_arrival(?)",Boolean.class,oldId));
+        var profile=profiles.loadJson(json.writeValueAsString(new SearchProfileDTO("alex-de","selection-test","DE",List.of("Java"),List.of("Backend"),List.of(),List.of(),List.of(),true,null)));
+        assertEquals(0,evaluation.evaluate(profile,0,100,RuleEvaluationPolicy.VERSION).created());
     }
 
     @Test
@@ -237,7 +291,7 @@ CREATE TRIGGER synthetic_reject_facts BEFORE INSERT OR UPDATE ON public.source_i
     }
 
     @Test
-    void failedFilterDoesNotDropSuccessfulPagesOrConfirmWorkEligibility() throws Exception {
+    void failedFilterDoesNotDropSuccessfulPagesOrBroadenCountryPermission() throws Exception {
         var platform = job(POSTING_URL, "Software Engineer", "Develop Java backend services.", List.of("Germany"));
         respond(page(platform), new BoundedSourceHttpTransport.Response(503, new byte[0], Map.of()),
                 page(platform, job("https://example.test/companies/example/jobs/invalid", "Engineer", "Java", List.of())));
@@ -249,13 +303,20 @@ CREATE TRIGGER synthetic_reject_facts BEFORE INSERT OR UPDATE ON public.source_i
             var profile = profiles.loadJson(json.writeValueAsString(new SearchProfileDTO("sample-" + country, "v1", country,
                     List.of("Backend Engineer"), List.of(), List.of(), List.of(), List.of(), false, null)));
             assertEquals(1, evaluation.evaluate(profile, 0, 10, RuleEvaluationPolicy.VERSION).created());
-            var review = evaluation.shortlist(profile, 5, RuleEvaluationPolicy.VERSION).needsReview().getFirst();
-            assertEquals(POSTING_URL, review.originalUrl());
-            assertEquals("RESERVE", review.roleClassification());
-            assertTrue(review.unknowns().contains("WORK_ELIGIBILITY_UNCONFIRMED"));
+            var list = evaluation.shortlist(profile, 5, RuleEvaluationPolicy.VERSION);
+            if ("DE".equals(country)) {
+                var review = list.needsReview().getFirst();
+                assertEquals(POSTING_URL, review.originalUrl());
+                assertEquals("RESERVE", review.roleClassification());
+                assertFalse(review.unknowns().contains("SOURCE_COUNTRY_UNRESOLVED"));
+            } else {
+                assertTrue(list.needsReview().isEmpty());assertTrue(list.suitable().isEmpty());
+                assertEquals(1,count("vacancy_evaluations WHERE decision='EXCLUDED' AND country_eligibility='INCOMPATIBLE'"));
+            }
             assertTrue(evaluation.reportCandidates(profile, RuleEvaluationPolicy.VERSION).isEmpty());
         }
-        assertEquals(2, count("vacancy_evaluations WHERE country_eligibility='UNKNOWN'"));
+        assertEquals(0, count("vacancy_evaluations WHERE country_eligibility='UNKNOWN'"));
+        assertEquals(1, count("vacancy_evaluations WHERE country_eligibility='CONFIRMED'"));
     }
 
     @Test

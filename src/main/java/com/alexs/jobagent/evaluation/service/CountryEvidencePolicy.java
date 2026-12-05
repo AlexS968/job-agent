@@ -11,10 +11,12 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class CountryEvidencePolicy {
     public static final String VERSION = "country-v1";
+    public static final String HIMALAYAS_VERSION = "country-himalayas-facts-v1";
     public static final String LINKEDIN_VERSION = "country-linkedin-v1";
 
     public static String versionFor(String namespace) {
-        return "linkedin".equals(namespace) ? LINKEDIN_VERSION : VERSION;
+        return "himalayas".equals(namespace) ? HIMALAYAS_VERSION
+                : "linkedin".equals(namespace) ? LINKEDIN_VERSION : VERSION;
     }
     private final JsonMapper json;
 
@@ -41,6 +43,16 @@ public class CountryEvidencePolicy {
         }
         if ("linkedin".equals(namespace)) {
             return LinkedInCountryEvidence.assess(vacancy, source, raw, country);
+        }
+        if ("himalayas".equals(namespace) && "himalayas-search-v1".equals(source.inputVersion())) {
+            var geo = new HimalayasEvaluationFacts(json, source.rawPayload()).geography(country);
+            return switch (geo) {
+                case COMPATIBLE -> new CountryEvidence("CONFIRMED", "Source permits work from " + country
+                        + "; personal work authorization not assessed");
+                case INCOMPATIBLE -> new CountryEvidence("INCOMPATIBLE", "Source country restriction excludes " + country
+                        + "; personal work authorization not assessed");
+                case UNKNOWN -> unknown();
+            };
         }
         String location;
         if (namespace.startsWith("greenhouse:") && "greenhouse-board-v1".equals(source.inputVersion())) {

@@ -23,7 +23,12 @@ public class HimalayasFactsExtractor {
 
     public HimalayasFactsExtractor(JsonMapper json) { this.json = json; }
 
-    public String extract(String rawPayload) {
+    public String extract(String rawPayload) { return extract(rawPayload, false); }
+
+    /** Evaluation must not depend on the optional display cache fitting its storage budget. */
+    public String extractEvaluationFacts(String rawPayload) { return extract(rawPayload, true); }
+
+    private String extract(String rawPayload, boolean evaluationOnly) {
         JsonNode raw = json.readTree(rawPayload);
         var facts = new LinkedHashMap<String, Object>();
         facts.put("version", VERSION);
@@ -110,6 +115,13 @@ public class HimalayasFactsExtractor {
         facts.put("conditions", paragraphs.stream().filter(p -> p.toLowerCase(Locale.ROOT).matches(
                 ".*(output-based|paid per task|kundentermine|workation|brutto monatlich|festanstellung).*"))
                 .map(p -> limit(p, 500)).limit(5).toList());
+        if (evaluationOnly) {
+            var evaluation = new LinkedHashMap<String,Object>();
+            for (String key : List.of("salary","contract","locationRestrictions","timezoneRestrictions","arrangement","remoteScope")) {
+                if (facts.containsKey(key)) evaluation.put(key,facts.get(key));
+            }
+            return json.writeValueAsString(evaluation);
+        }
         return HimalayasFactsSize.serialize(facts, json);
     }
 

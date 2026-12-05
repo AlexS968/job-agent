@@ -19,12 +19,14 @@ import tools.jackson.databind.json.JsonMapper;
 public class RuleEvaluationPolicy {
     private static final String LINKEDIN_NAMESPACE = "linkedin";
     public static final String VERSION = "rules-v3";
+    public static final String HIMALAYAS_VERSION = "rules-himalayas-facts-v1";
     public static final String LINKEDIN_VERSION = "rules-linkedin-location-v1";
 
     public static String versionFor(String requested, String namespace) {
         if (LINKEDIN_VERSION.equals(requested) && !LINKEDIN_NAMESPACE.equals(namespace)) {
             throw new IllegalArgumentException("LinkedIn policy requires LinkedIn evidence");
         }
+        if (VERSION.equals(requested) && "himalayas".equals(namespace)) return HIMALAYAS_VERSION;
         return VERSION.equals(requested) && LINKEDIN_NAMESPACE.equals(namespace) ? LINKEDIN_VERSION : requested;
     }
     public static final String LEGACY_VERSION = "rules-v1";
@@ -67,15 +69,38 @@ public class RuleEvaluationPolicy {
                 ? raw.get("evaluationEvidence") : null;
         RoleAssessment role = assessment == null
                 ? assessRole(profile, vacancy.title(), reasons, unknowns, evidence)
-                : assessCandidateRole(profile, vacancy.title(), assessment, reasons, unknowns, evidence);
+                : assessCandidateRole(profile, vacancy.title(), assessment, reasons, unknowns, evidence,
+                        "himalayas".equals(vacancy.sourceNamespace()) ? CandidateAssessmentPolicy.HIMALAYAS_VERSION : CandidateAssessmentPolicy.VERSION);
         String arrangement = arrangement(asserted, raw, evidence);
         if (arrangement == null && LINKEDIN_NAMESPACE.equals(vacancy.sourceNamespace())) {
             arrangement = com.alexs.jobagent.source.service.LinkedInRoleLocation.arrangement(
                     vacancy.location() == null ? source.cardLocation() : vacancy.location());
             if (arrangement != null) evidence.add("source role-location arrangement: " + arrangement);
         }
-        WorkAssessment work = assessWork(profile, asserted, arrangement, reasons, unknowns, evidence);
-        salary(asserted == null ? null : asserted.get("salary"), profile.salaryPreference(), reasons, unknowns);
+        WorkAssessment work;
+        if ("himalayas".equals(vacancy.sourceNamespace()) && "himalayas-search-v1".equals(source.inputVersion())) {
+            var sourceFacts = new HimalayasEvaluationFacts(json, source.rawPayload());
+            String sourceArrangement = field(sourceFacts.facts(), "arrangement");
+            if (sourceArrangement != null) arrangement = sourceArrangement;
+            var geography = sourceFacts.geography(profile.workCountry());
+            evidence.add("source geographic compatibility: " + geography + "; personal authorization not assessed");
+            if (geography == HimalayasEvaluationFacts.Geography.INCOMPATIBLE) {
+                reasons.add("EXPLICIT_COUNTRY_EXCLUSION");
+                work = new WorkAssessment(9, true, false);
+            } else if (geography == HimalayasEvaluationFacts.Geography.COMPATIBLE) {
+                reasons.add("SOURCE_COUNTRY_COMPATIBLE");
+                if (arrangement == null) unknowns.add("REMOTE_POLICY_UNKNOWN");
+                work = new WorkAssessment(REMOTE.equals(arrangement) ? 1 : 9, false, false);
+            } else {
+                unknowns.add("SOURCE_COUNTRY_UNRESOLVED");
+                work = new WorkAssessment(9, false, true);
+            }
+            sourceSalary(sourceFacts.facts().path("salary"), profile.salaryPreference(), reasons, unknowns);
+            if (!sourceFacts.facts().hasNonNull("contract")) unknowns.add("CONTRACT_UNKNOWN");
+        } else {
+            work = assessWork(profile, asserted, arrangement, reasons, unknowns, evidence);
+            salary(asserted == null ? null : asserted.get("salary"), profile.salaryPreference(), reasons, unknowns);
+        }
         boolean arrangementExcluded = arrangement != null
                 && profile.excludedArrangements().contains(arrangement);
         if (arrangementExcluded) {
@@ -89,8 +114,8 @@ public class RuleEvaluationPolicy {
 
     private static RoleAssessment assessCandidateRole(SearchProfileDTO profile, String title,
                                                        CandidateAssessmentDTO assessment, List<String> reasons,
-                                                       List<String> unknowns, List<String> evidence) {
-        evidence.add("candidate policy: " + CandidateAssessmentPolicy.VERSION + ", reason: " + assessment.reason());
+                                                       List<String> unknowns, List<String> evidence, String candidateVersion) {
+        evidence.add("candidate policy: " + candidateVersion + ", reason: " + assessment.reason());
         if (matching(profile.excludedTitleTerms(), title.toLowerCase(Locale.ROOT)) != null) {
             reasons.add("EXPLICIT_TITLE_EXCLUSION");
             return new RoleAssessment(UNMATCHED, true);
@@ -269,6 +294,29 @@ public class RuleEvaluationPolicy {
     private static String field(JsonNode node, String name) {
         JsonNode value = node == null ? null : node.get(name);
         return value != null && value.isTextual() ? value.asText() : null;
+    }
+
+    private static void sourceSalary(JsonNode salary, SearchProfileDTO.SalaryPreferenceDTO preference,
+                                     List<String> reasons, List<String> unknowns) {
+        if (!salary.isObject()) { unknowns.add("SALARY_UNKNOWN"); return; }
+        String period = salary.path("period").asText("").toLowerCase(Locale.ROOT);
+        String normalized = switch (period) {
+            case "annual", "yearly", "year" -> "YEAR";
+            case "monthly", "month" -> "MONTH";
+            case "hourly", "hour" -> "HOUR";
+            default -> "";
+        };
+        if (preference == null || !salary.path("currency").asText().equalsIgnoreCase(preference.currency())
+                || !normalized.equals(preference.period()) || !salary.path("minSalary").isNumber()
+                || !salary.path("maxSalary").isNumber()) {
+            unknowns.add("SALARY_NOT_COMPARABLE"); return;
+        }
+        if (salary.path("minSalary").decimalValue().compareTo(java.math.BigDecimal.valueOf(preference.amount())) >= 0)
+            reasons.add("SALARY_MEETS_SOFT_PREFERENCE");
+        else if (!"AT_LEAST".equals(salary.path("qualifier").asText())
+                && salary.path("maxSalary").decimalValue().compareTo(java.math.BigDecimal.valueOf(preference.amount())) < 0)
+            reasons.add("SALARY_BELOW_SOFT_PREFERENCE");
+        else unknowns.add("SALARY_RANGE_CROSSES_PREFERENCE");
     }
 
     private static void salary(JsonNode node, SearchProfileDTO.SalaryPreferenceDTO preference,

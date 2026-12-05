@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 /** A conservative role-candidate screen, separate from profile fit and work eligibility. */
 @Service
 public class CandidateAssessmentPolicy {
+    public static final String HIMALAYAS_VERSION = "himalayas-java-backend-v1";
     public static final String VERSION = "java-backend-candidate-v3";
     private static final Pattern DIRECT_TITLE = Pattern.compile(
             "(?i)\\b(?:java|spring(?: boot)?)\\b.*\\b(?:engineer|developer|architect)\\b"
@@ -24,6 +25,11 @@ public class CandidateAssessmentPolicy {
             + "|\\b(?:java|spring)\\s+(?:is\\s+)?not\\s+(?:used|required)\\b");
     private static final Pattern OTHER_STACK = Pattern.compile(
             "(?i)\\b(?:python|ruby|php|golang|go|c#|dotnet|\\.net)\\b");
+
+    /** Source-specific correction; legacy candidate policy and stored assessments stay unchanged. */
+    public CandidateAssessmentDTO assessHimalayas(String title, String description) {
+        return assess(title == null ? null : title.replaceAll("(?iu)\\bentwickler(?:in)?\\b", "Developer"), description);
+    }
 
     public CandidateAssessmentDTO assess(String title, String description) {
         if (title == null || title.isBlank() || title.matches("LinkedIn job \\d+")) {

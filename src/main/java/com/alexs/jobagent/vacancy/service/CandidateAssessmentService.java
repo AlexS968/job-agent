@@ -52,7 +52,9 @@ public class CandidateAssessmentService {
         if (vacancy == null) {
             throw new IllegalStateException("Candidate assessment requires the evaluation transaction");
         }
-        return assessObservation(sourceItemId, vacancy.id(), vacancy.title(), vacancy.description());
+        return "himalayas".equals(vacancy.sourceNamespace())
+                ? assessHimalayasObservation(sourceItemId, vacancy.id(), vacancy.title(), vacancy.description())
+                : assessObservation(sourceItemId, vacancy.id(), vacancy.title(), vacancy.description());
     }
 
     /** Records the first-stage assessment alongside the source observation that supplied it. */
@@ -67,6 +69,19 @@ public class CandidateAssessmentService {
         CandidateAssessmentDTO assessed = policy.assess(title, description);
         repository.record(sourceItemId, vacancyId, CandidateAssessmentPolicy.VERSION, assessed);
         return repository.find(sourceItemId, CandidateAssessmentPolicy.VERSION);
+    }
+
+    public CandidateAssessmentDTO assessHimalayasObservation(long sourceItemId, long vacancyId, String title, String description) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Candidate assessment requires an active transaction");
+        }
+        // No retrospective candidate-policy upgrade, including unchanged intake replays.
+        if (!repository.newArrival(vacancyId)) return null;
+        var existing = repository.find(sourceItemId, CandidateAssessmentPolicy.HIMALAYAS_VERSION);
+        if (existing != null) return existing;
+        repository.record(sourceItemId, vacancyId, CandidateAssessmentPolicy.HIMALAYAS_VERSION,
+                policy.assessHimalayas(title, description));
+        return repository.find(sourceItemId, CandidateAssessmentPolicy.HIMALAYAS_VERSION);
     }
 
     private AssessmentOutcome assessOne(long id) {

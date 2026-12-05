@@ -29,6 +29,17 @@ def screen(view="MENU", locale="en"):
 
 
 class BrowsingTest(unittest.TestCase):
+    def test_selection_menu_locales_and_no_counter(self):
+        expected = {"en": ("For review", "Needs assessment"),
+                    "de": ("Zur Prüfung", "Bewertung ausstehend"),
+                    "ru": ("К рассмотрению", "Требуют оценки")}
+        for locale, labels in expected.items():
+            screen = {"view": "MENU", "locale": locale, "profile": "alex-de",
+                      "actions": {key: "c:" + "a" * 32 for key in ("SHOW", "ASSESS")}}
+            rendered = ui.render_screen(screen, "https://example.test")
+            text = [b["text"] for row in rendered["reply_markup"]["inline_keyboard"] for b in row]
+            self.assertEqual(list(labels), text[:2])
+
     def test_worker_archive_imports_without_repository_path_or_sdk(self):
         root=pathlib.Path(__file__).resolve().parents[2]
         terraform=(root/'infra/terraform/telegram.tf').read_text()

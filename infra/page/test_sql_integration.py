@@ -186,6 +186,8 @@ class SqlIntegrationTest(unittest.TestCase):
                      "public.evaluation_profiles RESTART IDENTITY CASCADE;\n"
                      if isolate_vacancies else "")
         return "BEGIN;\n" + isolation + """
+TRUNCATE public.telegram_intake_boundary;
+DO $$ BEGIN PERFORM public.telegram_start_corrected_intake(); END $$;
 DO $$ DECLARE a uuid; BEGIN
  a:=public.bootstrap_owner_account('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner');
  PERFORM public.telegram_issue_link(a,'123','OWNER_CONNECT',456,sha256(convert_to('c1-token','UTF8')));
@@ -245,6 +247,149 @@ BEGIN
 END $$;
 DO $$ BEGIN PERFORM pg_temp.c2_click('SHOW'); END $$;
 """
+
+    def test_telegram_selection_matrix_and_geography(self):
+        # Every variant runs inside a rollback transaction, including source/input changes.
+        cases = [
+            ("", 't|f'),
+            ("UPDATE vacancy_evaluations SET decision='SUITABLE';", 't|f'),
+            ("UPDATE vacancy_evaluations SET decision='EXCLUDED';", 'f|f'),
+            ("UPDATE vacancy_evaluations SET role_classification='UNMATCHED';", 'f|t'),
+            ("DELETE FROM vacancy_evaluations;", 'f|t'),
+            ("UPDATE vacancy_evaluations SET policy_version='rules-v3';", 'f|t'),
+            ("UPDATE vacancy_evaluations SET country_eligibility='UNKNOWN';", 'f|t'),
+            ("UPDATE vacancy_evaluations SET country_eligibility='INCOMPATIBLE';", 'f|f'),
+            ("INSERT INTO vacancy_candidate_assessments(vacancy_id,source_item_id,policy_version,decision,reason) VALUES(88002,88002,'himalayas-java-backend-v1','NOT_CANDIDATE','OTHER_ROLE_TITLE');", 'f|f'),
+            ("UPDATE vacancy_evaluation_inputs SET expires_at=statement_timestamp()-interval '1 second';", 'f|f'),
+        ]
+        for mutation,expected in cases:
+            with self.subTest(mutation=mutation):
+                rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+mutation+"""
+SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'NORMAL') IS NOT NULL,
+ public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ASSESSMENT') IS NOT NULL;
+ROLLBACK;
+""")
+                self.assertEqual([expected],rows)
+        for raw,expected in [
+            ({'description':'Remote (Globally)','locationRestrictions':[]},'t|f'),
+            ({'locationRestrictions':['Germany']},'t|f'),
+            ({'locationRestrictions':['Austria']},'f|f'),
+            ({'locationRestrictions':['United States']},'f|f'),
+            ({'locationRestrictions':['Unknown source label']},'f|t'),
+            ({'description':'Office in Austria','locationRestrictions':[]},'f|t'),
+            ({},'f|t'),
+            ({'description':'Remote (Globally)','locationRestrictions':['Austria']},'f|t'),
+            ({'locationRestrictions':['Germany'],'expiryDate':1},'f|f'),
+            ({'locationRestrictions':['Germany'],'expiryDate':0},'t|f'),
+        ]:
+            literal=json.dumps(raw).replace("'","''")
+            rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+f"""
+UPDATE source_items SET raw_payload='{literal}'::jsonb WHERE id=88002;
+"""+FIXTURE_INPUTS+"""
+-- Matching fixture evaluations use a synthetic revision; unresolved source geography
+-- still prevents admission even if a fixture claims country CONFIRMED.
+SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'NORMAL') IS NOT NULL,
+ public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ASSESSMENT') IS NOT NULL;
+ROLLBACK;
+""")
+            self.assertEqual([expected],rows,raw)
+
+        # Provider dead_page is explicit unavailability; missing retrieval is not.
+        for reason,expected in [('PROVIDER_UNAVAILABLE','f|f'),('MISSING_RESULT','t|f')]:
+            rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+f"""
+UPDATE vacancies SET source_namespace='linkedin' WHERE id=88002;
+UPDATE source_items SET source_namespace='linkedin',input_version='linkedin-alert-v1' WHERE id=88002;
+UPDATE vacancy_evaluations SET policy_version='rules-linkedin-location-v1',country_evidence_policy='country-linkedin-v1' WHERE vacancy_id=88002;
+INSERT INTO linkedin_enrichment_work(vacancy_id,job_id,canonical_url,status,reason)
+ VALUES(88002,'88002','https://www.linkedin.com/jobs/view/88002/','UNAVAILABLE','{reason}');
+"""+FIXTURE_INPUTS+"""
+SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'NORMAL') IS NOT NULL,
+ public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ASSESSMENT') IS NOT NULL;
+ROLLBACK;
+""")
+            self.assertEqual([expected],rows,reason)
+
+    def test_telegram_selection_boundary_and_privileges(self):
+        rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+"""
+TRUNCATE telegram_intake_boundary;
+UPDATE vacancy_evaluations SET policy_version='rules-v3',country_evidence_policy='country-v1';
+CREATE TEMP TABLE historical_context AS SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ALL')->>'contextHash' hash;
+SELECT public.telegram_review_card('alex-de','c1-owner',88002) IS NULL;
+DO $$ BEGIN PERFORM public.telegram_start_corrected_intake(); END $$;
+CREATE TEMP TABLE boundary_before AS SELECT * FROM telegram_intake_boundary;
+SELECT NOT public.telegram_new_arrival(88002);
+SELECT (SELECT hash FROM historical_context)=public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ALL')->>'contextHash';
+-- Old records cannot become new through a changed title, fetch time or refreshed facts.
+UPDATE vacancies SET title='Refetched old vacancy' WHERE id=88002;
+UPDATE source_items SET fetched_at=statement_timestamp()+interval '1 day' WHERE id=88002;
+SELECT NOT public.telegram_new_arrival(88002);
+SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'NORMAL') IS NULL,
+ public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ASSESSMENT') IS NULL,
+ public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ALL') IS NOT NULL;
+DO $$ BEGIN PERFORM public.telegram_start_corrected_intake(); END $$;
+SELECT (SELECT row(b.*)::text FROM boundary_before b)=(SELECT row(b.*)::text FROM telegram_intake_boundary b);
+DO $$ BEGIN
+ BEGIN UPDATE telegram_intake_boundary SET started_at=statement_timestamp();
+  RAISE EXCEPTION 'boundary update accepted';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Corrected intake boundary is immutable' THEN RAISE; END IF; END;
+END $$;
+DO $$ DECLARE r text; BEGIN
+ FOREACH r IN ARRAY ARRAY['job_agent_app','job_agent_page_reader','job_agent_feedback_writer','job_agent_telegram_worker'] LOOP
+  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=r) THEN EXECUTE format('CREATE ROLE %I NOLOGIN',r); END IF;
+ END LOOP;
+END $$;
+SELECT bool_and(NOT has_table_privilege(r,'public.telegram_intake_boundary','INSERT,UPDATE,DELETE,TRUNCATE')),
+ bool_and(NOT has_function_privilege(r,'public.telegram_start_corrected_intake()','EXECUTE'))
+ FROM unnest(ARRAY['job_agent_app','job_agent_page_reader','job_agent_feedback_writer','job_agent_telegram_worker']) r;
+SELECT NOT EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a
+ WHERE p.oid='public.telegram_start_corrected_intake()'::regprocedure AND a.grantee=0);
+ROLLBACK;
+""")
+        self.assertEqual(['t','t','t','t','t|t|t','t','t|t','t'],rows)
+
+    def test_telegram_selection_navigation_recovery_and_history(self):
+        rows=self.sql(self.c2_fixture()+"""
+SELECT pg_temp.c2_click('DETAILS');
+SELECT result->'screen'->'card'->>'vacancyId' FROM c2_state;
+SELECT pg_temp.c2_click('COLLAPSE');
+SELECT pg_temp.c2_click('CHOOSE_NOT_INTERESTED');
+SELECT pg_temp.c2_click('REASON_OTHER');
+SELECT result->'screen'->>'notice',result->'screen'->'card'->>'vacancyId' FROM c2_state;
+SELECT pg_temp.c2_click('DETAILS');
+SELECT result->'screen'->>'notice',result->'screen'->'card'->>'vacancyId' FROM c2_state;
+SELECT pg_temp.c2_click('COLLAPSE');
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->'card'->>'vacancyId' FROM c2_state;
+-- Make the remaining card uncertain and start that explicit list through recovery.
+UPDATE vacancy_evaluations SET country_eligibility='UNKNOWN' WHERE vacancy_id=88001;
+SELECT pg_temp.c2_menu();
+SELECT result->'screen'->>'recovery' IS NULL FROM c2_state;
+SELECT pg_temp.c2_click('ASSESS');
+SELECT result->'screen'->>'filter',result->'screen'->'card'->>'vacancyId' FROM c2_state;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->>'view' FROM c2_state;
+-- Historical decision remains revisable after the boundary moves beyond its vacancy.
+TRUNCATE telegram_intake_boundary;
+DO $$ BEGIN PERFORM public.telegram_start_corrected_intake(); END $$;
+SELECT pg_temp.c2_menu();
+SELECT pg_temp.c2_click('MY_DECISIONS');
+SELECT pg_temp.c2_click('FILTER_NOT_INTERESTED');
+SELECT result->'screen'->'card'->>'vacancyId' FROM c2_state;
+SELECT pg_temp.c2_click('CHOOSE_INTERESTED');
+SELECT pg_temp.c2_click('REASON_NULL');
+SELECT count(*) FROM review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','88002','OK','OK','OK','SAVED|88002','OK','SAVED|88002','OK','OK','88001','OK','t','OK',
+                          'ASSESSMENT|88001','OK','END','OK','OK','OK','88002','OK','OK','2'],rows)
+        rows=self.sql(self.c2_fixture()+"""
+SELECT pg_temp.c2_click('NEXT',false);
+-- No feedback is pending: delayed ordinary delivery must recheck the selected list.
+UPDATE vacancy_evaluations SET decision='EXCLUDED' WHERE vacancy_id=88001;
+SELECT public.telegram_browse_claim(p)->>'outcome' FROM c2_state;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','STALE'],rows)
 
     def test_telegram_c2_decisions_reasons_cancel(self):
         for decision,reason in [('INTERESTED','NULL'),('NOT_INTERESTED','TECH_STACK'),('NEED_MORE_INFO','SALARY_UNKNOWN')]:
@@ -416,7 +561,8 @@ DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_INTERESTED'); PERFORM pg_temp.c2_cl
         values=rows[0].split('|')
         self.assertEqual(['88002','alex-de'],values[1:3])
         self.assertRegex(values[3],r'^[0-9a-f]{64}$')
-        self.assertEqual(['INTERESTED','',''],values[4:])
+        self.assertEqual(['INTERESTED',''],values[4:6])
+        self.assertRegex(values[6],r'^[1-9][0-9]*$')
         website_context=page.review_context_sql('88002').replace(':profile',"'alex-de'").replace(':owner',"'c1-owner'")
         website_insert=page.INSERT_FEEDBACK_SQL
         for key,value in {'request':'gen_random_uuid()::text','vacancy':'88002','profile':"'alex-de'",'owner':"'c1-owner'",
@@ -433,6 +579,16 @@ DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_INTERESTED'); PERFORM pg_temp.c2_cl
     def test_telegram_c2_concurrent_save(self):
         # Never commit the isolated fixture's TRUNCATE. This case adds only owned rows.
         self.assertEqual(['0'],self.sql("SELECT (SELECT count(*) FROM public.vacancies WHERE id IN (88001,88002))+(SELECT count(*) FROM public.source_items WHERE id IN (88001,88002))+(SELECT count(*) FROM public.employers WHERE id=88001);"))
+        boundary_before = self.sql("SELECT row_to_json(b)::text FROM public.telegram_intake_boundary b;")
+        restore = "TRUNCATE public.telegram_intake_boundary;"
+        if boundary_before:
+            b = json.loads(boundary_before[0])
+            restore += "INSERT INTO public.telegram_intake_boundary(started_at,vacancy_ceiling) VALUES ('"+b['started_at']+"',"+str(b['vacancy_ceiling'])+");"
+        self.addCleanup(lambda: self.sql(restore))
+        profiles_before = set(self.sql("SELECT profile_id FROM evaluation_profiles WHERE profile_version='selection-v1';"))
+        created_profiles = [x for x in ('alex-de','alex-at') if x not in profiles_before]
+        if created_profiles:
+            self.addCleanup(lambda: self.sql("DELETE FROM public.evaluation_profiles WHERE profile_version='selection-v1' AND profile_id IN ("+','.join("'"+x+"'" for x in created_profiles)+");"))
         self.addCleanup(lambda: self.sql("""
 DELETE FROM public.telegram_browse_receipts WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
 DELETE FROM public.telegram_browse_actions WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
@@ -445,6 +601,8 @@ DELETE FROM public.telegram_account_links WHERE account_id IN (SELECT id FROM pu
 DELETE FROM public.account_external_identities WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
 DELETE FROM public.account_profile_grants WHERE account_id IN (SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
 DELETE FROM public.agent_accounts WHERE feedback_namespace='c2-race';
+DELETE FROM public.vacancy_evaluations WHERE vacancy_id IN (88001,88002);
+DELETE FROM public.vacancy_evaluation_inputs WHERE vacancy_id IN (88001,88002);
 DELETE FROM public.vacancy_sources WHERE vacancy_id IN (88001,88002);
 DELETE FROM public.vacancies WHERE id IN (88001,88002);
 DELETE FROM public.source_items WHERE id IN (88001,88002);
@@ -579,7 +737,7 @@ INSERT INTO public.source_items(id,source_namespace,source_item_id,listing_names
 INSERT INTO public.vacancy_sources(vacancy_id,source_item_id) SELECT id,id FROM generate_series(88003,88020) id;
 INSERT INTO public.vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
  SELECT id,id,repeat('a',64),'https://himalayas.app/companies/example/jobs/java-engineer-'||id
- FROM generate_series(88001,88020) id;
+ FROM generate_series(88001,88020) id ON CONFLICT(vacancy_id) DO UPDATE SET original_url=EXCLUDED.original_url;
 INSERT INTO public.source_item_facts(source_item_id,facts) SELECT id,/*facts*/ FROM generate_series(88001,88020) id;
 DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader; END IF; END $$;
 """.replace('/*facts*/',literal)
@@ -718,9 +876,21 @@ INSERT INTO public.vacancies(id,employer_id,source_namespace,listing_id,title,lo
  (88002,88001,'himalayas','c1-2','Java Backend 2','Austria',repeat('a',64));
 INSERT INTO public.source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
  fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
- OVERRIDING SYSTEM VALUE VALUES(88001,'himalayas','c1-1','himalayas','c1-1','https://example.test/1',now(),'{}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64)),
- (88002,'himalayas','c1-2','himalayas','c1-2','https://example.test/2',now(),'{}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64));
+ OVERRIDING SYSTEM VALUE VALUES(88001,'himalayas','c1-1','himalayas','c1-1','https://example.test/1',now(),'{"locationRestrictions":["Germany","Austria"]}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64)),
+ (88002,'himalayas','c1-2','himalayas','c1-2','https://example.test/2',now(),'{"locationRestrictions":["Germany","Austria"]}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64));
 INSERT INTO public.vacancy_sources(vacancy_id,source_item_id) VALUES(88001,88001),(88002,88002);
+INSERT INTO public.evaluation_profiles(profile_id,profile_version,criteria_hash)
+ VALUES ('alex-de','selection-v1',repeat('c',64)),('alex-at','selection-v1',repeat('d',64)) ON CONFLICT DO NOTHING;
+INSERT INTO public.vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,
+ profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,
+ original_url,country_eligibility,country_evidence_policy)
+ SELECT v.id,v.id,repeat('a',64),p.profile_id,p.profile_version,p.criteria_hash,
+ 'rules-himalayas-facts-v1','NEEDS_REVIEW',9,'RESERVE','[]','["SALARY_UNKNOWN"]','[]','https://example.test/'||v.id,
+ 'CONFIRMED','country-himalayas-facts-v1'
+ FROM public.vacancies v CROSS JOIN public.evaluation_profiles p WHERE v.id IN (88001,88002);
+INSERT INTO public.vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ SELECT id,id,repeat('a',64),'https://example.test/'||CASE id WHEN 88001 THEN '1' ELSE '2' END
+ FROM public.vacancies WHERE id IN (88001,88002);
 """
 
     def test_telegram_c1_navigation_and_context(self):
