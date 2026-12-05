@@ -330,6 +330,41 @@ def card_body(card, expanded, locale, header):
     return text
 
 
+COUNTER_COPY = {
+    "en": {"reopen": "Open the list again: choose For review or Needs assessment.",
+           "position": "Vacancy {n} of {m}", "undecided": "Without a decision: {k}",
+           "changed": "This vacancy is no longer available in this list. Choose Next.",
+           "end": "No more available vacancies ahead in this list. Earlier vacancies passed without a decision may still remain undecided.",
+           "help": "Positions refer to the list captured when you opened it; numbers may skip. The undecided count includes only captured vacancies currently available in that list. Open a fresh list for new arrivals."},
+    "de": {"reopen": "Liste erneut öffnen: Zur Prüfung oder Bewertung ausstehend wählen.",
+           "position": "Stelle {n} von {m}", "undecided": "Ohne Entscheidung: {k}",
+           "changed": "Diese Stelle ist in dieser Liste nicht mehr verfügbar. Weiter wählen.",
+           "end": "Keine weiteren verfügbaren Stellen vor Ihnen in dieser Liste. Zuvor ohne Entscheidung übersprungene Stellen können noch offen sein.",
+           "help": "Positionen beziehen sich auf die beim Öffnen erfasste Liste; Nummern können springen. Ohne Entscheidung zählt nur darin aktuell verfügbare Stellen. Für neue Eingänge eine neue Liste öffnen."},
+    "ru": {"reopen": "Откройте список заново: выберите «К рассмотрению» или «Требуют оценки».",
+           "position": "Вакансия {n} из {m}", "undecided": "Без решения: {k}",
+           "changed": "Эта вакансия больше недоступна в выбранном списке. Нажмите «Далее».",
+           "end": "Дальше в этом списке нет доступных вакансий. Ранее пройденные без решения вакансии могут оставаться без оценки.",
+           "help": "Номера относятся к списку на момент открытия и могут пропускаться. «Без решения» учитывает только сейчас доступные вакансии этого списка. Для новых поступлений откройте список заново."},
+}
+
+
+def counter_header(screen, locale):
+    value = screen.get("counters")
+    if not value or screen.get("filter") not in ("NORMAL", "ASSESSMENT"):
+        return ""
+    total, undecided, position = value.get("total"), value.get("undecided"), value.get("position")
+    if type(total) is not int or type(undecided) is not int or not 0 <= undecided <= total:
+        raise ValueError("COUNTER_SHAPE")
+    lines = []
+    if position is not None:
+        if type(position) is not int or not 1 <= position <= total:
+            raise ValueError("COUNTER_SHAPE")
+        lines.append(COUNTER_COPY[locale]["position"].format(n=position, m=total))
+    lines.append(COUNTER_COPY[locale]["undecided"].format(k=undecided))
+    return "\n".join(lines)
+
+
 def render_screen(screen, website):
     """Bound every section before escaping; Telegram counts rendered UTF-16 text."""
     c = COPY.get(screen.get("locale"), COPY["en"])
@@ -342,6 +377,11 @@ def render_screen(screen, website):
     header = f"{c['profile']}: {profile}"
     if screen.get('filter') in ('INTERESTED','NEED_MORE_INFO','NOT_INTERESTED'):
         header += f" · {d['MY_DECISIONS']}: {c[screen['filter']]}"
+    counter_locale = screen.get("locale") if screen.get("locale") in COPY else "en"
+    counter_text = counter_header(screen, counter_locale)
+    if counter_text:
+        header += " · " + c["SHOW" if screen["filter"] == "NORMAL" else "ASSESS"]
+        header += "\n" + counter_text
     view, actions = screen["view"], screen["actions"]
     rows = []
 
@@ -396,7 +436,14 @@ def render_screen(screen, website):
                 button(key)
     else:
         text = f"<b>{c['brand']}</b>\n{header}\n"
-        text += c["intro"] if view == "MENU" else c["help"] if view == "HELP" else c.get(view, c["PROFILES"])
+        text += (COUNTER_COPY[counter_locale]["changed"] if view == "UNAVAILABLE" else
+                 COUNTER_COPY[counter_locale]["end"] if view == "END" and screen.get("counters") else
+                 COUNTER_COPY[counter_locale]["reopen"] if view == "MENU" and screen.get("notice") == "REOPEN_LIST" else
+                 c["intro"] if view == "MENU" else c["help"] if view == "HELP" else c.get(view, c["PROFILES"]))
+        if view == "UNAVAILABLE" and screen.get("notice") == "SAVED":
+            text = d["SAVED"] + "\n" + text
+        if view == "HELP":
+            text += "\n" + COUNTER_COPY[counter_locale]["help"]
         if screen.get('recovery'):
             key = 'recoverySaved' if screen['recovery'] == 'SAVED' else screen['recovery']
             text += "\n" + d.get(key, d['SAVE_PENDING'])
@@ -409,7 +456,10 @@ def render_screen(screen, website):
             text += f"\n{d['decision']}: {c.get(summary.get('decision'), unknown)}"
             if summary.get('reason'):
                 text += f"\n{d['reason']}: {esc(reasons.get(summary['reason'], unknown), 60)}"
-        if view == "PROFILES":
+        if view == "UNAVAILABLE":
+            button("NEXT")
+            button("MENU")
+        elif view == "PROFILES":
             for key in ("PROFILE_DE", "PROFILE_AT"):
                 button(key)
             button("MENU")

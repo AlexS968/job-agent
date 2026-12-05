@@ -56,7 +56,7 @@ class SyntheticIngestionIT {
 
     @Test
     void emptyDatabaseMigratesAndStoresSourceAndVacancy() throws Exception {
-        assertEquals(42, count("flyway_schema_history"));
+        assertEquals(43, count("flyway_schema_history"));
         IngestionResultDTO result = service.ingest(fixture());
         assertTrue(result.sourceCreated());
         assertTrue(result.vacancyCreated());

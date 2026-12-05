@@ -40,6 +40,50 @@ class BrowsingTest(unittest.TestCase):
             text = [b["text"] for row in rendered["reply_markup"]["inline_keyboard"] for b in row]
             self.assertEqual(list(labels), text[:2])
 
+    def test_reopen_list_notice_has_working_list_buttons_without_counters(self):
+        for locale in ('en','de','ru'):
+            value=screen('MENU',locale)
+            value.update(notice='REOPEN_LIST',card=None,counters=None,
+                         actions={k:'c:'+'a'*32 for k in ('SHOW','ASSESS')})
+            rendered=ui.render_screen(value,None)
+            self.assertIn(ui.COUNTER_COPY[locale]['reopen'],rendered['text'])
+            self.assertNotIn(ui.COUNTER_COPY[locale]['undecided'].split(':')[0],rendered['text'])
+            buttons=rendered['reply_markup']['inline_keyboard']
+            self.assertEqual([ui.COPY[locale]['SHOW'],ui.COPY[locale]['ASSESS']],
+                             [b['text'] for row in buttons for b in row])
+
+    def test_counter_headers_changed_and_end_in_all_locales(self):
+        expected = {"en": ("Vacancy 4 of 12", "Without a decision: 7"),
+                    "de": ("Stelle 4 von 12", "Ohne Entscheidung: 7"),
+                    "ru": ("Вакансия 4 из 12", "Без решения: 7")}
+        for locale, labels in expected.items():
+            for expanded in (False, True):
+                value = screen("CARD", locale)
+                value.update(filter="NORMAL", expanded=expanded,
+                             counters={"position": 4, "total": 12, "undecided": 7})
+                rendered = ui.render_screen(value, "https://example.test")
+                for label in labels: self.assertIn(label, rendered["text"])
+                self.assertLessEqual(ui.units(html.unescape(re.sub(r'<[^>]*>', '', rendered['text']))), 3500)
+                # Counter metadata cannot enter the card's immutable source context.
+                self.assertEqual("a" * 64, value["card"]["contextHash"])
+            for view in ("UNAVAILABLE", "END"):
+                value = screen(view, locale)
+                value.update(filter="NORMAL", card=None, counters={"position": 4 if view == "UNAVAILABLE" else None, "total": 12, "undecided": 7})
+                rendered = ui.render_screen(value, "https://example.test")
+                self.assertIn(labels[1], rendered["text"])
+                self.assertIn(ui.COUNTER_COPY[locale]["changed" if view == "UNAVAILABLE" else "end"], rendered["text"])
+                if view == "UNAVAILABLE":
+                    value["notice"] = "SAVED"
+                    self.assertTrue(ui.render_screen(value, "https://example.test")["text"].startswith(ui.labels(locale, ui.REASON_COPY[locale])["SAVED"]))
+                    self.assertIn(ui.COPY[locale]["NEXT"], str(rendered["reply_markup"]))
+                else: self.assertNotIn(labels[0], rendered["text"])
+            history = screen("CARD", locale)
+            history.update(filter="INTERESTED", counters={"position": 4, "total": 12, "undecided": 7})
+            self.assertNotIn(labels[0], ui.render_screen(history, "https://example.test")["text"])
+        for bad in ({"position":0,"total":1,"undecided":0}, {"position":1,"total":1,"undecided":2}):
+            with self.assertRaisesRegex(ValueError, "COUNTER_SHAPE"):
+                ui.counter_header({"filter":"NORMAL","counters":bad},"en")
+
     def test_worker_archive_imports_without_repository_path_or_sdk(self):
         root=pathlib.Path(__file__).resolve().parents[2]
         terraform=(root/'infra/terraform/telegram.tf').read_text()
@@ -154,6 +198,7 @@ class BrowsingTest(unittest.TestCase):
         for card in cards:
             for locale in ('en','de','ru'):
                 value=screen('CARD',locale);value['card']=card
+                value.update(filter='ASSESSMENT',counters={'position':9223372036854775807,'total':9223372036854775807,'undecided':9223372036854775807})
                 for expanded in (False,True):
                     value['expanded']=expanded
                     rendered=ui.render_screen(value,None)
