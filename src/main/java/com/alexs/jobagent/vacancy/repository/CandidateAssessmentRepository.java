@@ -19,6 +19,8 @@ public class CandidateAssessmentRepository {
                 JOIN vacancy_sources vs ON vs.source_item_id = si.id
                 JOIN vacancies v ON v.id = vs.vacancy_id
                 WHERE si.source_namespace NOT LIKE 'synthetic-%'
+                  AND si.source_namespace <> 'himalayas'
+                  AND (NOT EXISTS(SELECT FROM public.telegram_intake_boundary) OR public.telegram_new_arrival(v.id))
                   AND si.content_digest IS NOT DISTINCT FROM v.content_digest
                   AND NOT EXISTS (SELECT 1 FROM vacancy_candidate_assessments a
                                   WHERE a.source_item_id = si.id AND a.policy_version = ?)
@@ -43,6 +45,10 @@ public class CandidateAssessmentRepository {
                 (vacancy_id, source_item_id, policy_version, decision, reason)
                 VALUES (?, ?, ?, ?, ?) ON CONFLICT (source_item_id, policy_version) DO NOTHING
                 """, vacancyId, sourceItemId, version, assessment.decision(), assessment.reason()) == 1;
+    }
+
+    public boolean newArrival(long vacancyId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT public.telegram_new_arrival(?)", Boolean.class, vacancyId));
     }
 
     public CandidateAssessmentDTO find(long sourceItemId, String version) {

@@ -126,8 +126,8 @@ LEFT JOIN LATERAL (
   WHERE e.vacancy_id = v.id AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision)
-    AND e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
-    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
+    AND e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND e.criteria_hash = (SELECT criteria_hash FROM evaluation_profiles WHERE profile_id = :profile
       ORDER BY first_seen_at DESC, profile_version DESC LIMIT 1)
     AND e.profile_version = (
@@ -171,12 +171,12 @@ def current_shortlist_ctes(profile_filter, for_source_report=False):
   JOIN vacancies v ON v.id = e.vacancy_id
   JOIN employers em ON em.id = v.employer_id
   JOIN source_items si ON si.id = e.source_item_id
-  WHERE e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+  WHERE e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
         AND (fingerprint.expires_at IS NULL OR fingerprint.expires_at > now()))
-    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND e.country_eligibility = 'CONFIRMED'
     AND e.decision IN ('SUITABLE', 'NEEDS_REVIEW')
     AND e.role_classification IN ('PREFERRED', 'RESERVE')
@@ -226,8 +226,8 @@ FROM (
    SELECT e.id,e.vacancy_revision,e.policy_version,e.country_evidence_policy FROM vacancy_evaluations e
    WHERE e.vacancy_id=v.id AND e.source_item_id=si.id AND e.vacancy_revision=i.input_fingerprint
      AND e.profile_id=:profile AND e.profile_version=cp.profile_version AND e.criteria_hash=cp.criteria_hash
-     AND e.policy_version=CASE WHEN v.source_namespace='linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
-     AND e.country_evidence_policy=CASE WHEN v.source_namespace='linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
+     AND e.policy_version=CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace='linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+     AND e.country_evidence_policy=CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace='linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
    ORDER BY e.evaluated_at DESC,e.id DESC LIMIT 1
  ) e ON TRUE
  LEFT JOIN LATERAL (
@@ -301,8 +301,8 @@ WITH profile AS (
            e.vacancy_revision, e.country_eligibility, e.country_evidence FROM vacancy_evaluations e JOIN profile p
       ON p.profile_version = e.profile_version AND p.criteria_hash = e.criteria_hash
     WHERE e.vacancy_id = v.id AND e.source_item_id = si.id AND e.vacancy_revision = i.input_fingerprint
-      AND e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
-      AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
+      AND e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+      AND e.country_evidence_policy = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     ORDER BY e.evaluated_at DESC, e.id DESC LIMIT 1
   ) e ON TRUE
   LEFT JOIN linkedin_enrichment_work work ON work.vacancy_id = v.id
@@ -467,12 +467,12 @@ WITH active_sources AS (
   JOIN vacancy_evaluations e ON e.vacancy_id = cs.vacancy_id AND e.source_item_id = cs.source_item_id
   JOIN profiles p ON p.profile_id = e.profile_id AND p.profile_version = e.profile_version
                  AND p.criteria_hash = e.criteria_hash
-  WHERE cs.rank = 1 AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+  WHERE cs.rank = 1 AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
         AND (fingerprint.expires_at IS NULL OR fingerprint.expires_at > now()))
-    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
   ORDER BY si.source_namespace, e.vacancy_id, e.profile_id, e.evaluated_at DESC, e.id DESC
 ), rows AS (
   SELECT s.namespace, p.profile_id, p.profile_version,
@@ -548,12 +548,12 @@ WITH active_sources AS (
   JOIN source_items si ON si.id = e.source_item_id
   JOIN active_sources a ON a.namespace = si.source_namespace
   JOIN vacancies v ON v.id = e.vacancy_id
-  WHERE e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+  WHERE e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
         AND (fingerprint.expires_at IS NULL OR fingerprint.expires_at > now()))
-    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
       OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
@@ -597,12 +597,12 @@ WITH active_sources AS (
   JOIN source_items si ON si.id = e.source_item_id
   JOIN active_sources a ON a.namespace = si.source_namespace
   JOIN vacancies v ON v.id = e.vacancy_id
-  WHERE e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+  WHERE e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
         AND (fingerprint.expires_at IS NULL OR fingerprint.expires_at > now()))
-    AND e.country_evidence_policy = CASE WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
+    AND e.country_evidence_policy = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
       OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))

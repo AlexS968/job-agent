@@ -133,7 +133,7 @@ public class HimalayasIntakeService {
         var vacancy = new VacancyDTO(NAMESPACE, posting.postingId(), posting.title(),
                 posting.advertisedLocation(), employer);
         var stored = vacancies.persistObserved(vacancy, sourceId, posting.description(), observedAt, digest);
-        var assessment = candidates.assessObservation(sourceId, stored.vacancyId(), posting.title(),
+        var assessment = candidates.assessHimalayasObservation(sourceId, stored.vacancyId(), posting.title(),
                 posting.description());
         if (stored.change() == VacancyChangeDTO.CREATED) {
             outbox.vacancyDiscovered(stored.vacancyId(), runId);
@@ -142,7 +142,7 @@ public class HimalayasIntakeService {
         }
         facts.store(sourceId, snapshot.rawPayload());
         runs.succeedLive(runId, RunResultDTO.valueOf(stored.change().name()));
-        return new PostingOutcome(stored.change(), "CANDIDATE".equals(assessment.decision()));
+        return new PostingOutcome(stored.change(), assessment != null && "CANDIDATE".equals(assessment.decision()));
     }
 
     private static String failureCode(RuntimeException failure) {

@@ -32,6 +32,12 @@ public class EvaluationRepository {
                 expiresAt == null ? null : java.sql.Timestamp.from(expiresAt));
     }
 
+    /** Historical rows are never reassessed by the corrected intake after activation. */
+    public boolean skipHistorical(long vacancyId, String namespace) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT (EXISTS(SELECT FROM public.telegram_intake_boundary) "
+                + "OR ? = 'himalayas') AND NOT public.telegram_new_arrival(?)", Boolean.class, namespace, vacancyId));
+    }
+
     public void registerProfile(LoadedProfileDTO loaded) {
         jdbc.update("INSERT INTO evaluation_profiles(profile_id, profile_version, criteria_hash) "
                         + "VALUES (?, ?, ?) ON CONFLICT (profile_id, profile_version) DO NOTHING",
@@ -103,12 +109,15 @@ public class EvaluationRepository {
                         + "AND vacancy_revision = ? AND profile_id = ? AND profile_version = ? "
                         + "AND criteria_hash = ? AND policy_version = CASE WHEN ? = 'rules-v3' "
                         + "AND (SELECT source_namespace FROM vacancies WHERE id = vacancy_id) = 'linkedin' "
-                        + "THEN 'rules-linkedin-location-v1' ELSE ? END "
+                        + "THEN 'rules-linkedin-location-v1' WHEN ? = 'rules-v3' "
+                        + "AND (SELECT source_namespace FROM vacancies WHERE id = vacancy_id) = 'himalayas' "
+                        + "THEN 'rules-himalayas-facts-v1' ELSE ? END "
                         + "AND extraction_work_id IS NOT DISTINCT FROM ? AND extraction_basis = ? "
                         + "AND country_evidence_policy = CASE WHEN (SELECT source_namespace FROM vacancies WHERE id = vacancy_id) "
-                        + "= 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END AND country_eligibility = 'CONFIRMED'",
+                        + "= 'linkedin' THEN 'country-linkedin-v1' WHEN (SELECT source_namespace FROM vacancies WHERE id = vacancy_id) "
+                        + "= 'himalayas' THEN 'country-himalayas-facts-v1' ELSE 'country-v1' END AND country_eligibility = 'CONFIRMED'",
                 Integer.class, current.vacancyId(), current.vacancyRevision(), profile.profile().profileId(),
-                profile.profile().version(), profile.criteriaHash(), policyVersion, policyVersion,
+                profile.profile().version(), profile.criteriaHash(), policyVersion, policyVersion, policyVersion,
                 current.extractionWorkId(), current.extractionStatus());
         return count != null && count == 1;
     }

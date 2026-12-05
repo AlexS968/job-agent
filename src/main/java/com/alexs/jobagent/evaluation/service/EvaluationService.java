@@ -156,6 +156,7 @@ public class EvaluationService {
         if (source == null) {
             throw new IllegalStateException("Event vacancy provenance is unavailable");
         }
+        if (evaluations.skipHistorical(vacancyId, vacancy.sourceNamespace())) return new EventEvaluationDTO(true, null);
         if (source.sourceItemId() != sourceItemId
                 || !policy.revision(vacancy, source).equals(revision)) {
             return new EventEvaluationDTO(true, null);
@@ -170,6 +171,9 @@ public class EvaluationService {
     public String eventPolicyVersion(long vacancyId) {
         VacancyReadDTO vacancy = vacancies.read(vacancyId);
         if (vacancy == null) throw new IllegalStateException("Event vacancy is unavailable");
+        // Existing receipt identities remain readable; old events cannot enter the new evaluator.
+        if ("himalayas".equals(vacancy.sourceNamespace()) && evaluations.skipHistorical(vacancyId, vacancy.sourceNamespace()))
+            return RuleEvaluationPolicy.VERSION;
         return RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.VERSION, vacancy.sourceNamespace());
     }
 
@@ -271,6 +275,7 @@ public class EvaluationService {
 
     private boolean evaluateLocked(VacancyReadDTO vacancy, SourceEvidenceDTO source, LoadedProfileDTO profile,
                                    String policyVersion, String revision) {
+        if (evaluations.skipHistorical(vacancy.id(), vacancy.sourceNamespace())) return false;
         policyVersion = RuleEvaluationPolicy.versionFor(policyVersion, vacancy.sourceNamespace());
         long id = vacancy.id();
         recordInput(vacancy, source, revision);
@@ -283,6 +288,7 @@ public class EvaluationService {
             if (ExtractionAwareEvaluationPolicy.VERSION.equals(policyVersion)) {
                 result = extractionPolicy.evaluate(vacancy, source, profile, revision, selected);
             } else if ((RuleEvaluationPolicy.VERSION.equals(policyVersion)
+                    || RuleEvaluationPolicy.HIMALAYAS_VERSION.equals(policyVersion)
                     || RuleEvaluationPolicy.LINKEDIN_VERSION.equals(policyVersion)) && (trustedLiveSource(vacancy.sourceNamespace())
                     || isHimalayas(vacancy, source))) {
                 result = policy.evaluateCandidate(vacancy, source, profile, revision,
@@ -322,7 +328,9 @@ public class EvaluationService {
         if (metadata != null && metadata.expired()) {
             return null;
         }
-        policyVersion = RuleEvaluationPolicy.versionFor(policyVersion, vacancy.sourceNamespace());
+        if (!(isHimalayas(vacancy, source) && evaluations.skipHistorical(id, vacancy.sourceNamespace()))) {
+            policyVersion = RuleEvaluationPolicy.versionFor(policyVersion, vacancy.sourceNamespace());
+        }
         String revision = policy.revision(vacancy, source);
         SelectedExtractionDTO selected = select(policyVersion, id, source.sourceItemId(), revision);
         var result = evaluations.current(id, revision, profile, policyVersion,

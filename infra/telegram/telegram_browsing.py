@@ -11,13 +11,13 @@ from urllib.parse import urlsplit
 # Source descriptions are never translated. These are UI labels, not vacancy facts.
 COPY = {
     "en": {
-        "brand": "Job Agent AI", "intro": "Browse stored vacancies. Advertised location and permission to work there are separate facts.",
-        "SHOW": "Show vacancies", "PROFILES": "Search profile", "MENU": "Menu", "HELP": "Help",
+        "brand": "Job Agent AI", "intro": "New arrivals only. For review uses the selected profile; Needs assessment keeps unresolved cases separate. Source work-country conditions and personal work authorization are separate facts.",
+        "SHOW": "For review", "ASSESS": "Needs assessment", "PROFILES": "Search profile", "MENU": "Menu", "HELP": "Help",
         "website": "Open website", "PROFILE_DE": "Germany", "PROFILE_AT": "Austria",
         "DETAILS": "Details", "COLLAPSE": "Collapse", "NEXT": "Next →", "posting": "Open posting ↗",
-        "help": "Choose a search profile, then Show vacancies. Details expands the same card. Next moves forward. Nothing is marked reviewed by browsing. Old or uncertain screens: send /start again. Choose your interface language below.",
+        "help": "Choose a search profile, then For review or Needs assessment. Details expands the same card. Next moves forward. Nothing is marked reviewed by browsing. Old or uncertain screens: send /start again. Choose your interface language below.",
         "ERROR": "This card cannot be displayed safely. Open the original posting or website, or restart with /start.",
-        "EMPTY": "No stored vacancies currently match this search profile.", "END": "End of this browsing session. Show vacancies starts a fresh list.",
+        "EMPTY": "No new vacancies in this list for the selected profile.", "END": "End of this browsing session. Choose For review or Needs assessment to restart.",
         "profile": "Search profile", "decision": "Saved decision", "none": "No decision", "unknown": "Unknown",
         "location": "Advertised location", "arrangement": "Work arrangement", "salary": "Salary: structured evidence unavailable; inspect the posting.",
         "publication": "Publication evidence", "relative": "Source wording", "observed": "Observed", "stored": "First stored",
@@ -30,13 +30,13 @@ COPY = {
         "AVAILABLE": "Available when observed", "UNAVAILABLE": "Unavailable when observed",
     },
     "de": {
-        "brand": "Job Agent AI", "intro": "Gespeicherte Stellen ansehen. Angegebener Ort und Arbeitserlaubnis sind getrennte Fakten.",
-        "SHOW": "Stellen anzeigen", "PROFILES": "Suchprofil", "MENU": "Menü", "HELP": "Hilfe",
+        "brand": "Job Agent AI", "intro": "Nur neue Eingänge. Zur Prüfung nutzt das Suchprofil; Bewertung ausstehend hält ungeklärte Fälle getrennt. Arbeitsländer laut Quelle und persönliche Arbeitserlaubnis sind getrennte Fakten.",
+        "SHOW": "Zur Prüfung", "ASSESS": "Bewertung ausstehend", "PROFILES": "Suchprofil", "MENU": "Menü", "HELP": "Hilfe",
         "website": "Website öffnen", "PROFILE_DE": "Deutschland", "PROFILE_AT": "Österreich",
         "DETAILS": "Details", "COLLAPSE": "Einklappen", "NEXT": "Weiter →", "posting": "Anzeige öffnen ↗",
-        "help": "Suchprofil wählen, dann Stellen anzeigen. Details erweitert dieselbe Karte. Weiter geht vorwärts. Lesen markiert nichts als geprüft. Alte oder unklare Ansichten: erneut /start senden. Sprache unten wählen.",
+        "help": "Suchprofil wählen, dann Zur Prüfung oder Bewertung ausstehend. Details erweitert dieselbe Karte. Weiter geht vorwärts. Lesen markiert nichts als geprüft. Alte oder unklare Ansichten: erneut /start senden. Sprache unten wählen.",
         "ERROR": "Diese Karte kann nicht sicher angezeigt werden. Originalanzeige oder Website öffnen oder mit /start neu beginnen.",
-        "EMPTY": "Derzeit passen keine gespeicherten Stellen zu diesem Suchprofil.", "END": "Ende dieser Ansicht. Stellen anzeigen startet eine neue Liste.",
+        "EMPTY": "Keine neuen Stellen in dieser Liste für das gewählte Suchprofil.", "END": "Ende dieser Ansicht. Zur Prüfung oder Bewertung ausstehend startet neu.",
         "profile": "Suchprofil", "decision": "Gespeicherte Entscheidung", "none": "Keine Entscheidung", "unknown": "Unbekannt",
         "location": "Angegebener Ort", "arrangement": "Arbeitsmodell", "salary": "Gehalt: strukturierter Beleg fehlt; Anzeige prüfen.",
         "publication": "Veröffentlichungsbeleg", "relative": "Quellenwortlaut", "observed": "Beobachtet", "stored": "Erstmals gespeichert",
@@ -49,13 +49,13 @@ COPY = {
         "AVAILABLE": "Bei Beobachtung verfügbar", "UNAVAILABLE": "Bei Beobachtung nicht verfügbar",
     },
     "ru": {
-        "brand": "Job Agent AI", "intro": "Просмотр сохранённых вакансий. Указанная локация и право работать там — отдельные факты.",
-        "SHOW": "Показать вакансии", "PROFILES": "Профиль поиска", "MENU": "Меню", "HELP": "Помощь",
+        "brand": "Job Agent AI", "intro": "Только новые поступления. «К рассмотрению» — отбор по профилю; «Требуют оценки» — неясное соответствие. Условия страны работы и личное право на работу — разные факты.",
+        "SHOW": "К рассмотрению", "ASSESS": "Требуют оценки", "PROFILES": "Профиль поиска", "MENU": "Меню", "HELP": "Помощь",
         "website": "Открыть сайт", "PROFILE_DE": "Германия", "PROFILE_AT": "Австрия",
         "DETAILS": "Подробнее", "COLLAPSE": "Свернуть", "NEXT": "Далее →", "posting": "Открыть вакансию ↗",
-        "help": "Выберите профиль поиска, затем Показать вакансии. Подробнее разворачивает ту же карточку. Далее — переход вперёд. Просмотр не отмечает вакансию проверенной. Старый или неопределённый экран: отправьте /start снова. Язык интерфейса — ниже.",
+        "help": "Выберите профиль поиска, затем К рассмотрению или Требуют оценки. Подробнее разворачивает ту же карточку. Далее — переход вперёд. Просмотр не отмечает вакансию проверенной. Старый или неопределённый экран: отправьте /start снова. Язык интерфейса — ниже.",
         "ERROR": "Эту карточку нельзя безопасно показать. Откройте исходное объявление или сайт либо начните заново через /start.",
-        "EMPTY": "Сейчас нет сохранённых вакансий для этого профиля поиска.", "END": "Конец текущего просмотра. Показать вакансии начинает новый список.",
+        "EMPTY": "В этом списке пока нет новых вакансий для выбранного профиля.", "END": "Конец просмотра. Выберите К рассмотрению или Требуют оценки для нового просмотра.",
         "profile": "Профиль поиска", "decision": "Сохранённое решение", "none": "Нет решения", "unknown": "Неизвестно",
         "location": "Указанная локация", "arrangement": "Формат работы", "salary": "Зарплата: структурированных данных нет; проверьте объявление.",
         "publication": "Данные о публикации", "relative": "Формулировка источника", "observed": "Наблюдалось", "stored": "Впервые сохранено",
@@ -389,7 +389,7 @@ def render_screen(screen, website):
                 button('REASON_' + (reason or 'NULL'))
             button('CANCEL')
         elif view == 'DECISIONS':
-            for key in ('FILTER_INTERESTED','FILTER_NEED_MORE_INFO','FILTER_NOT_INTERESTED','SHOW','MENU'):
+            for key in ('FILTER_INTERESTED','FILTER_NEED_MORE_INFO','FILTER_NOT_INTERESTED','SHOW','ASSESS','MENU'):
                 button(key)
         else:
             for key in ('RETRY','REFRESH','CANCEL','MENU'):
@@ -419,6 +419,7 @@ def render_screen(screen, website):
             button("MENU")
         else:
             button("SHOW")
+            button("ASSESS")
             button("PROFILES", c["PROFILES"] + ": " + profile + " ▾")
             button("MY_DECISIONS")
             button("HELP")
