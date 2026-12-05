@@ -14,8 +14,8 @@ COPY = {
         "brand": "Job Agent AI", "intro": "New arrivals only. For review uses the selected profile; Needs assessment keeps unresolved cases separate. Source work-country conditions and personal work authorization are separate facts.",
         "SHOW": "For review", "ASSESS": "Needs assessment", "PROFILES": "Search profile", "MENU": "Menu", "HELP": "Help",
         "website": "Open website", "PROFILE_DE": "Germany", "PROFILE_AT": "Austria",
-        "DETAILS": "Details", "COLLAPSE": "Collapse", "NEXT": "Next →", "posting": "Open posting ↗",
-        "help": "Choose a search profile, then For review or Needs assessment. Details expands the same card. Next moves forward. Nothing is marked reviewed by browsing. Old or uncertain screens: send /start again. Choose your interface language below.",
+        "DETAILS": "Details", "COLLAPSE": "Collapse", "NEXT": "Next →", "BACK": "← Back", "posting": "Open posting ↗",
+        "help": "Choose a search profile, then For review or Needs assessment. Details expands the same card. Back returns to visited cards; Next moves forward. Nothing is marked reviewed by browsing. Old or uncertain screens: send /start again. Choose your interface language below.",
         "ERROR": "This card cannot be displayed safely. Open the original posting or website, or restart with /start.",
         "EMPTY": "No new vacancies in this list for the selected profile.", "END": "End of this browsing session. Choose For review or Needs assessment to restart.",
         "profile": "Search profile", "decision": "Saved decision", "none": "No decision", "unknown": "Unknown",
@@ -33,8 +33,8 @@ COPY = {
         "brand": "Job Agent AI", "intro": "Nur neue Eingänge. Zur Prüfung nutzt das Suchprofil; Bewertung ausstehend hält ungeklärte Fälle getrennt. Arbeitsländer laut Quelle und persönliche Arbeitserlaubnis sind getrennte Fakten.",
         "SHOW": "Zur Prüfung", "ASSESS": "Bewertung ausstehend", "PROFILES": "Suchprofil", "MENU": "Menü", "HELP": "Hilfe",
         "website": "Website öffnen", "PROFILE_DE": "Deutschland", "PROFILE_AT": "Österreich",
-        "DETAILS": "Details", "COLLAPSE": "Einklappen", "NEXT": "Weiter →", "posting": "Anzeige öffnen ↗",
-        "help": "Suchprofil wählen, dann Zur Prüfung oder Bewertung ausstehend. Details erweitert dieselbe Karte. Weiter geht vorwärts. Lesen markiert nichts als geprüft. Alte oder unklare Ansichten: erneut /start senden. Sprache unten wählen.",
+        "DETAILS": "Details", "COLLAPSE": "Einklappen", "NEXT": "Weiter →", "BACK": "← Zurück", "posting": "Anzeige öffnen ↗",
+        "help": "Suchprofil wählen, dann Zur Prüfung oder Bewertung ausstehend. Details erweitert dieselbe Karte. Zurück zeigt besuchte Karten; Weiter geht vorwärts. Lesen markiert nichts als geprüft. Alte oder unklare Ansichten: erneut /start senden. Sprache unten wählen.",
         "ERROR": "Diese Karte kann nicht sicher angezeigt werden. Originalanzeige oder Website öffnen oder mit /start neu beginnen.",
         "EMPTY": "Keine neuen Stellen in dieser Liste für das gewählte Suchprofil.", "END": "Ende dieser Ansicht. Zur Prüfung oder Bewertung ausstehend startet neu.",
         "profile": "Suchprofil", "decision": "Gespeicherte Entscheidung", "none": "Keine Entscheidung", "unknown": "Unbekannt",
@@ -52,8 +52,8 @@ COPY = {
         "brand": "Job Agent AI", "intro": "Только новые поступления. «К рассмотрению» — отбор по профилю; «Требуют оценки» — неясное соответствие. Условия страны работы и личное право на работу — разные факты.",
         "SHOW": "К рассмотрению", "ASSESS": "Требуют оценки", "PROFILES": "Профиль поиска", "MENU": "Меню", "HELP": "Помощь",
         "website": "Открыть сайт", "PROFILE_DE": "Германия", "PROFILE_AT": "Австрия",
-        "DETAILS": "Подробнее", "COLLAPSE": "Свернуть", "NEXT": "Далее →", "posting": "Открыть вакансию ↗",
-        "help": "Выберите профиль поиска, затем К рассмотрению или Требуют оценки. Подробнее разворачивает ту же карточку. Далее — переход вперёд. Просмотр не отмечает вакансию проверенной. Старый или неопределённый экран: отправьте /start снова. Язык интерфейса — ниже.",
+        "DETAILS": "Подробнее", "COLLAPSE": "Свернуть", "NEXT": "Далее →", "BACK": "← Назад", "posting": "Открыть вакансию ↗",
+        "help": "Выберите профиль поиска, затем К рассмотрению или Требуют оценки. Подробнее разворачивает ту же карточку. Назад — к просмотренным карточкам, Далее — вперёд. Просмотр не отмечает вакансию проверенной. Старый или неопределённый экран: отправьте /start снова. Язык интерфейса — ниже.",
         "ERROR": "Эту карточку нельзя безопасно показать. Откройте исходное объявление или сайт либо начните заново через /start.",
         "EMPTY": "В этом списке пока нет новых вакансий для выбранного профиля.", "END": "Конец просмотра. Выберите К рассмотрению или Требуют оценки для нового просмотра.",
         "profile": "Профиль поиска", "decision": "Сохранённое решение", "none": "Нет решения", "unknown": "Неизвестно",
@@ -389,6 +389,12 @@ def render_screen(screen, website):
         if key in actions:
             rows.append([{"text": label or LANGUAGES.get(key) or d.get(key) or c[key], "callback_data": actions[key]}])
 
+    def navigation():
+        row = [{"text": c[key], "callback_data": actions[key]}
+               for key in ("BACK", "NEXT") if key in actions]
+        if row:
+            rows.append(row)
+
     if view == "CARD":
         card = screen["card"]
         url = safe_url(card.get("url"))
@@ -403,10 +409,9 @@ def render_screen(screen, website):
                 row.append({'text': d[key], 'callback_data': actions[key]})
         if row:
             rows.append(row)
-        row = [{'text': d[key] if key in d else c[key], 'callback_data': actions[key]}
-               for key in ('CHOOSE_NEED_MORE_INFO', 'NEXT') if key in actions]
-        if row:
-            rows.append(row)
+        button('CHOOSE_NEED_MORE_INFO')
+        navigation()
+        button('MENU')
         if screen.get('notice') in ('SAVED', 'CANCELLED'):
             text = d[screen['notice']] + "\n" + text
     elif view in DECISION_VIEWS:
@@ -457,7 +462,7 @@ def render_screen(screen, website):
             if summary.get('reason'):
                 text += f"\n{d['reason']}: {esc(reasons.get(summary['reason'], unknown), 60)}"
         if view == "UNAVAILABLE":
-            button("NEXT")
+            navigation()
             button("MENU")
         elif view == "PROFILES":
             for key in ("PROFILE_DE", "PROFILE_AT"):
@@ -468,6 +473,8 @@ def render_screen(screen, website):
                 button(key)
             button("MENU")
         else:
+            if view == "END":
+                navigation()
             button("SHOW")
             button("ASSESS")
             button("PROFILES", c["PROFILES"] + ": " + profile + " ▾")

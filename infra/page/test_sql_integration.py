@@ -248,6 +248,182 @@ END $$;
 DO $$ BEGIN PERFORM pg_temp.c2_click('SHOW'); END $$;
 """
 
+    def back_third_card_fixture(self):
+        return """
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(88000,88001,'himalayas','back-third','Java Engineer 3','Germany',repeat('a',64));
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(88000,'himalayas','back-third','himalayas','back-third','https://example.test/3',statement_timestamp(),'{"locationRestrictions":["Germany"]}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(88000,88000);
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url) VALUES(88000,88000,repeat('a',64),'https://example.test/3');
+INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy)
+ SELECT 88000,88000,repeat('a',64),profile_id,profile_version,criteria_hash,'rules-himalayas-facts-v1','NEEDS_REVIEW',9,'RESERVE','[]','[]','[]','https://example.test/3','CONFIRMED','country-himalayas-facts-v1' FROM evaluation_profiles WHERE profile_id='alex-de';
+DO $$ BEGIN PERFORM pg_temp.c2_click('MENU'); PERFORM pg_temp.c2_click('SHOW'); END $$;
+"""
+
+    def test_telegram_back_next_revisits_rejected_members_in_order(self):
+        for total in (2,3):
+            with self.subTest(total=total):
+                setup=self.c2_fixture()+(self.back_third_card_fixture() if total==3 else '')
+                rows=self.sql(setup+"""
+DO $$ BEGIN
+ PERFORM pg_temp.c2_click('CHOOSE_NOT_INTERESTED'); PERFORM pg_temp.c2_click('REASON_OTHER');
+ PERFORM pg_temp.c2_click('NEXT');
+ PERFORM pg_temp.c2_click('CHOOSE_NOT_INTERESTED'); PERFORM pg_temp.c2_click('REASON_OTHER');
+END $$;
+"""+("DO $$ BEGIN PERFORM pg_temp.c2_click('NEXT'); PERFORM pg_temp.c2_click('BACK'); END $$;" if total==3 else '')+"""
+DO $$ BEGIN PERFORM pg_temp.c2_click('BACK'); END $$;
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided',result->'screen'->'actions' ? 'NEXT' FROM c2_state;
+DO $$ BEGIN PERFORM pg_temp.c2_click('DETAILS'); PERFORM pg_temp.c2_click('COLLAPSE'); END $$;
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'actions' ? 'NEXT' FROM c2_state;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'card'->>'decision',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided',result->'screen'->'actions' ? 'NEXT' FROM c2_state;
+DO $$ BEGIN PERFORM pg_temp.c2_click('DETAILS'); PERFORM pg_temp.c2_click('COLLAPSE'); END $$;
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'actions' ? 'NEXT' FROM c2_state;
+"""+("""
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'undecided' FROM c2_state;
+""" if total==3 else '')+"""
+SELECT count(*),(SELECT count(*) FROM telegram_browse_members) FROM review_feedback;
+ROLLBACK;
+""")
+                k=total-2;next_visible='t' if total==3 else 'f'
+                expected=[f'88002|1|{total}|{k}|t','88002|t','OK',f'88001|NOT_INTERESTED|2|{total}|{k}|{next_visible}',f'88001|{next_visible}']
+                if total==3:expected+=['OK','88000|3|1']
+                expected+=[f'2|{total}'];self.assertEqual(expected,rows)
+
+    def test_telegram_back_next_excludes_unvisited_rejected_member(self):
+        for third_available in (True,False):
+            with self.subTest(third_available=third_available):
+                # Another interface records a valid decision for an unvisited member.
+                rows=self.sql(self.c2_fixture()+self.back_third_card_fixture()+"""
+INSERT INTO review_feedback(request_id,vacancy_id,profile_id,owner_decision,owner_reason,
+ evaluation_id,profile_version,vacancy_revision,owner_subject,source_item_id,context_version,context_hash,review_context)
+SELECT gen_random_uuid(),88001,'alex-de','NOT_INTERESTED','OTHER',(c->'reviewContext'->>'evaluation')::bigint,
+ c->'reviewContext'->>'profileVersion',c->'reviewContext'->>'revision',c->'reviewContext'->>'owner',
+ (c->'reviewContext'->>'source')::bigint,'review-v1',c->>'contextHash',c->'reviewContext'
+ FROM public.telegram_review_card('alex-de','c1-owner',88002,NULL,88001,'ALL') c;
+"""+('' if third_available else "UPDATE vacancy_evaluation_inputs SET expires_at=statement_timestamp()-interval '1 second' WHERE vacancy_id=88000;")+"""
+SELECT 'NEXT'=ANY(public.telegram_back_directions(account_id)) FROM telegram_browse_navigation;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->>'view',result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'undecided' FROM c2_state;
+SELECT visited FROM telegram_browse_members WHERE vacancy_id=88001;
+SELECT count(*),min(owner_decision),(SELECT count(*) FROM telegram_browse_members) FROM review_feedback;
+ROLLBACK;
+""")
+                self.assertEqual(['t' if third_available else 'f','OK',
+                                  'CARD|88000|2' if third_available else 'END||1',
+                                  'f','1|NOT_INTERESTED|3'],rows)
+
+    def test_telegram_back_confirmed_visits_decisions_and_boundaries(self):
+        rows=self.sql(self.c2_fixture()+"""
+SELECT count(*) FILTER(WHERE visited),count(*) FROM telegram_browse_members;
+SELECT result->'screen'->'actions' ? 'BACK',result->'screen'->'actions' ? 'NEXT' FROM c2_state;
+SELECT pg_temp.c2_click('CHOOSE_NOT_INTERESTED'); SELECT pg_temp.c2_click('REASON_OTHER');
+SELECT result->'screen'->>'notice',result->'screen'->'counters'->>'undecided' FROM c2_state;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'actions' ? 'BACK',result->'screen'->'actions' ? 'NEXT' FROM c2_state;
+SELECT pg_temp.c2_click('BACK');
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'card'->>'decision',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided',result->'screen'->'actions' ? 'BACK' FROM c2_state;
+SELECT pg_temp.c2_click('DETAILS'); SELECT pg_temp.c2_click('COLLAPSE');
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position' FROM c2_state;
+SELECT count(*),min(owner_decision) FROM review_feedback;
+SELECT count(*) FROM public.telegram_selection('alex-de','c1-owner') WHERE vacancy_id=88002;
+SELECT pg_temp.c2_click('MENU'); SELECT pg_temp.c2_click('SHOW');
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'total',result->'screen'->'actions' ? 'BACK' FROM c2_state;
+SELECT pg_temp.c2_click('MENU'); SELECT pg_temp.c2_click('MY_DECISIONS'); SELECT pg_temp.c2_click('FILTER_NOT_INTERESTED');
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'='null'::jsonb FROM c2_state;
+ROLLBACK;
+""")
+        self.assertEqual(['1|2','f|t','OK','OK','SAVED|1','OK','88001|t|f','OK',
+                          '88002|NOT_INTERESTED|1|2|1|f','OK','OK','88002|1','1|NOT_INTERESTED','0',
+                          'OK','OK','88001|1|f','OK','OK','OK','88002|t'],rows)
+
+    def test_telegram_back_unavailable_authorization_and_reopen(self):
+        for mutation in ("UPDATE vacancy_evaluation_inputs SET expires_at=statement_timestamp()-interval '1 second' WHERE vacancy_id=88002;",
+                         "UPDATE vacancy_evaluations SET decision='EXCLUDED' WHERE vacancy_id=88002;",
+                         "DELETE FROM vacancy_evaluations WHERE vacancy_id=88002; DELETE FROM vacancy_evaluation_inputs WHERE vacancy_id=88002; DELETE FROM vacancy_sources WHERE vacancy_id=88002; DELETE FROM vacancies WHERE id=88002;"):
+            with self.subTest(mutation=mutation):
+                rows=self.sql(self.c2_fixture()+"SELECT pg_temp.c2_click('NEXT');"+mutation+"""
+SELECT pg_temp.c2_click('BACK');
+SELECT result->'screen'->>'view',result->'screen'->'card',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided',result->'screen'->'actions' ? 'NEXT' FROM c2_state;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->'card'->>'vacancyId',(SELECT count(*) FROM review_feedback) FROM c2_state;
+ROLLBACK;
+""")
+                self.assertEqual(['OK','OK','UNAVAILABLE|null|1|2|1|t','OK','88001|0'],rows)
+        rows=self.sql(self.c2_fixture()+"""
+SELECT pg_temp.c2_click('NEXT');
+UPDATE account_profile_grants SET revoked_at=statement_timestamp();
+SELECT pg_temp.c2_click('BACK');
+SELECT list_position,(SELECT count(*) FROM review_feedback) FROM telegram_browse_navigation;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','SILENT','2|0'],rows)
+        rows=self.sql(self.c2_fixture()+"""
+SELECT pg_temp.c2_click('NEXT');
+DO $$ BEGIN PERFORM public.telegram_list_close((SELECT account_id FROM telegram_browse_navigation)); END $$;
+SELECT pg_temp.c2_click('BACK');
+SELECT result->'screen'->>'view',result->'screen'->>'notice',result->'screen'->'counters',result->'screen'->'actions' ? 'SHOW',result->'screen'->'actions' ? 'ASSESS' FROM c2_state;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','OK','MENU|REOPEN_LIST|null|t|t'],rows)
+
+        # A previously offered Next can become exhausted before the click; Back from
+        # that real END returns to the confirmed card, never wraps or loses membership.
+        rows=self.sql(self.c2_fixture()+"""
+UPDATE vacancy_evaluation_inputs SET expires_at=statement_timestamp()-interval '1 second' WHERE vacancy_id=88001;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->>'view',result->'screen'->'actions' ? 'BACK',result->'screen'->'actions' ? 'NEXT' FROM c2_state;
+SELECT pg_temp.c2_click('BACK');
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided',result->'screen'->'actions' ? 'BACK' FROM c2_state;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','END|t|f','OK','88002|1|2|1|f'],rows)
+
+    def test_telegram_back_confirmed_delivery_and_legacy_snapshot(self):
+        rows=self.sql(self.c2_fixture()+"""
+-- Simulate an existing pre-upgrade snapshot: never infer earlier visits from cursor.
+UPDATE telegram_browse_members SET visited=false;
+SELECT pg_temp.c2_click('NEXT',true,false);
+SELECT result->'screen'->'actions' ? 'BACK',(SELECT count(*) FROM telegram_browse_members WHERE visited) FROM c2_state;
+CREATE TEMP TABLE pending_delivery AS SELECT p,result->>'claim' AS claim FROM c2_state;
+SELECT public.telegram_browse_complete(p||jsonb_build_object('claim',claim,'result','AMBIGUOUS','delivered_message_id',NULL))->>'outcome' FROM pending_delivery;
+SELECT count(*) FROM telegram_browse_members WHERE visited;
+-- Existing Start recovery replaces this snapshot; an old completion cannot mark it.
+SELECT pg_temp.c2_menu(); SELECT pg_temp.c2_click('SHOW');
+SELECT public.telegram_browse_complete(p||jsonb_build_object('claim',claim,'result','DELIVERED','delivered_message_id',800))->>'outcome' FROM pending_delivery;
+SELECT string_agg(ordinal::text||':'||visited::text,',' ORDER BY ordinal) FROM telegram_browse_members;
+SELECT pg_temp.c2_click('NEXT'); SELECT pg_temp.c2_click('BACK');
+-- Updated source context is obtained for the same visited member; no frozen content.
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position' FROM c2_state;
+SELECT count(*) FROM review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','f|0','UNCERTAIN','0','OK','OK','STALE','1:true,2:false','OK','OK','88002|1','0'],rows)
+
+    def test_telegram_back_runtime_acl_and_context(self):
+        rows=self.sql(self.c2_fixture()+"""
+SELECT pg_temp.c2_click('NEXT');
+DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_telegram_worker') THEN CREATE ROLE job_agent_telegram_worker; END IF; END $$;
+GRANT EXECUTE ON FUNCTION public.telegram_browse_process(jsonb),public.telegram_browse_claim(jsonb),public.telegram_browse_complete(jsonb) TO job_agent_telegram_worker;
+SELECT has_function_privilege('job_agent_telegram_worker','public.telegram_back_visited(uuid,bigint)','EXECUTE'),has_function_privilege('job_agent_telegram_worker','public.telegram_back_directions(uuid)','EXECUTE');
+GRANT SELECT,UPDATE ON c2_state TO job_agent_telegram_worker;
+UPDATE c2_state SET p=p||jsonb_build_object('update_id',990001,'action',(SELECT 'c:'||replace(id::text,'-','') FROM telegram_browse_actions WHERE action='BACK'));
+SET LOCAL ROLE job_agent_telegram_worker;
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c2_state;
+UPDATE c2_state SET result=public.telegram_browse_claim(p);
+SELECT result->>'outcome',result->'screen'->'card'->>'vacancyId' FROM c2_state;
+SELECT public.telegram_browse_complete(p||jsonb_build_object('claim',result->>'claim','result','DELIVERED','delivered_message_id',800))->>'outcome' FROM c2_state;
+RESET ROLE;
+-- Facts/context changed after Back: Details must not display the old context.
+UPDATE vacancy_evaluation_inputs SET input_fingerprint=repeat('b',64) WHERE vacancy_id=88002;
+SELECT pg_temp.c2_click('DETAILS',false);
+SELECT count(*) FROM review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','f|f','OK','OK|88002','SENT','STALE','0'],rows)
+
     def test_telegram_counters_recovery_replaced_snapshot_requires_reopen(self):
         for complete in ('CANCEL','REASON_NULL'):
             with self.subTest(complete=complete):
@@ -313,13 +489,13 @@ SELECT n.list_id=o.list_id,n.list_position=o.list_position,n.vacancy_id,(SELECT 
  FROM telegram_browse_navigation n CROSS JOIN original_list o;
 SELECT pg_temp.c2_click('NEXT');
 SELECT result->'screen'->>'view',result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position' FROM c2_state;
-SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->'actions' ? 'NEXT' FROM c2_state;
 SELECT result->'screen'->>'view',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'undecided' FROM c2_state;
 SELECT count(*) FROM review_feedback;
 ROLLBACK;
 """)
         self.assertEqual(['OK','STALE','OK','UNAVAILABLE|null|1|2|1','t|t|88002|2',
-                          'OK','CARD|88001|2','OK','END||1','0'],rows)
+                          'OK','CARD|88001|2','f','CARD|2|1','0'],rows)
 
     def test_telegram_counters_membership_and_changes(self):
         rows=self.sql(self.c2_fixture()+"""
@@ -341,7 +517,7 @@ SELECT pg_temp.c2_click('DETAILS');
 SELECT result->'screen'->'counters'->>'undecided' FROM c2_state;
 SELECT pg_temp.c2_click('NEXT');
 SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total' FROM c2_state;
-SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->'actions' ? 'NEXT' FROM c2_state;
 SELECT result->'screen'->>'view',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided' FROM c2_state;
 -- A capture failure must restore the prior session, including all its membership.
 CREATE TEMP TABLE saved_list AS SELECT list_id FROM telegram_browse_navigation;
@@ -354,7 +530,7 @@ END $$;
 SELECT list_id=(SELECT list_id FROM saved_list),list_total,(SELECT count(*) FROM telegram_browse_members) FROM telegram_browse_navigation;
 ROLLBACK;
 """)
-        self.assertEqual(['1|2|2','2|2','OK','OK','88003|1|3','OK','2','OK','88001|3|3','OK','END||3|2','t|3|3'],rows)
+        self.assertEqual(['1|2|2','2|2','OK','OK','88003|1|3','OK','2','OK','88001|3|3','f','CARD|3|3|2','t|3|3'],rows)
         rows=self.sql(self.c2_fixture()+"""
 SELECT pg_temp.c2_click('NEXT',false);
 UPDATE vacancy_evaluations SET decision='EXCLUDED' WHERE vacancy_id=88001;
@@ -548,6 +724,14 @@ DELETE FROM employers WHERE id=88001;
         self.assertEqual(2,advanced['screen']['counters']['total'])
         self.assertEqual(['REPLAY'],self.sql("SELECT public.telegram_browse_process('"+json.dumps(selected)+"'::jsonb)->>'outcome';"))
         self.assertEqual(['2|2|2'],self.sql("SELECT list_position,list_total,(SELECT count(*) FROM telegram_browse_members) FROM telegram_browse_navigation;"))
+        back_a=dict(selected,update_id=991005,callback_id='back_a',action=advanced['screen']['actions']['BACK'])
+        back_b=dict(back_a,update_id=991006,callback_id='back_b')
+        outcomes=race([back_a,back_b]);self.assertEqual(['OK','STALE'],sorted(outcomes))
+        back=finish(back_a if outcomes[0]=='OK' else back_b)
+        self.assertEqual({'position':1,'total':2,'undecided':2},{k:back['screen']['counters'][k] for k in ('position','total','undecided')})
+        self.assertNotIn('BACK',back['screen']['actions'])
+        self.assertEqual(['2|0'],self.sql("SELECT (SELECT count(*) FROM telegram_browse_members WHERE visited),(SELECT count(*) FROM review_feedback);"))
+
 
     def test_telegram_selection_matrix_and_geography(self):
         # Every variant runs inside a rollback transaction, including source/input changes.
@@ -667,7 +851,7 @@ SELECT pg_temp.c2_menu();
 SELECT result->'screen'->>'recovery' IS NULL FROM c2_state;
 SELECT pg_temp.c2_click('ASSESS');
 SELECT result->'screen'->>'filter',result->'screen'->'card'->>'vacancyId' FROM c2_state;
-SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->'actions' ? 'NEXT' FROM c2_state;
 SELECT result->'screen'->>'view' FROM c2_state;
 -- Historical decision remains revisable after the boundary moves beyond its vacancy.
 TRUNCATE telegram_intake_boundary;
@@ -682,7 +866,7 @@ SELECT count(*) FROM review_feedback;
 ROLLBACK;
 """)
         self.assertEqual(['OK','88002','OK','OK','OK','SAVED|88002','OK','SAVED|88002','OK','OK','88001','OK','t','OK',
-                          'ASSESSMENT|88001','OK','END','OK','OK','OK','88002','OK','OK','2'],rows)
+                          'ASSESSMENT|88001','f','CARD','OK','OK','OK','88002','OK','OK','2'],rows)
         rows=self.sql(self.c2_fixture()+"""
 SELECT pg_temp.c2_click('NEXT',false);
 -- No feedback is pending: delayed ordinary delivery must recheck the selected list.
@@ -1220,13 +1404,11 @@ SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
 CREATE TEMP TABLE next_claim AS SELECT public.telegram_browse_claim(p) c FROM c1_callback;
 SELECT c->'screen'->'card'->>'vacancyId' FROM next_claim;
 DO $$ BEGIN PERFORM public.telegram_browse_complete((SELECT p||jsonb_build_object('claim',(SELECT c->>'claim' FROM next_claim),'result','DELIVERED','delivered_message_id',800) FROM c1_callback)); END $$;
-UPDATE c1_callback SET p=p||jsonb_build_object('update_id',90005,'action',(SELECT c->'screen'->'actions'->>'NEXT' FROM next_claim));
-SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;
-SELECT public.telegram_browse_claim(p)->'screen'->>'view' FROM c1_callback;
+SELECT c->'screen'->'actions' ? 'NEXT',c->'screen'->'actions' ? 'BACK' FROM next_claim;
 SELECT count(*) FROM public.review_feedback;
 ROLLBACK;
 """)
-        self.assertEqual(['OK','88002|https://example.test/2|CARD','OK','true|88002','OK','88001','OK','END','0'],rows)
+        self.assertEqual(['OK','88002|https://example.test/2|CARD','OK','true|88002','OK','88001','f|t','0'],rows)
         rows=self.sql(self.c1_sent_menu(isolate_vacancies=True)+"""
 UPDATE c1_callback SET p=jsonb_set(p,'{action}',to_jsonb((SELECT 'c:'||replace(id::text,'-','') FROM public.telegram_browse_actions WHERE action='SHOW')));
 SELECT public.telegram_browse_process(p)->>'outcome' FROM c1_callback;

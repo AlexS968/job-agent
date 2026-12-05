@@ -14,7 +14,7 @@ class DecisionRenderingTest(unittest.TestCase):
     def c2_screen(self,view,locale='en',decision='NOT_INTERESTED'):
         value=screen(view,locale)
         value.update(selectedDecision=decision,filter='NORMAL',notice=None)
-        keys=['CHOOSE_INTERESTED','CHOOSE_NOT_INTERESTED','CHOOSE_NEED_MORE_INFO','MY_DECISIONS',
+        keys=['BACK','CHOOSE_INTERESTED','CHOOSE_NOT_INTERESTED','CHOOSE_NEED_MORE_INFO','MY_DECISIONS',
               'FILTER_INTERESTED','FILTER_NEED_MORE_INFO','FILTER_NOT_INTERESTED','CANCEL','RETRY','RESUME','REFRESH']
         keys+=['REASON_'+(reason or 'NULL') for reason in decisions.REASONS[decision]]
         value['actions'].update({key:'c:'+'b'*32 for key in keys})
@@ -25,7 +25,9 @@ class DecisionRenderingTest(unittest.TestCase):
             value=self.c2_screen('CARD',locale)
             rendered=ui.render_screen(value,'https://example.test')
             rows=rendered['reply_markup']['inline_keyboard']
-            self.assertEqual([1,1,2,2],[len(r) for r in rows])
+            self.assertEqual([1,1,2,1,2,1],[len(r) for r in rows])
+            self.assertEqual([ui.COPY[locale]['BACK'],ui.COPY[locale]['NEXT']], [b['text'] for b in rows[-2]])
+            self.assertEqual(ui.COPY[locale]['MENU'],rows[-1][0]['text'])
             self.assertIn('<a href=',rendered['text'])
             self.assertNotIn('C2',rendered['text'])
             self.assertFalse(rendered['protect_content'])
