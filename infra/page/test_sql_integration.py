@@ -248,6 +248,307 @@ END $$;
 DO $$ BEGIN PERFORM pg_temp.c2_click('SHOW'); END $$;
 """
 
+    def test_telegram_counters_recovery_replaced_snapshot_requires_reopen(self):
+        for complete in ('CANCEL','REASON_NULL'):
+            with self.subTest(complete=complete):
+                rows=self.sql(self.c2_fixture()+"""
+DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_INTERESTED'); END $$;
+CREATE TEMP TABLE original_request AS SELECT request_id FROM telegram_decision_requests;
+DO $$ BEGIN
+ PERFORM pg_temp.c2_menu(); PERFORM pg_temp.c2_click('SHOW');
+ PERFORM pg_temp.c2_menu(); PERFORM pg_temp.c2_click('RESUME');
+END $$;
+SELECT result->'screen'->'counters' IS NULL OR result->'screen'->'counters'='null'::jsonb FROM c2_state;
+"""+f"DO $$ BEGIN PERFORM pg_temp.c2_click('{complete}'); END $$;"+"""
+CREATE TEMP TABLE completed_command AS SELECT p FROM c2_state;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->>'view',result->'screen'->>'notice',
+ result->'screen'->'counters' IS NULL OR result->'screen'->'counters'='null'::jsonb FROM c2_state;
+SELECT result->'screen'->'actions'->>'SHOW' IS NOT NULL,result->'screen'->'actions'->>'ASSESS' IS NOT NULL FROM c2_state;
+SELECT count(*) FROM review_feedback WHERE request_id=(SELECT request_id FROM original_request);
+SELECT public.telegram_browse_process(p)->>'outcome' FROM completed_command;
+SELECT pg_temp.c2_click('SHOW');
+SELECT result->'screen'->>'view',result->'screen'->>'filter',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided' FROM c2_state;
+ROLLBACK;
+""")
+                saved=complete=='REASON_NULL'
+                self.assertEqual(['t','OK','MENU|REOPEN_LIST|t','t|t',str(int(saved)),'REPLAY','OK',
+                                  'CARD|NORMAL|2|'+('1' if saved else '2')],rows)
+
+    def test_telegram_counters_legacy_card_requires_reopen(self):
+        for action,vacancy in [('SHOW','88002'),('ASSESS','88001')]:
+            with self.subTest(action=action):
+                rows=self.sql(self.c2_fixture()+"""
+UPDATE vacancy_evaluations SET country_eligibility='UNKNOWN' WHERE vacancy_id=88001;
+-- The V43 default state on a pre-V43 card has no snapshot, but retains its card/context.
+DO $$ BEGIN PERFORM public.telegram_list_close((SELECT account_id FROM telegram_browse_navigation)); END $$;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->>'view',result->'screen'->>'notice',
+ result->'screen'->'counters' IS NULL OR result->'screen'->'counters'='null'::jsonb FROM c2_state;
+"""+f"SELECT pg_temp.c2_click('{action}');"+"""
+SELECT result->'screen'->>'view',result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total' FROM c2_state;
+ROLLBACK;
+""")
+                self.assertEqual(['OK','MENU|REOPEN_LIST|t','OK','CARD|'+vacancy+'|1|1'],rows)
+
+    def test_telegram_counters_refresh_ineligible_retains_cursor(self):
+        rows=self.sql(self.c2_fixture()+"""
+CREATE TEMP TABLE original_list AS SELECT list_id,list_position FROM telegram_browse_navigation;
+-- A new normalized revision/evaluation keeps admission current but invalidates the displayed context.
+UPDATE vacancies SET title='Java Backend revised context' WHERE id=88002;
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ VALUES(88002,88002,repeat('b',64),'https://example.test/2');
+INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,
+ policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy)
+ SELECT vacancy_id,source_item_id,repeat('b',64),profile_id,profile_version,criteria_hash,
+ policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy
+ FROM vacancy_evaluations WHERE vacancy_id=88002;
+SELECT pg_temp.c2_click('CHOOSE_INTERESTED');
+SELECT result->'screen'->>'view' FROM c2_state;
+UPDATE vacancy_evaluations SET decision='EXCLUDED' WHERE vacancy_id=88002;
+SELECT pg_temp.c2_click('REFRESH');
+SELECT result->'screen'->>'view',result->'screen'->'card',result->'screen'->'counters'->>'position',
+ result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided' FROM c2_state;
+SELECT n.list_id=o.list_id,n.list_position=o.list_position,n.vacancy_id,(SELECT count(*) FROM telegram_browse_members)
+ FROM telegram_browse_navigation n CROSS JOIN original_list o;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->>'view',result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position' FROM c2_state;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->>'view',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'undecided' FROM c2_state;
+SELECT count(*) FROM review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','STALE','OK','UNAVAILABLE|null|1|2|1','t|t|88002|2',
+                          'OK','CARD|88001|2','OK','END||1','0'],rows)
+
+    def test_telegram_counters_membership_and_changes(self):
+        rows=self.sql(self.c2_fixture()+"""
+SELECT result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided' FROM c2_state;
+-- Capture a third entry by opening a fresh list; keep an original-ordinal gap.
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(88003,88001,'himalayas','counter-new','New Java Engineer','Germany',repeat('a',64));
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE VALUES(88003,'himalayas','counter-new','himalayas','counter-new','https://example.test/3',now(),'{"locationRestrictions":["Germany"]}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(88003,88003);
+INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy)
+ SELECT 88003,88003,repeat('a',64),profile_id,profile_version,criteria_hash,'rules-himalayas-facts-v1','NEEDS_REVIEW',9,'RESERVE','[]','[]','[]','https://example.test/3','CONFIRMED','country-himalayas-facts-v1' FROM evaluation_profiles WHERE profile_id='alex-de';
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url) VALUES(88003,88003,repeat('a',64),'https://example.test/3');
+SELECT list_total,(SELECT count(*) FROM telegram_browse_members) FROM telegram_browse_navigation;
+SELECT pg_temp.c2_menu(); SELECT pg_temp.c2_click('SHOW');
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total' FROM c2_state;
+UPDATE vacancy_evaluation_inputs SET expires_at=statement_timestamp()-interval '1 second' WHERE vacancy_id=88002;
+SELECT pg_temp.c2_click('DETAILS');
+SELECT result->'screen'->'counters'->>'undecided' FROM c2_state;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->'card'->>'vacancyId',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total' FROM c2_state;
+SELECT pg_temp.c2_click('NEXT');
+SELECT result->'screen'->>'view',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided' FROM c2_state;
+-- A capture failure must restore the prior session, including all its membership.
+CREATE TEMP TABLE saved_list AS SELECT list_id FROM telegram_browse_navigation;
+CREATE FUNCTION pg_temp.reject_member() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE SQLSTATE 'P1234'; END $$;
+CREATE TRIGGER reject_member BEFORE INSERT ON telegram_browse_members FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_member();
+DO $$ BEGIN
+ BEGIN PERFORM public.telegram_list_open((SELECT account_id FROM telegram_browse_navigation),'alex-de','c1-owner','NORMAL');
+ RAISE EXCEPTION 'expected capture failure'; EXCEPTION WHEN SQLSTATE 'P1234' THEN NULL; END;
+END $$;
+SELECT list_id=(SELECT list_id FROM saved_list),list_total,(SELECT count(*) FROM telegram_browse_members) FROM telegram_browse_navigation;
+ROLLBACK;
+""")
+        self.assertEqual(['1|2|2','2|2','OK','OK','88003|1|3','OK','2','OK','88001|3|3','OK','END||3|2','t|3|3'],rows)
+        rows=self.sql(self.c2_fixture()+"""
+SELECT pg_temp.c2_click('NEXT',false);
+UPDATE vacancy_evaluations SET decision='EXCLUDED' WHERE vacancy_id=88001;
+SELECT c->>'outcome',c->'screen'->>'view',c->'screen'->'counters'->>'position',c->'screen'->'counters'->>'total',c->'screen'->'counters'->>'undecided',c->'screen'->'card' FROM c2_state CROSS JOIN LATERAL public.telegram_browse_claim(p) c;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','OK|UNAVAILABLE|2|2|1|null'],rows)
+
+        # ID-only membership is not bounded by the card/page sizes or a hidden list cap.
+        rows=self.sql(self.c2_fixture()+"""
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT id,88001,'himalayas','bulk-'||id,'Java Engineer','Germany',repeat('a',64)
+ FROM generate_series(89000,89999) id;
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT id,'himalayas','bulk-'||id,'himalayas','bulk-'||id,'https://example.test/'||id,statement_timestamp(),'{"locationRestrictions":["Germany"]}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64) FROM generate_series(89000,89999) id;
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) SELECT id,id FROM generate_series(89000,89999) id;
+SELECT pg_temp.c2_menu(); SELECT pg_temp.c2_click('ASSESS');
+SELECT list_total,public.telegram_list_counters(account_id)->>'undecided',(SELECT count(*) FROM telegram_browse_members) FROM telegram_browse_navigation;
+SELECT octet_length(result::text)<32000,result->'screen'->>'view' FROM c2_state;
+-- A fresh list starts a new snapshot, rather than retaining the other mode's members.
+SELECT pg_temp.c2_menu(); SELECT pg_temp.c2_click('SHOW');
+SELECT list_total,(SELECT count(*) FROM telegram_browse_members) FROM telegram_browse_navigation;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','OK','1000|1000|1000','t|CARD','OK','OK','2|2'],rows)
+
+        rows=self.sql(self.c2_fixture()+"""
+DO $$ BEGIN PERFORM pg_temp.c2_click('NEXT',false); END $$;
+UPDATE vacancy_evaluations SET decision='EXCLUDED' WHERE vacancy_id=88001;
+CREATE TEMP TABLE unavailable AS SELECT public.telegram_browse_claim(p) c FROM c2_state;
+SELECT c->'screen'->>'view',c->'screen'->'counters'->>'position' FROM unavailable;
+DO $$ BEGIN PERFORM public.telegram_browse_complete((SELECT p||jsonb_build_object('claim',(SELECT c->>'claim' FROM unavailable),'result','PROVEN_NOT_DELIVERED','delivered_message_id',NULL) FROM c2_state)); END $$;
+UPDATE vacancy_evaluations SET decision='NEEDS_REVIEW' WHERE vacancy_id=88001;
+SELECT c->'screen'->>'view',c->'screen'->'card'->>'vacancyId',c->'screen'->'counters'->>'position',c->'screen'->'counters'->>'undecided'
+ FROM c2_state CROSS JOIN LATERAL public.telegram_browse_claim(p) c;
+ROLLBACK;
+""")
+        self.assertEqual(['UNAVAILABLE|2','CARD|88001|2|2'],rows)
+
+    def test_telegram_counters_decisions_retry_and_isolation(self):
+        for decision,reason in [('INTERESTED','NULL'),('NOT_INTERESTED','OTHER'),('NEED_MORE_INFO','SALARY_UNKNOWN')]:
+            with self.subTest(decision=decision):
+                rows=self.sql(self.c2_fixture()+f"""
+SELECT pg_temp.c2_click('CHOOSE_{decision}'); SELECT pg_temp.c2_click('REASON_{reason}');
+SELECT result->'screen'->>'notice',result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'total',result->'screen'->'counters'->>'undecided' FROM c2_state;
+SELECT pg_temp.c2_click('DETAILS');
+SELECT pg_temp.c2_click('CHOOSE_INTERESTED'); SELECT pg_temp.c2_click('REASON_NULL');
+SELECT result->'screen'->'counters'->>'position',result->'screen'->'counters'->>'undecided' FROM c2_state;
+SELECT count(*) FROM review_feedback;
+SELECT public.telegram_browse_process(p)->>'outcome' FROM c2_state;
+SELECT pg_temp.c2_menu(); SELECT pg_temp.c2_click('MY_DECISIONS'); SELECT pg_temp.c2_click('FILTER_INTERESTED');
+SELECT result->'screen'->'counters' IS NULL OR result->'screen'->'counters'='null'::jsonb FROM c2_state;
+SELECT count(*) FROM telegram_browse_members;
+ROLLBACK;
+""")
+                self.assertEqual(['OK','OK','SAVED|1|2|1','OK','OK','OK','1|1','2','REPLAY','OK','OK','OK','t','0'],rows)
+        rows=self.sql(self.c2_fixture()+"""
+SELECT pg_temp.c2_click('CHOOSE_INTERESTED');
+SELECT pg_temp.c2_click('REASON_NULL',false);
+UPDATE vacancy_evaluation_inputs SET expires_at=statement_timestamp()-interval '1 second' WHERE vacancy_id=88002;
+SELECT public.telegram_browse_claim(p)->'screen'->>'view' FROM c2_state;
+SELECT count(*) FROM review_feedback;
+SELECT (public.telegram_list_counters(account_id)->>'undecided')::int FROM telegram_browse_navigation;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','OK','STALE','0','1'],rows)
+        rows=self.sql(self.c2_fixture()+"""
+CREATE TEMP TABLE old_list AS SELECT list_id FROM telegram_browse_navigation;
+SELECT pg_temp.c2_click('CHOOSE_INTERESTED');
+SELECT pg_temp.c2_menu(); SELECT pg_temp.c2_click('SHOW');
+SELECT list_id<>(SELECT list_id FROM old_list),list_total FROM telegram_browse_navigation;
+SELECT pg_temp.c2_menu(); SELECT pg_temp.c2_click('RESUME');
+SELECT result->'screen'->'counters' IS NULL OR result->'screen'->'counters'='null'::jsonb FROM c2_state;
+SELECT count(*) FROM telegram_browse_members;
+SELECT pg_temp.c2_click('CANCEL'); SELECT pg_temp.c2_menu(); SELECT pg_temp.c2_click('PROFILES'); SELECT pg_temp.c2_click('PROFILE_AT');
+SELECT result->'screen'->>'profile',list_id IS NULL FROM c2_state CROSS JOIN telegram_browse_navigation;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','OK','OK','t|2','OK','OK','t','0','OK','OK','OK','OK','alex-at|t'],rows)
+
+        rows=self.sql(self.c2_fixture()+"""
+DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_INTERESTED'); PERFORM pg_temp.c2_click('REASON_NULL',false); END $$;
+CREATE TEMP TABLE original_request AS SELECT request_id FROM telegram_decision_requests;
+CREATE FUNCTION pg_temp.counter_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE SQLSTATE 'P1234'; END $$;
+CREATE TRIGGER counter_fail BEFORE INSERT ON review_feedback FOR EACH ROW EXECUTE FUNCTION pg_temp.counter_fail();
+DO $$ BEGIN
+ BEGIN PERFORM public.telegram_browse_claim((SELECT p FROM c2_state)); RAISE EXCEPTION 'expected failure';
+ EXCEPTION WHEN SQLSTATE 'P1234' THEN NULL; END;
+END $$;
+SELECT state,public.telegram_list_counters(account_id)->>'undecided' FROM telegram_decision_requests;
+SELECT count(*) FROM review_feedback;
+DROP TRIGGER counter_fail ON review_feedback;
+SELECT pg_temp.c2_menu(); SELECT pg_temp.c2_click('RETRY');
+SELECT result->'screen'->'counters'->>'undecided' FROM c2_state;
+SELECT count(*) FROM review_feedback WHERE request_id=(SELECT request_id FROM original_request);
+ROLLBACK;
+""")
+        self.assertEqual(['PREPARED|2','0','OK','OK','1','1'],rows)
+        rows=self.sql(self.c2_fixture()+"""
+DO $$ BEGIN PERFORM pg_temp.c2_click('CHOOSE_NOT_INTERESTED'); PERFORM pg_temp.c2_click('REASON_OTHER'); END $$;
+CREATE TEMP TABLE other_account AS SELECT * FROM public.telegram_create_tester(gen_random_uuid(),statement_timestamp()+interval '1 day');
+INSERT INTO telegram_browse_navigation(account_id,bot_id,chat_id,profile_id,decision_filter,view)
+ SELECT account_id,'123',457,'alex-de','NORMAL','END' FROM other_account;
+DO $$ DECLARE a record; BEGIN
+ SELECT * INTO a FROM other_account;
+ PERFORM public.telegram_list_open(a.account_id,'alex-de',a.feedback_namespace,'NORMAL');
+END $$;
+SELECT public.telegram_list_counters(n.account_id)->>'undecided',n.list_total FROM telegram_browse_navigation n JOIN other_account a ON a.account_id=n.account_id;
+SELECT result->'screen'->'counters'->>'undecided' FROM c2_state;
+SELECT NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl WHERE c.oid='public.telegram_browse_members'::regclass AND acl.grantee=0);
+ROLLBACK;
+""")
+        self.assertEqual(['2|2','1','t'],rows)
+
+    def test_telegram_counters_concurrent_show_next_and_save(self):
+        # The existing C2 account-lock race below covers concurrent save and K;
+        # this case covers competing Show/Next commands and receipt replay.
+        self.assertEqual(['0'],self.sql("SELECT count(*) FROM vacancies WHERE id IN (88001,88002);"))
+        boundary=self.sql("SELECT row_to_json(b)::text FROM telegram_intake_boundary b;")
+        restore="TRUNCATE telegram_intake_boundary;"
+        if boundary:
+            b=json.loads(boundary[0]);restore+="INSERT INTO telegram_intake_boundary(started_at,vacancy_ceiling) VALUES ('"+b['started_at']+"',"+str(b['vacancy_ceiling'])+");"
+        self.addCleanup(lambda:self.sql(restore))
+        profiles_before=set(self.sql("SELECT profile_id FROM evaluation_profiles WHERE profile_version='selection-v1';"))
+        created=[x for x in ('alex-de','alex-at') if x not in profiles_before]
+        if created:self.addCleanup(lambda:self.sql("DELETE FROM evaluation_profiles WHERE profile_version='selection-v1' AND profile_id IN ("+','.join("'"+x+"'" for x in created)+");"))
+        self.addCleanup(lambda:self.sql("""
+DELETE FROM telegram_browse_receipts WHERE account_id IN(SELECT id FROM agent_accounts WHERE feedback_namespace='counter-race');
+DELETE FROM telegram_browse_actions WHERE account_id IN(SELECT id FROM agent_accounts WHERE feedback_namespace='counter-race');
+DELETE FROM telegram_browse_navigation WHERE account_id IN(SELECT id FROM agent_accounts WHERE feedback_namespace='counter-race');
+DELETE FROM telegram_decision_requests WHERE account_id IN(SELECT id FROM agent_accounts WHERE feedback_namespace='counter-race');
+DELETE FROM review_feedback WHERE owner_subject='counter-race';
+DELETE FROM telegram_update_receipts WHERE account_id IN(SELECT id FROM agent_accounts WHERE feedback_namespace='counter-race');
+DELETE FROM telegram_link_audit WHERE account_id IN(SELECT id FROM agent_accounts WHERE feedback_namespace='counter-race');
+DELETE FROM telegram_account_links WHERE account_id IN(SELECT id FROM agent_accounts WHERE feedback_namespace='counter-race');
+DELETE FROM account_external_identities WHERE account_id IN(SELECT id FROM agent_accounts WHERE feedback_namespace='counter-race');
+DELETE FROM account_profile_grants WHERE account_id IN(SELECT id FROM agent_accounts WHERE feedback_namespace='counter-race');
+DELETE FROM agent_accounts WHERE feedback_namespace='counter-race';
+DELETE FROM vacancy_evaluations WHERE vacancy_id IN(88001,88002);
+DELETE FROM vacancy_evaluation_inputs WHERE vacancy_id IN(88001,88002);
+DELETE FROM vacancy_sources WHERE vacancy_id IN(88001,88002);
+DELETE FROM vacancies WHERE id IN(88001,88002);
+DELETE FROM source_items WHERE id IN(88001,88002);
+DELETE FROM employers WHERE id=88001;
+"""))
+        self.sql(self.c2_fixture(isolate_vacancies=False).replace("'c1-owner'","'counter-race'")+"COMMIT;")
+        request={'v':2,'bot_id':'123','update_id':991001,'kind':'MENU','user_id':456,'private_chat_id':456,'received_at':int(time.time()),'message_date':int(time.time())}
+        def finish(q):
+            literal=json.dumps(q).replace("'","''")
+            c=json.loads(self.sql("SELECT public.telegram_browse_claim('"+literal+"'::jsonb)::text;")[0])
+            self.assertEqual('OK',c['outcome'])
+            self.sql("SELECT public.telegram_browse_complete('"+json.dumps(dict(q,claim=c['claim'],result='DELIVERED',delivered_message_id=800))+"'::jsonb);")
+            return c
+        self.sql("SELECT public.telegram_browse_process('"+json.dumps(request)+"'::jsonb);")
+        menu=finish(request)
+        request.pop('message_date');request.update(kind='CALLBACK',callback_id='counter_show',message_id=800,update_id=991002,action=menu['screen']['actions']['SHOW'])
+        def race(requests):
+            command=['docker','exec','-i',self.container,'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1','-U','postgres','-d','job_agent']
+            gate=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1)
+            def close():
+                if gate.poll() is None:gate.kill();gate.communicate(timeout=5)
+                for stream in (gate.stdin,gate.stdout,gate.stderr):
+                    if stream and not stream.closed:stream.close()
+            self.addCleanup(close)
+            gate.stdin.write("BEGIN; SELECT id FROM agent_accounts WHERE feedback_namespace='counter-race' FOR UPDATE; SELECT 'GATE';\n");gate.stdin.flush()
+            for _ in range(3):
+                if gate.stdout.readline().strip()=='GATE':break
+            else:self.fail('counter account gate not acquired')
+            results=[None,None]
+            def submit(index):results[index]=subprocess.run(command,input="SELECT public.telegram_browse_process('"+json.dumps(requests[index])+"'::jsonb)->>'outcome';",capture_output=True,text=True,timeout=15)
+            threads=[threading.Thread(target=submit,args=(i,),daemon=True) for i in range(2)]
+            self.addCleanup(lambda:[t.join(timeout=20) for t in threads if t.ident is not None])
+            for t in threads:t.start()
+            for _ in range(80):
+                if self.sql("SELECT count(*) FROM pg_stat_activity WHERE datname='job_agent' AND wait_event_type='Lock' AND query LIKE '%telegram_browse_process%';")[0]=='2':break
+                time.sleep(0.025)
+            else:self.fail('two calls did not reach counter account gate')
+            gate.stdin.write('COMMIT;\n');gate.stdin.flush()
+            for t in threads:t.join(timeout=15);self.assertFalse(t.is_alive())
+            for r in results:self.assertEqual(0,r.returncode,safe_error(r.stderr))
+            return [r.stdout.strip() for r in results]
+        self.assertEqual(['OK','REPLAY'],sorted(race([request,request])))
+        opened=finish(request)
+        self.assertEqual({'position':1,'total':2,'undecided':2},{k:opened['screen']['counters'][k] for k in ('position','total','undecided')})
+        next_a=dict(request,update_id=991003,callback_id='next_a',action=opened['screen']['actions']['NEXT'])
+        next_b=dict(next_a,update_id=991004,callback_id='next_b')
+        outcomes=race([next_a,next_b]);self.assertEqual(['OK','STALE'],sorted(outcomes))
+        selected=next_a if outcomes[0]=='OK' else next_b
+        advanced=finish(selected)
+        self.assertEqual(2,advanced['screen']['counters']['position'])
+        self.assertEqual(2,advanced['screen']['counters']['total'])
+        self.assertEqual(['REPLAY'],self.sql("SELECT public.telegram_browse_process('"+json.dumps(selected)+"'::jsonb)->>'outcome';"))
+        self.assertEqual(['2|2|2'],self.sql("SELECT list_position,list_total,(SELECT count(*) FROM telegram_browse_members) FROM telegram_browse_navigation;"))
+
     def test_telegram_selection_matrix_and_geography(self):
         # Every variant runs inside a rollback transaction, including source/input changes.
         cases = [
@@ -386,10 +687,10 @@ ROLLBACK;
 SELECT pg_temp.c2_click('NEXT',false);
 -- No feedback is pending: delayed ordinary delivery must recheck the selected list.
 UPDATE vacancy_evaluations SET decision='EXCLUDED' WHERE vacancy_id=88001;
-SELECT public.telegram_browse_claim(p)->>'outcome' FROM c2_state;
+SELECT c->>'outcome',c->'screen'->>'view' FROM c2_state CROSS JOIN LATERAL public.telegram_browse_claim(p) c;
 ROLLBACK;
 """)
-        self.assertEqual(['OK','STALE'],rows)
+        self.assertEqual(['OK','OK|UNAVAILABLE'],rows)
 
     def test_telegram_c2_decisions_reasons_cancel(self):
         for decision,reason in [('INTERESTED','NULL'),('NOT_INTERESTED','TECH_STACK'),('NEED_MORE_INFO','SALARY_UNKNOWN')]:
@@ -642,10 +943,11 @@ COMMIT;
             t.join(timeout=15);self.assertFalse(t.is_alive())
         for result in results:self.assertEqual(0,result.returncode,safe_error(result.stderr))
         self.assertEqual(['OK','UNCERTAIN'],sorted(r.stdout.strip() for r in results))
-        self.assertEqual(['1','SAVED','UNCERTAIN'],self.sql("""
+        self.assertEqual(['1','SAVED','UNCERTAIN','1|2|1'],self.sql("""
 SELECT count(*) FROM public.review_feedback WHERE owner_subject='c2-race';
 SELECT state FROM public.telegram_decision_requests WHERE account_id=(SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
 SELECT state FROM public.telegram_browse_receipts WHERE pending_request IS NOT NULL AND account_id=(SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
+SELECT list_position,list_total,public.telegram_list_counters(account_id)->>'undecided' FROM public.telegram_browse_navigation WHERE account_id=(SELECT id FROM public.agent_accounts WHERE feedback_namespace='c2-race');
 """))
 
     def test_telegram_c2_runtime_acl_and_upgrade(self):
