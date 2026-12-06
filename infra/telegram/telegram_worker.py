@@ -133,7 +133,7 @@ class BrowseDatabase(Database):
         allowed = {"process": {"OK", "REPLAY", "CONFLICT", "INVALID", "SILENT", "STALE", "BUSY", "EXPIRED"},
                    "reconcile": {"FOUND", "NOT_FOUND", "CONFLICT", "INVALID"},
                    "claim": {"OK", "NOT_FOUND", "INVALID", "CONFLICT", "SILENT", "STALE", "SENT", "UNCERTAIN", "FAILED_PERMANENT"},
-                   "complete": {"SENT", "UNCERTAIN", "FAILED_PERMANENT", "PENDING", "STALE", "INVALID", "NOT_FOUND", "CONFLICT"}}
+                   "complete": {"SENT", "UNCERTAIN", "FAILED_PERMANENT", "PENDING", "STALE", "INVALID", "NOT_FOUND", "CONFLICT", "CLEANUP"}}
         if not isinstance(result, dict) or result.get("outcome") not in allowed[operation]:
             raise ValueError("BROWSE_OUTCOME")
         expected = {"outcome"}
@@ -147,6 +147,11 @@ class BrowseDatabase(Database):
             if not isinstance(result.get("screen"), dict) or (result.get("message_id") is not None
                     and not integer(result["message_id"], positive=True)):
                 raise ValueError("BROWSE_CLAIM")
+        if operation == "complete" and result["outcome"] == "CLEANUP":
+            expected |= {"previous_message_id", "command_message_id"}
+            if any(result.get(key) is not None and not integer(result[key], positive=True)
+                   for key in ("previous_message_id", "command_message_id")):
+                raise ValueError("BROWSE_CLEANUP")
         if set(result) != expected:
             raise ValueError("BROWSE_SHAPE")
         return result
@@ -454,6 +459,16 @@ class Worker:
                 except Exception:
                     if index == 2:
                         raise
+        def http_result(stage, result):
+            delivery, _message, _retry, reason = result
+            category = ({"OK": "HTTP_CONFIRMED", "NOT_MODIFIED": "NOT_MODIFIED",
+                         "MESSAGE_UNUSABLE": "MESSAGE_UNUSABLE", "RATE_LIMIT": "RATE_LIMIT",
+                         "TOKEN_CONFIG": "AUTH_CONFIG", "REQUEST_CONFIG": "REQUEST_REJECTED",
+                         "HTTP_PERMANENT": "REQUEST_REJECTED"}.get(reason)
+                        if isinstance(reason, str) else None)
+            if category is None:
+                category = "NOT_DELIVERED" if delivery == "PROVEN_NOT_DELIVERED" else "HTTP_UNCERTAIN"
+            timing(stage, self.monotonic(), self.monotonic, payload, attempt, category)
         try:
             try:
                 result = call("process", payload)
@@ -478,11 +493,14 @@ class Worker:
                 if expired(payload, self.wall()) or deadline-self.monotonic()<10:
                     delivery, message, retry = "PROVEN_NOT_DELIVERED", None, None
                 else:
-                    delivery, message, retry, _ = measured("telegram_screen", lambda: self.screen_sender(
+                    target = None if payload["kind"] == "MENU" else claim["message_id"]
+                    response = measured("telegram_screen", lambda: self.screen_sender(
                         token, self.bot_id, payload["private_chat_id"], screen,
-                        claim["message_id"], deadline-10, self.monotonic))
+                        target, deadline-10, self.monotonic))
+                    delivery, message, retry, _ = response
+                    http_result("telegram_send_result" if target is None else "telegram_edit_result", response)
                 replacement = (delivery == "UNUSABLE" and claim["message_id"] is not None
-                               and payload["kind"] in ("MENU", "HELP") and delivery_attempt == 0)
+                               and payload["kind"] == "HELP" and delivery_attempt == 0)
                 if delivery == "UNUSABLE" and not replacement:
                     delivery = "PERMANENT"
                 if retry is not None and (retry > 60 or self.wall()+retry > payload["received_at"]+300):
@@ -495,13 +513,31 @@ class Worker:
                     self.defer(record, retry or 30, payload=payload)
                     return False
                 if done["outcome"] == "SENT" and payload["kind"] == "MENU" \
-                        and payload.get("command_message_id") is not None and deadline>self.monotonic():
+                        and delivery == "DELIVERED" and integer(message, positive=True) \
+                        and deadline-self.monotonic()>=10:
                     try:
-                        measured("command_delete", lambda: self.command_deleter(token, self.bot_id,
-                            payload["private_chat_id"], payload["command_message_id"],
-                            min(deadline, self.monotonic()+2), self.monotonic))
+                        # Do not retry an uncertain cleanup authorization. It is one-use.
+                        cleanup = call("complete", dict(payload, claim=claim["claim"],
+                                       result="CLEANUP", delivered_message_id=message))
+                        if cleanup["outcome"] == "CLEANUP":
+                            deleted = set()
+                            for key, stage in (("previous_message_id", "previous_delete"),
+                                               ("command_message_id", "command_delete")):
+                                old = cleanup.get(key)
+                                if not integer(old, positive=True) or old == message or old in deleted:
+                                    continue
+                                deleted.add(old)
+                                if deadline<=self.monotonic():
+                                    break
+                                try:
+                                    response = measured(stage, lambda: self.command_deleter(token,
+                                        self.bot_id, payload["private_chat_id"], old,
+                                        min(deadline, self.monotonic()+2), self.monotonic))
+                                    http_result(stage+"_result", response)
+                                except Exception:
+                                    pass
                     except Exception:
-                        pass  # Best effort only; never change persisted navigation or feedback.
+                        pass  # Best effort; no cleanup on stale/uncertain completion or claim.
                 return True
             return True
         except Exception:

@@ -30,7 +30,9 @@ def timing(stage, started, monotonic, payload=None, attempt=1, outcome="OK"):
         separators=(",", ":")).encode()).hexdigest()[:16] if payload else None
     categories = {"OK", "ERROR", "REPLAY", "PENDING", "SENT", "STALE", "SILENT", "BUSY",
                   "DELIVERED", "AMBIGUOUS", "UNUSABLE", "PERMANENT", "PROVEN_NOT_DELIVERED",
-                  "UNCERTAIN", "FAILED_PERMANENT", "DEFERRED"}
+                  "UNCERTAIN", "FAILED_PERMANENT", "DEFERRED", "CLEANUP",
+                  "HTTP_CONFIRMED", "NOT_MODIFIED", "MESSAGE_UNUSABLE", "RATE_LIMIT",
+                  "AUTH_CONFIG", "REQUEST_REJECTED", "NOT_DELIVERED", "HTTP_UNCERTAIN"}
     print(json.dumps({"event": "TELEGRAM_TIMING", "stage": stage,
         "duration_ms": max(0, round((monotonic()-started)*1000)),
         "attempt": attempt, "outcome": outcome if outcome in categories else "OTHER",
