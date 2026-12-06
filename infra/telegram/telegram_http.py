@@ -58,7 +58,7 @@ def send_message(bot_token, bot_id, chat_id, text, is_code, deadline, monotonic,
         except (ValueError, UnicodeDecodeError):
             data = None
         if status == 200:
-            if method == "answerCallbackQuery":
+            if method in ("answerCallbackQuery", "deleteMessage"):
                 return ("DELIVERED", None, None, "OK") if isinstance(data, dict) and data.get("ok") is True and data.get("result") is True else ("AMBIGUOUS", None, None, "BAD_SUCCESS")
             message_id = data.get("result", {}).get("message_id") if isinstance(data, dict) \
                 and isinstance(data.get("result"), dict) and data.get("ok") is True else None
@@ -74,6 +74,18 @@ def send_message(bot_token, bot_id, chat_id, text, is_code, deadline, monotonic,
         if 300 <= status < 400 or status >= 500:
             return ("AMBIGUOUS", None, None, "HTTP_UNCERTAIN")
         if 400 <= status < 500:
+            # Only exact, structured edit errors for the requested bound ID prove reuse failed.
+            if status == 400 and method == "editMessageText" and isinstance(data, dict) \
+                    and data.get("ok") is False and data.get("error_code") == 400 \
+                    and isinstance(request_payload, dict) \
+                    and integer(request_payload.get("message_id"), positive=True):
+                description = data.get("description")
+                if description in ("Bad Request: message is not modified",
+                        "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"):
+                    return ("DELIVERED", request_payload["message_id"], None, "NOT_MODIFIED")
+                if description in ("Bad Request: message to edit not found",
+                                   "Bad Request: message can't be edited"):
+                    return ("UNUSABLE", None, None, "MESSAGE_UNUSABLE")
             return ("PERMANENT", None, None,
                     "TOKEN_CONFIG" if status in (401, 404) else "HTTP_PERMANENT")
         return ("AMBIGUOUS", None, None, "HTTP_UNKNOWN")
@@ -94,8 +106,20 @@ def send_screen(bot_token, bot_id, chat_id, screen, message_id, deadline, monoto
         if not integer(message_id, positive=True):
             return ("PERMANENT", None, None, "REQUEST_CONFIG")
         payload["message_id"] = message_id
-    return send_message(bot_token, bot_id, chat_id, screen["text"], False, deadline,
+    result = send_message(bot_token, bot_id, chat_id, screen["text"], False, deadline,
                         monotonic, connection_factory, request_payload=payload, method=method)
+    if message_id is not None and result[0] == "DELIVERED" and result[1] != message_id:
+        return ("AMBIGUOUS", None, None, "BAD_SUCCESS")
+    return result
+
+
+def delete_command(bot_token, bot_id, chat_id, message_id, deadline, monotonic,
+                   connection_factory=http.client.HTTPSConnection):
+    if not integer(message_id, positive=True):
+        return ("PERMANENT", None, None, "REQUEST_CONFIG")
+    return send_message(bot_token, bot_id, chat_id, "delete", False, deadline, monotonic,
+        connection_factory, request_payload={"chat_id": chat_id, "message_id": message_id},
+        method="deleteMessage")
 
 
 def answer_callback(bot_token, bot_id, chat_id, callback_id, deadline, monotonic,

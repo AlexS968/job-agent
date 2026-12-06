@@ -24,7 +24,7 @@ class IngressTest(unittest.TestCase):
 
     def event(self, text="/status", user=456, update=9):
         command = text.split(" ", 1)[0]
-        message = {"date": 1000, "from": {"id": user, "is_bot": False},
+        message = {"message_id": 77, "date": 1000, "from": {"id": user, "is_bot": False},
             "chat": {"id": user, "type": "private"}, "text": text,
             "entities": [{"type": "bot_command", "offset": 0, "length": len(command)}]}
         return {"headers": {"Content-Type": "application/json; charset=utf-8",
