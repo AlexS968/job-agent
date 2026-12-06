@@ -56,6 +56,13 @@ class ContractTest(unittest.TestCase):
             self.assertIn(command,text)
         self.assertIn('infra/page/session/package.py','\n'.join(s.get('run','') for s in ci['jobs']['terraform']['steps']))
 
+    def test_ci_deployment_read_is_scoped_to_build(self):
+        ci=workflow('ci.yml')
+        self.assertEqual({'contents':'read'},ci['permissions'])
+        self.assertEqual({'contents':'read','deployments':'read'},ci['jobs']['build']['permissions'])
+        for name in ('terraform','sonar'):
+            self.assertEqual({'contents':'read'},ci['jobs'][name]['permissions'])
+
     def test_private_artifacts_never_uploaded_by_production_workflow(self):
         w=workflow('production-release.yml')
         self.assertFalse(any('upload-artifact' in s.get('uses','') for j in w['jobs'].values() for s in j['steps']))

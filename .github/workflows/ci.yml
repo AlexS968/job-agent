@@ -1,13 +1,16 @@
 {
   "name": "CI",
   "permissions": {
-    "contents": "read",
-    "deployments": "read"
+    "contents": "read"
   },
   "jobs": {
     "build": {
       "name": "Build and test",
       "runs-on": "ubuntu-latest",
+      "permissions": {
+        "contents": "read",
+        "deployments": "read"
+      },
       "steps": [
         {
           "uses": "actions/checkout@v4",
