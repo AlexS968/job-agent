@@ -50,8 +50,8 @@ resource "aws_lambda_function" "page_session" {
   count            = var.enable_vacancy_page ? 1 : 0
   function_name    = "${var.name_prefix}-page-session"
   role             = aws_iam_role.page_session[0].arn
-  filename         = "${path.module}/../page/session/.session.zip"
-  source_code_hash = filebase64sha256("${path.module}/../page/session/.session.zip")
+  filename         = contains(keys(var.release_archive_paths), "session") ? var.release_archive_paths["session"] : "${path.module}/../page/session/.session.zip"
+  source_code_hash = filebase64sha256(contains(keys(var.release_archive_paths), "session") ? var.release_archive_paths["session"] : "${path.module}/../page/session/.session.zip")
   handler          = "session_handler.handler"
   runtime          = "python3.12"
   architectures    = ["x86_64"]

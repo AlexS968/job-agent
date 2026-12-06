@@ -35,8 +35,9 @@ resource "aws_sqs_queue_policy" "batch_launch_dlq" {
 }
 
 resource "aws_iam_role" "batch_scheduler" {
-  count = var.enable_scheduled_batch ? 1 : 0
-  name  = "${var.name_prefix}-batch-scheduler"
+  permissions_boundary = lookup(var.release_scheduler_boundaries, "batch_scheduler", null)
+  count                = var.enable_scheduled_batch ? 1 : 0
+  name                 = "${var.name_prefix}-batch-scheduler"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
