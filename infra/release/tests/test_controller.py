@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,6 +13,40 @@ from infra.release.controller import Controller
 
 
 def client(name):return boto3.client(name,region_name=REGION,aws_access_key_id='synthetic',aws_secret_access_key='synthetic')
+
+
+class OutputsTest(unittest.TestCase):
+    def test_actual_approval_outputs_are_written_to_actions_file(self):
+        c=Controller.__new__(Controller)
+        values=binding({'revision':'a'*40}, b'exact saved plan') | {'deploy':'true','deploy_action':'deploy'}
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'github-output'
+            with patch.dict(os.environ,{'GITHUB_OUTPUT':str(path)}):c.outputs(values)
+            self.assertEqual(''.join(f'{key}={value}\n' for key,value in values.items()),path.read_text())
+            self.assertEqual({'revision','manifest_sha256','plan_sha256','deploy','deploy_action'},set(values))
+
+    def test_output_names_allow_digits_only_after_valid_initial_character(self):
+        c=Controller.__new__(Controller)
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'github-output'
+            with patch.dict(os.environ,{'GITHUB_OUTPUT':str(path)}):
+                c.outputs({'output_2':'safe','_output3':'safe'})
+                self.assertEqual('output_2=safe\n_output3=safe\n',path.read_text())
+                for name in ('','2output','bad-name','bad name','bad=name','bad\nname','bad\rname','badé'):
+                    with self.subTest(name=name):
+                        before=path.read_bytes()
+                        with self.assertRaisesRegex(ReleaseError,'OUTPUT_INVALID'):c.outputs({name:'safe'})
+                        self.assertEqual(before,path.read_bytes())
+
+    def test_output_values_reject_lf_and_cr_injection(self):
+        c=Controller.__new__(Controller)
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'github-output'
+            with patch.dict(os.environ,{'GITHUB_OUTPUT':str(path)}):
+                for value in ('safe\ninjected=true','safe\rinjected=true','safe\r\ninjected=true'):
+                    with self.subTest(value=value):
+                        with self.assertRaisesRegex(ReleaseError,'OUTPUT_INVALID'):c.outputs({'deploy':value})
+                        self.assertEqual('',path.read_text())
 
 
 class StoreTest(unittest.TestCase):

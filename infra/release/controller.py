@@ -421,7 +421,7 @@ class Controller:
         if os.environ.get('GITHUB_OUTPUT'):
             with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
                 for key, value in values.items():
-                    require(re.fullmatch('[a-z_]+', key) and '\n' not in str(value), 'OUTPUT_INVALID')
+                    require(re.fullmatch('[a-z_][a-z0-9_]*', key) and not any(c in str(value) for c in ('\n','\r')), 'OUTPUT_INVALID')
                     f.write(f'{key}={value}\n')
 
     def summary(self, value):
