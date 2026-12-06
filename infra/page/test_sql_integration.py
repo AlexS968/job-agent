@@ -364,6 +364,114 @@ ROLLBACK;
 """)
                 self.assertEqual(['f|0',f'REASONS|{literal}|0','OK',f'SAVED|{literal}|1','REPLAY','SAVED','OK','OK',f'{literal}|1',f'2|{literal}','2'],rows)
 
+    def test_telegram_start_new_menu_preserves_pending_and_fenced_cleanup(self):
+        rows=self.sql(self.c2_fixture()+"""
+DO $$ DECLARE q jsonb; c jsonb; done jsonb; cleanup jsonb; BEGIN
+ PERFORM pg_temp.c2_click('CHOOSE_NEED_MORE_INFO');
+ PERFORM pg_temp.c2_click('REASON_SALARY_UNKNOWN');
+ PERFORM pg_temp.c2_click('REASON_OTHER');
+ PERFORM pg_temp.c2_click('SAVE_REASONS',false);
+ SELECT p||jsonb_build_object('update_id',940001,'command_message_id',77) INTO q FROM c1_request;
+ IF public.telegram_browse_process(q)->>'outcome'<>'OK' THEN RAISE EXCEPTION 'Start not accepted'; END IF;
+ IF (SELECT message_id FROM telegram_browse_navigation)<>800 THEN RAISE EXCEPTION 'binding cleared before send'; END IF;
+ c:=public.telegram_browse_claim(q);
+ IF c->'message_id'<>'null'::jsonb OR c->'screen'->>'recovery'<>'PREPARED' THEN RAISE EXCEPTION 'new-send/pending contract'; END IF;
+ IF (SELECT count(*) FROM review_feedback)<>0 THEN RAISE EXCEPTION 'Start saved feedback'; END IF;
+ done:=public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','DELIVERED','delivered_message_id',801));
+ IF done->>'outcome'<>'SENT' OR (SELECT message_id FROM telegram_browse_navigation)<>801 THEN RAISE EXCEPTION 'new binding not confirmed'; END IF;
+ cleanup:=public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','CLEANUP','delivered_message_id',801));
+ IF cleanup IS DISTINCT FROM '{"outcome":"CLEANUP","previous_message_id":800,"command_message_id":77}'::jsonb
+ THEN RAISE EXCEPTION 'wrong cleanup targets'; END IF;
+ IF public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','CLEANUP','delivered_message_id',801))->>'outcome'<>'STALE'
+ THEN RAISE EXCEPTION 'cleanup claimed twice'; END IF;
+ IF public.telegram_browse_process(q)->>'outcome'<>'REPLAY' OR public.telegram_browse_claim(q)->>'outcome'<>'SENT'
+ THEN RAISE EXCEPTION 'same update authorized another send'; END IF;
+END $$;
+SELECT count(*) FROM review_feedback;
+SELECT state,reasons FROM telegram_decision_requests WHERE state='PREPARED';
+SELECT message_id,previous_message_id,cleanup_claimed,attempts FROM telegram_browse_receipts WHERE update_id=940001;
+ROLLBACK;
+""")
+        self.assertEqual(['0','PREPARED|["SALARY_UNKNOWN", "OTHER"]','801|800|t|1'],rows)
+
+    def test_telegram_start_failures_keep_binding_and_do_not_replay_send(self):
+        for result,outcome in [('AMBIGUOUS','UNCERTAIN'),('PROVEN_NOT_DELIVERED','FAILED_PERMANENT'),('PERMANENT','FAILED_PERMANENT')]:
+            with self.subTest(result=result):
+                rows=self.sql(self.c2_fixture()+"""
+DO $$ DECLARE q jsonb; c jsonb; BEGIN
+ SELECT p||jsonb_build_object('update_id',940002,'command_message_id',77) INTO q FROM c1_request;
+ PERFORM public.telegram_browse_process(q);c:=public.telegram_browse_claim(q);
+ IF c->'message_id'<>'null'::jsonb THEN RAISE EXCEPTION 'Start tried old edit'; END IF;
+ IF public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','/*RESULT*/'))->>'outcome'<>'/*OUTCOME*/'
+ THEN RAISE EXCEPTION 'wrong terminal result'; END IF;
+ IF (SELECT message_id FROM telegram_browse_navigation)<>800 THEN RAISE EXCEPTION 'old binding lost'; END IF;
+ IF public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','CLEANUP','delivered_message_id',801))->>'outcome'<>'STALE'
+ THEN RAISE EXCEPTION 'cleanup after unconfirmed completion'; END IF;
+ IF public.telegram_browse_process(q)->>'outcome'<>'REPLAY' OR public.telegram_browse_claim(q)->>'outcome'<>'/*OUTCOME*/'
+ THEN RAISE EXCEPTION 'redelivery authorized resend'; END IF;
+ q:=q||jsonb_build_object('update_id',940003);
+ PERFORM public.telegram_browse_process(q);c:=public.telegram_browse_claim(q);
+ IF c->>'outcome'<>'OK' OR c->'message_id'<>'null'::jsonb THEN RAISE EXCEPTION 'fresh Start cannot recover'; END IF;
+END $$;
+SELECT message_id FROM telegram_browse_navigation;
+SELECT cleanup_claimed,attempts FROM telegram_browse_receipts WHERE update_id=940002;
+ROLLBACK;
+""".replace('/*RESULT*/',result).replace('/*OUTCOME*/',outcome))
+                self.assertEqual(['800','f|1'],rows)
+
+    def test_telegram_start_late_completion_and_cleanup_preserve_new_generation(self):
+        rows=self.sql(self.c2_fixture()+"""
+DO $$ DECLARE a jsonb; b jsonb; ca jsonb; cb jsonb; BEGIN
+ SELECT p||jsonb_build_object('update_id',940004,'command_message_id',77) INTO a FROM c1_request;
+ PERFORM public.telegram_browse_process(a);ca:=public.telegram_browse_claim(a);
+ b:=a||jsonb_build_object('update_id',940005,'command_message_id',78);
+ PERFORM public.telegram_browse_process(b);cb:=public.telegram_browse_claim(b);
+ IF public.telegram_browse_complete(a||jsonb_build_object('claim',ca->>'claim','result','DELIVERED','delivered_message_id',801))->>'outcome'<>'STALE'
+ THEN RAISE EXCEPTION 'late completion overwrote generation'; END IF;
+ PERFORM public.telegram_browse_complete(b||jsonb_build_object('claim',cb->>'claim','result','DELIVERED','delivered_message_id',802));
+ IF public.telegram_browse_complete(a||jsonb_build_object('claim',ca->>'claim','result','CLEANUP','delivered_message_id',801))->>'outcome'<>'STALE'
+ THEN RAISE EXCEPTION 'late cleanup authorized'; END IF;
+ -- A completed Start may also become stale before its cleanup authorization.
+ a:=b;ca:=cb;b:=b||jsonb_build_object('update_id',940006,'command_message_id',79);
+ PERFORM public.telegram_browse_process(b);cb:=public.telegram_browse_claim(b);
+ IF public.telegram_browse_complete(a||jsonb_build_object('claim',ca->>'claim','result','CLEANUP','delivered_message_id',802))->>'outcome'<>'STALE'
+ THEN RAISE EXCEPTION 'old cleanup could affect a newer working screen'; END IF;
+ PERFORM public.telegram_browse_complete(b||jsonb_build_object('claim',cb->>'claim','result','DELIVERED','delivered_message_id',803));
+ IF public.telegram_browse_complete(b||jsonb_build_object('claim',cb->>'claim','result','CLEANUP','delivered_message_id',803))
+ IS DISTINCT FROM '{"outcome":"CLEANUP","previous_message_id":802,"command_message_id":79}'::jsonb
+ THEN RAISE EXCEPTION 'cleanup must exclude new bound message'; END IF;
+END $$;
+SELECT message_id FROM telegram_browse_navigation;
+SELECT count(*) FROM review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['803','0'],rows)
+
+    def test_telegram_start_cleanup_runtime_acl_and_current_id_guard(self):
+        role='start_worker_'+uuid.uuid4().hex[:12]
+        grant=';'.join(f'GRANT EXECUTE ON FUNCTION {name} TO {role}' for name in telegram_worker_prep.FUNCTIONS)+';'
+        rows=self.sql(self.c2_fixture()+f'CREATE ROLE {role} NOLOGIN NOINHERIT;GRANT USAGE ON SCHEMA public TO {role};'+grant+"""
+CREATE TEMP TABLE start_request AS SELECT p||jsonb_build_object('update_id',940007,'command_message_id',801) p FROM c1_request;
+"""+f'GRANT SELECT ON start_request TO {role};SET LOCAL ROLE {role};'+"""
+DO $$ DECLARE q jsonb; c jsonb; BEGIN
+ SELECT p INTO q FROM start_request;
+ PERFORM public.telegram_browse_process(q);c:=public.telegram_browse_claim(q);
+ PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','DELIVERED','delivered_message_id',801));
+ IF public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','CLEANUP','delivered_message_id',801))
+ IS DISTINCT FROM '{"outcome":"CLEANUP","previous_message_id":800,"command_message_id":null}'::jsonb
+ THEN RAISE EXCEPTION 'cleanup exposes current message'; END IF;
+ BEGIN
+  PERFORM 1 FROM public.telegram_browse_receipts;
+  RAISE EXCEPTION 'runtime gained direct access';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+END $$;
+RESET ROLE;
+SELECT message_id FROM telegram_browse_navigation;
+ROLLBACK;
+""")
+        self.assertEqual(['801'],rows)
+
     def test_telegram_working_message_reuse_pending_and_command_identity(self):
         rows=self.sql(self.c2_fixture()+"""
 DO $$ DECLARE k text; q jsonb; c jsonb; BEGIN
@@ -379,7 +487,7 @@ DO $$ DECLARE k text; q jsonb; c jsonb; BEGIN
                          'command_message_id',77);
   IF public.telegram_browse_process(q)->>'outcome'<>'OK' THEN RAISE EXCEPTION 'command not processed'; END IF;
   c:=public.telegram_browse_claim(q);
-  IF c->>'message_id'<>'800' THEN RAISE EXCEPTION 'command did not reuse'; END IF;
+  IF (k='MENU' AND c->'message_id'<>'null'::jsonb) OR (k='HELP' AND c->>'message_id'<>'800') THEN RAISE EXCEPTION 'command target contract'; END IF;
   IF k='MENU' AND c->'screen'->>'recovery'<>'SAVED' THEN RAISE EXCEPTION 'lost saved recovery'; END IF;
   PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','DELIVERED','delivered_message_id',800));
   IF public.telegram_browse_process(q)->>'outcome'<>'REPLAY' THEN RAISE EXCEPTION 'not replay'; END IF;
@@ -414,14 +522,14 @@ DO $$ DECLARE q jsonb; c jsonb; old_q jsonb; old_c jsonb; new_c jsonb; BEGIN
  PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','DELIVERED','delivered_message_id',801));
  IF public.telegram_browse_complete(old_q||jsonb_build_object('claim',old_c->>'claim','result','DELIVERED','delivered_message_id',999))->>'outcome'<>'STALE'
  THEN RAISE EXCEPTION 'late completion accepted'; END IF;
- q:=q||jsonb_build_object('update_id',920002);
+ q:=q||jsonb_build_object('update_id',920002,'kind','HELP');
  PERFORM public.telegram_browse_process(q); c:=public.telegram_browse_claim(q);
  IF c->>'message_id'<>'801' THEN RAISE EXCEPTION 'edit target lost'; END IF;
  PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','AMBIGUOUS'));
  IF (SELECT message_id FROM telegram_browse_navigation)<>801 THEN RAISE EXCEPTION 'uncertain edit cleared binding'; END IF;
  q:=q||jsonb_build_object('update_id',920003);
  PERFORM public.telegram_browse_process(q); c:=public.telegram_browse_claim(q);
- IF c->>'message_id'<>'801' THEN RAISE EXCEPTION 'fresh start must edit known ID'; END IF;
+ IF c->>'message_id'<>'801' THEN RAISE EXCEPTION 'Help must edit known ID'; END IF;
  old_c:=c;
  IF public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','UNUSABLE'))->>'outcome'<>'PENDING'
  THEN RAISE EXCEPTION 'replacement not authorized'; END IF;
@@ -442,7 +550,7 @@ ROLLBACK;
     def test_telegram_working_message_replacement_is_single_attempt_and_authorized(self):
         rows=self.sql(self.c2_fixture()+"""
 DO $$ DECLARE q jsonb; c jsonb; BEGIN
- SELECT p||jsonb_build_object('update_id',930001,'command_message_id',77) INTO q FROM c1_request;
+ SELECT p||jsonb_build_object('update_id',930001,'command_message_id',77,'kind','HELP') INTO q FROM c1_request;
  PERFORM public.telegram_browse_process(q); c:=public.telegram_browse_claim(q);
  -- A definitive failure after the third edit still permits one replacement.
  UPDATE telegram_browse_receipts SET attempts=3 WHERE update_id=930001;
@@ -1111,10 +1219,22 @@ DELETE FROM employers WHERE id=88001;
         outcomes=race([start,callback])
         self.assertEqual('OK',outcomes[0]);self.assertIn(outcomes[1],('OK','STALE'))
         reused=finish(start)
-        self.assertEqual(800,reused['message_id'])
+        self.assertIsNone(reused['message_id'])
         obsolete=dict(callback,update_id=991009,callback_id='obsolete_after_start')
         self.assertEqual(['STALE'],self.sql("SELECT public.telegram_browse_process('"+json.dumps(obsolete)+"'::jsonb)->>'outcome';"))
         self.assertEqual(['800|0'],self.sql("SELECT message_id,(SELECT count(*) FROM review_feedback) FROM telegram_browse_navigation;"))
+        starts=[dict(start,update_id=991010,command_message_id=78),dict(start,update_id=991011,command_message_id=79)]
+        self.assertEqual(['OK','OK'],race(starts))
+        claims=[]
+        for q in starts:
+            claims.append(json.loads(self.sql("SELECT public.telegram_browse_claim('"+json.dumps(q)+"'::jsonb);")[0]))
+        self.assertEqual(1,sum(c['outcome']=='OK' for c in claims))
+        index=next(i for i,c in enumerate(claims) if c['outcome']=='OK')
+        self.assertIsNone(claims[index]['message_id'])
+        completion=dict(starts[index],claim=claims[index]['claim'],result='DELIVERED',delivered_message_id=850)
+        self.assertEqual(['SENT'],self.sql("SELECT public.telegram_browse_complete('"+json.dumps(completion)+"'::jsonb)->>'outcome';"))
+        self.assertEqual(['850|0'],self.sql("SELECT message_id,(SELECT count(*) FROM review_feedback) FROM telegram_browse_navigation;"))
+
 
 
 
@@ -1905,7 +2025,10 @@ SELECT public.telegram_browse_claim(jsonb_set(p,'{update_id}','90002'))->>'outco
 ROLLBACK;
 """)
         self.assertEqual(['OK','OK','UNCERTAIN','UNCERTAIN','OK','OK'],rows)
+        # Help retains the pre-existing proven-nondelivery retry contract;
+        # ordinary Start's single-send terminal behavior is covered separately.
         rows=self.sql(self.c1_fixture()+"""
+UPDATE c1_request SET p=p||'{"kind":"HELP"}'::jsonb;
 DO $$ DECLARE q jsonb; c jsonb; BEGIN
  SELECT p INTO q FROM c1_request;
  PERFORM public.telegram_browse_process(q);

@@ -1,5 +1,12 @@
 # Telegram working message — Phase 10.1 checkpoint 3
 
+**Current ordinary-Start contract:** V47 in [Reliable ordinary Start](TELEGRAM_START_RECOVERY.md)
+supersedes the same-ID repeated-Start rule below: each fresh ordinary Start sends a
+new Menu, followed by fenced best-effort old-message/command cleanup. Normal navigation
+reuses the newly bound message. Help/link/status are unchanged. V46 implementation and
+verification below remain historical evidence, including the later observed recovery
+failure; they are not the current ordinary-Start acceptance contract.
+
 Base: `d6cf181a1da82c1ebb95eb08b54ffd6cf719d434`, merged Back navigation and shared
 clarification reasons (PR #104). Branch: `codex/telegram-working-message`.
 V46 is the next additive migration. Applied migrations are unchanged.
@@ -168,7 +175,8 @@ Owner acceptance after coordinated release must include:
 
 - Back/Next with original counters and visited rejected cards;
 - multiple clarification reasons on both Telegram and the website;
-- repeated Start/Help reusing the working message and pending/result recovery;
+- repeated Start creates a new Menu with best-effort old-message cleanup; normal
+  navigation/Help reuse the current message; pending/result access remains available;
 - deleted-message recovery, uncertain initial send and honest duplicate limitation;
 - Menu/card/Details/reasons/confirmation/Menu on one confirmed binding;
 - cold versus warm response timing, without claiming an unmeasured improvement;
