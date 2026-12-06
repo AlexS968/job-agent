@@ -6,8 +6,8 @@ import re
 import time
 import uuid
 
-from telegram_shared import canonical_id, expired, integer, parse_payload
-from telegram_http import send_message, send_screen, answer_callback
+from telegram_shared import canonical_id, expired, integer, parse_payload, timing
+from telegram_http import send_message, send_screen, answer_callback, delete_command
 from telegram_browsing import render_screen
 from telegram_messages import MESSAGES, render
 
@@ -156,7 +156,7 @@ class Worker:
     def __init__(self, bot_id, token_parameter, cluster, database, secret,
                  rds=None, ssm=None, sqs=None, queue_url=None,
                  wall=time.time, monotonic=time.monotonic, sender=send_message, screen_sender=send_screen,
-                 acknowledger=answer_callback, website=None):
+                 acknowledger=answer_callback, website=None, command_deleter=delete_command):
         if not canonical_id(bot_id) or database != "job_agent" \
                 or not all(isinstance(item, str) and item
                 for item in (token_parameter, cluster, database, secret, queue_url)):
@@ -166,6 +166,7 @@ class Worker:
         self.rds, self.ssm, self.sqs, self.queue_url = rds, ssm, sqs, queue_url
         self.wall, self.monotonic, self.sender = wall, monotonic, sender
         self.screen_sender, self.acknowledger = screen_sender, acknowledger
+        self.command_deleter = command_deleter
         self.website = website
         self.cached_token = None
         self.token_until = 0
@@ -187,15 +188,29 @@ class Worker:
         self.token_until = now + 60
         return token
 
-    def defer(self, record, delay=30):
+    @staticmethod
+    def receive_attempt(record):
+        attributes = record.get("attributes")
+        value = attributes.get("ApproximateReceiveCount") if isinstance(attributes, dict) else None
+        return min(int(value), 100000) if isinstance(value, str) and value.isdecimal() \
+            and len(value)<7 and int(value)>0 else 1
+
+    def defer(self, record, delay=30, *, payload=None):
         if not isinstance(record.get("receiptHandle"), str) or not record["receiptHandle"]:
             return False
-        client = self.sqs or sdk_client("sqs", 2, 3)
+        started = self.monotonic()
+        category = "ERROR"
         try:
+            client = self.sqs or sdk_client("sqs", 2, 3)
             client.change_message_visibility(QueueUrl=self.queue_url,
                 ReceiptHandle=record["receiptHandle"], VisibilityTimeout=min(delay, 60))
+            category = "DEFERRED"
         except Exception:
             return False
+        finally:
+            if payload is not None and payload.get("v") == 2:
+                timing("queue_deferral", started, self.monotonic, payload,
+                       self.receive_attempt(record), category)
         return True
 
     def budget(self, context):
@@ -211,20 +226,35 @@ class Worker:
             return True
         if expired(payload, self.wall()):
             return True
+        if payload["v"] == 2:
+            now = self.monotonic()
+            timing("queue_age", now-max(0, self.wall()-payload["received_at"]), self.monotonic,
+                   payload, self.receive_attempt(record))
+            if payload["kind"] != "CALLBACK":
+                timing("command_age", now-max(0, self.wall()-payload["message_date"]), self.monotonic,
+                       payload, self.receive_attempt(record))
         if deadline - self.monotonic() < 25:
-            self.defer(record)
+            self.defer(record, payload=payload)
             return False
         try:
-            token = self.token()
+            started = self.monotonic()
+            token_outcome = "ERROR"
+            try:
+                token = self.token()
+                token_outcome = "OK"
+            finally:
+                if payload["v"] == 2:
+                    timing("token", started, self.monotonic, payload,
+                           self.receive_attempt(record), token_outcome)
             db = Database(self.rds or sdk_client("rds-data", 2, 8),
                           self.cluster, self.database_name, self.secret)
         except Exception:
-            self.defer(record)
+            self.defer(record, payload=payload)
             return False
         if expired(payload, self.wall()):
             return True
         if deadline - self.monotonic() < 25:
-            self.defer(record)
+            self.defer(record, payload=payload)
             return False
         if payload["v"] == 2:
             return self.run_browse(record, payload, token, deadline)
@@ -237,7 +267,7 @@ class Worker:
             try:
                 observed = db.call("reconcile", payload)
             except Exception:
-                self.defer(record)
+                self.defer(record, payload=payload)
                 return False
             if observed[0] == "NOT_FOUND" and deadline - self.monotonic() >= 25:
                 if expired(payload, self.wall()):
@@ -245,7 +275,7 @@ class Worker:
                 try:
                     result = db.call("process", payload)  # Same identity, one explicit retry.
                 except Exception:
-                    self.defer(record)
+                    self.defer(record, payload=payload)
                     return False
             elif observed[0] == "FOUND":
                 result = ("REPLAY", None, None, None, None)
@@ -253,22 +283,22 @@ class Worker:
                 diagnostic("IDENTITY_CONFLICT")
                 return True
             else:
-                self.defer(record)
+                self.defer(record, payload=payload)
                 return False
         outcome, key, locale, transient_code, capability = result
         if outcome == "OK":
             if key not in MESSAGES.get(locale, {}) or (key == "CONNECTION_CODE") != \
                     (isinstance(transient_code, str) and CODE.fullmatch(transient_code) is not None):
-                self.defer(record)
+                self.defer(record, payload=payload)
                 return False
             if key == "CONNECTION_CODE":
                 try:
                     uuid.UUID(capability)
                 except (ValueError, TypeError, AttributeError):
-                    self.defer(record)
+                    self.defer(record, payload=payload)
                     return False
             elif transient_code is not None or capability is not None:
-                self.defer(record)
+                self.defer(record, payload=payload)
                 return False
         elif outcome == "REPLAY":
             transient_code = None
@@ -276,7 +306,7 @@ class Worker:
             try:
                 state, detail = db.call("reconcile", payload)
             except Exception:
-                self.defer(record)
+                self.defer(record, payload=payload)
                 return False
             if state == "FOUND" and detail in TERMINAL:
                 return True
@@ -287,14 +317,14 @@ class Worker:
                 diagnostic("IDENTITY_CONFLICT")
                 return True
             else:
-                self.defer(record)
+                self.defer(record, payload=payload)
                 return False
         elif outcome in ("SILENT", "INVALID", "CONFLICT"):
             if outcome != "SILENT":
                 diagnostic("IDENTITY_CONFLICT" if outcome == "CONFLICT" else "CONTRACT_INVALID")
             return True
         else:
-            self.defer(record)
+            self.defer(record, payload=payload)
             return False
         if expired(payload, self.wall()):
             if transient_code is not None or lost_code_candidate:
@@ -303,14 +333,14 @@ class Worker:
         if deadline - self.monotonic() < 25:
             if transient_code is not None or lost_code_candidate:
                 diagnostic("CODE_REPLY_UNCERTAIN")
-            self.defer(record)
+            self.defer(record, payload=payload)
             return False
         try:
             claim = db.call("claim", payload, cap=capability)
         except Exception:
             if transient_code is not None:
                 diagnostic("CODE_REPLY_UNCERTAIN")
-            self.defer(record)
+            self.defer(record, payload=payload)
             return False
         claim_outcome, claim_id, message_key, ui_locale = claim
         if claim_outcome in CLAIM_ACK:
@@ -323,7 +353,7 @@ class Worker:
                 or message_key not in MESSAGES.get(ui_locale, {}):
             if transient_code is not None or lost_code_candidate:
                 diagnostic("CODE_REPLY_UNCERTAIN")
-            self.defer(record)
+            self.defer(record, payload=payload)
             return False
         try:
             uuid.UUID(claim_id)
@@ -331,7 +361,7 @@ class Worker:
         except (ValueError, TypeError, KeyError):
             if transient_code is not None:
                 diagnostic("CODE_REPLY_UNCERTAIN")
-            self.defer(record)
+            self.defer(record, payload=payload)
             return False
         age_expired = expired(payload, self.wall())
         if age_expired or deadline - self.monotonic() < 12:
@@ -345,7 +375,7 @@ class Worker:
         except Exception:
             if message_key == "CONNECTION_CODE":
                 diagnostic("CODE_REPLY_UNCERTAIN")
-            self.defer(record)
+            self.defer(record, payload=payload)
             return False
         if _reason == "TOKEN_CONFIG":
             diagnostic("TOKEN_CONFIG")
@@ -366,7 +396,7 @@ class Worker:
         if result not in ("DELIVERED", "PROVEN_NOT_DELIVERED", "AMBIGUOUS", "PERMANENT"):
             if is_code:
                 diagnostic("CODE_REPLY_UNCERTAIN")
-            self.defer(record)
+            self.defer(record, payload=payload)
             return False
         completion = None
         for _ in range(3):
@@ -385,65 +415,98 @@ class Worker:
         if completion == "PENDING":
             if terminal_age:
                 return True  # Redelivery's age gate will silently acknowledge it.
-            self.defer(record, retry_after or 30)
+            self.defer(record, retry_after or 30, payload=payload)
             return False
         if completion in ("INVALID", "NOT_FOUND", "CONFLICT"):
             diagnostic("COMPLETION_CONSISTENCY")
             return True  # Critical consistency failure; never resend an already attempted HTTP call.
-        self.defer(record)
+        self.defer(record, payload=payload)
         return False
 
     def run_browse(self, record, payload, token, deadline):
+        attempt = self.receive_attempt(record)
+        def measured(stage, call):
+            started = self.monotonic()
+            category = "ERROR"
+            try:
+                result = call()
+                category = (result.get("outcome", "OK") if isinstance(result, dict) else
+                            result[0] if isinstance(result, (tuple, list)) and result else "OTHER")
+                return result
+            finally:
+                timing(stage, started, self.monotonic, payload, attempt, category)
         if payload["kind"] == "CALLBACK":
             # No success claim; acknowledge before any Aurora resume/read.
-            self.acknowledger(token, self.bot_id, payload["private_chat_id"],
-                payload["callback_id"], min(deadline, self.monotonic()+2), self.monotonic)
+            measured("callback_ack", lambda: self.acknowledger(token, self.bot_id,
+                payload["private_chat_id"], payload["callback_id"],
+                min(deadline, self.monotonic()+2), self.monotonic))
         db = BrowseDatabase(self.rds or sdk_client("rds-data", 2, 8),
                             self.cluster, self.database_name, self.secret)
+        def call(operation, request):
+            return measured("db_"+operation, lambda: db.call(operation, request))
+        def complete(request):
+            # Retry only the same fenced completion, never repeat uncertain HTTP.
+            for index in range(3):
+                if deadline-self.monotonic()<10:
+                    raise TimeoutError("COMPLETION_BUDGET")
+                try:
+                    return call("complete", request)
+                except Exception:
+                    if index == 2:
+                        raise
         try:
             try:
-                result = db.call("process", payload)
+                result = call("process", payload)
             except Exception:
-                observed = db.call("reconcile", payload)
+                observed = call("reconcile", payload)
                 if observed["outcome"] == "NOT_FOUND":
-                    result = db.call("process", payload)  # Identical update, one explicit retry.
+                    result = call("process", payload)  # Identical update, one explicit retry.
                 elif observed["outcome"] == "FOUND":
                     result = {"outcome": "REPLAY"}
                 else:
                     return True
             if result["outcome"] not in ("OK", "REPLAY"):
                 return True
-            if expired(payload, self.wall()) or deadline-self.monotonic()<20:
-                self.defer(record)
-                return False
-            claim = db.call("claim", payload)
-            if claim["outcome"] != "OK":
+            for delivery_attempt in range(2):
+                if expired(payload, self.wall()) or deadline-self.monotonic()<20:
+                    self.defer(record, payload=payload)
+                    return False
+                claim = call("claim", payload)
+                if claim["outcome"] != "OK":
+                    return True
+                screen = render_screen(claim["screen"], self.website)
+                if expired(payload, self.wall()) or deadline-self.monotonic()<10:
+                    delivery, message, retry = "PROVEN_NOT_DELIVERED", None, None
+                else:
+                    delivery, message, retry, _ = measured("telegram_screen", lambda: self.screen_sender(
+                        token, self.bot_id, payload["private_chat_id"], screen,
+                        claim["message_id"], deadline-10, self.monotonic))
+                replacement = (delivery == "UNUSABLE" and claim["message_id"] is not None
+                               and payload["kind"] in ("MENU", "HELP") and delivery_attempt == 0)
+                if delivery == "UNUSABLE" and not replacement:
+                    delivery = "PERMANENT"
+                if retry is not None and (retry > 60 or self.wall()+retry > payload["received_at"]+300):
+                    delivery = "PERMANENT"
+                done = complete(dict(payload, claim=claim["claim"], result=delivery,
+                                     delivered_message_id=message))
+                if replacement and done["outcome"] == "PENDING":
+                    continue  # SQL has authorized exactly one replacement claim.
+                if done["outcome"] == "PENDING":
+                    self.defer(record, retry or 30, payload=payload)
+                    return False
+                if done["outcome"] == "SENT" and payload["kind"] == "MENU" \
+                        and payload.get("command_message_id") is not None and deadline>self.monotonic():
+                    try:
+                        measured("command_delete", lambda: self.command_deleter(token, self.bot_id,
+                            payload["private_chat_id"], payload["command_message_id"],
+                            min(deadline, self.monotonic()+2), self.monotonic))
+                    except Exception:
+                        pass  # Best effort only; never change persisted navigation or feedback.
                 return True
-            screen = render_screen(claim["screen"], self.website)
-            if expired(payload, self.wall()) or deadline-self.monotonic()<10:
-                delivery, message, retry = "PROVEN_NOT_DELIVERED", None, None
-            else:
-                delivery, message, retry, _ = self.screen_sender(token, self.bot_id,
-                    payload["private_chat_id"], screen, claim["message_id"], deadline,
-                    self.monotonic)
-            if retry is not None and (retry > 60 or self.wall()+retry > payload["received_at"]+300):
-                delivery = "PERMANENT"
-            completion = dict(payload, claim=claim["claim"], result=delivery,
-                              delivered_message_id=message)
-            # Same fenced completion may be retried; HTTP is never repeated here.
-            for attempt in range(3):
-                try:
-                    done = db.call("complete", completion)
-                    break
-                except Exception:
-                    if attempt == 2:
-                        raise
-            if done["outcome"] == "PENDING":
-                self.defer(record, retry or 30)
-                return False
             return True
         except Exception:
-            self.defer(record)
+            timing("deferral", self.monotonic(), self.monotonic, payload, attempt, "DEFERRED")
+            self.defer(record, payload=payload)
             return False
 
     def handle(self, event, context=None):

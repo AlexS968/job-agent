@@ -24,6 +24,19 @@ def canonical_id(value):
         len(value) <= 19 and int(value) <= MAX_BIGINT
 
 
+def timing(stage, started, monotonic, payload=None, attempt=1, outcome="OK"):
+    # Correlation is a one-way marker, never an actor/chat/message ID or command body.
+    marker = hashlib.sha256(json.dumps([payload.get("bot_id"), payload.get("update_id")],
+        separators=(",", ":")).encode()).hexdigest()[:16] if payload else None
+    categories = {"OK", "ERROR", "REPLAY", "PENDING", "SENT", "STALE", "SILENT", "BUSY",
+                  "DELIVERED", "AMBIGUOUS", "UNUSABLE", "PERMANENT", "PROVEN_NOT_DELIVERED",
+                  "UNCERTAIN", "FAILED_PERMANENT", "DEFERRED"}
+    print(json.dumps({"event": "TELEGRAM_TIMING", "stage": stage,
+        "duration_ms": max(0, round((monotonic()-started)*1000)),
+        "attempt": attempt, "outcome": outcome if outcome in categories else "OTHER",
+        "correlation": marker}, separators=(",", ":")))
+
+
 def unique_pairs(pairs):
     result = {}
     for key, value in pairs:
@@ -120,10 +133,12 @@ def parse_update(body, bot_id, wall_time):
                and entity["length"] == len(command) for entity in entities):
         return None
     if text in ("/start", "/help"):
+        if not integer(message.get("message_id"), positive=True):
+            raise ValueError("invalid command message ID")
         return {"v": 2, "bot_id": bot_id, "update_id": update["update_id"],
                 "kind": "MENU" if text == "/start" else "HELP", "user_id": user,
                 "private_chat_id": private_chat, "message_date": date,
-                "received_at": int(wall_time)}
+                "received_at": int(wall_time), "command_message_id": message["message_id"]}
     if text == "/status":
         kind, digest = "STATUS", None
     else:
@@ -219,6 +234,10 @@ def validate_browse_payload(value):
     common = {"v", "bot_id", "update_id", "kind", "user_id", "private_chat_id", "received_at"}
     callback = value.get("kind") == "CALLBACK"
     expected = common | ({"message_id", "callback_id", "action"} if callback else {"message_date"})
+    if not callback and "command_message_id" in value:
+        expected.add("command_message_id")
+        if not integer(value["command_message_id"], positive=True):
+            raise ValueError("invalid command message ID")
     if set(value) != expected or type(value["v"]) is not int or value["v"] != 2 \
             or value["kind"] not in ("MENU", "HELP", "CALLBACK") \
             or not canonical_id(value["bot_id"]) or not integer(value["update_id"]) \

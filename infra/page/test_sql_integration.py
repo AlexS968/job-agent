@@ -364,6 +364,106 @@ ROLLBACK;
 """)
                 self.assertEqual(['f|0',f'REASONS|{literal}|0','OK',f'SAVED|{literal}|1','REPLAY','SAVED','OK','OK',f'{literal}|1',f'2|{literal}','2'],rows)
 
+    def test_telegram_working_message_reuse_pending_and_command_identity(self):
+        rows=self.sql(self.c2_fixture()+"""
+DO $$ DECLARE k text; q jsonb; c jsonb; BEGIN
+ FOREACH k IN ARRAY ARRAY['DETAILS','COLLAPSE','CHOOSE_NEED_MORE_INFO','REASON_SALARY_UNKNOWN',
+   'REASON_OTHER','SAVE_REASONS','MENU'] LOOP
+  IF pg_temp.c2_click(k)<>'OK' OR (SELECT result->>'message_id' FROM c2_state)<>'800'
+  THEN RAISE EXCEPTION 'working message changed at %',k; END IF;
+ END LOOP;
+ FOREACH k IN ARRAY ARRAY['MENU','MENU','HELP','MENU'] LOOP
+  SELECT p||jsonb_build_object('update_id',910000+(CASE k WHEN 'HELP' THEN 5 ELSE 1 END)) INTO q FROM c1_request;
+  -- Every explicit command gets a fresh update, including repeated Menu.
+  q:=q||jsonb_build_object('kind',k,'update_id',(SELECT max(update_id)+1 FROM telegram_browse_receipts),
+                         'command_message_id',77);
+  IF public.telegram_browse_process(q)->>'outcome'<>'OK' THEN RAISE EXCEPTION 'command not processed'; END IF;
+  c:=public.telegram_browse_claim(q);
+  IF c->>'message_id'<>'800' THEN RAISE EXCEPTION 'command did not reuse'; END IF;
+  IF k='MENU' AND c->'screen'->>'recovery'<>'SAVED' THEN RAISE EXCEPTION 'lost saved recovery'; END IF;
+  PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','DELIVERED','delivered_message_id',800));
+  IF public.telegram_browse_process(q)->>'outcome'<>'REPLAY' THEN RAISE EXCEPTION 'not replay'; END IF;
+  IF public.telegram_browse_claim(q)->>'outcome'<>'SENT' THEN RAISE EXCEPTION 'replay authorized delivery'; END IF;
+  IF public.telegram_browse_process(q||jsonb_build_object('command_message_id',78))->>'outcome'<>'CONFLICT'
+   THEN RAISE EXCEPTION 'command identity not sealed'; END IF;
+ END LOOP;
+END $$;
+SELECT count(*),max(owner_reasons::text) FROM review_feedback;
+SELECT message_id FROM telegram_browse_navigation;
+SELECT public.telegram_browse_fingerprint(p) IS NOT NULL,
+ public.telegram_browse_fingerprint(p||'{"command_message_id":true}'::jsonb) IS NULL,
+ public.telegram_browse_fingerprint(p||'{"command_message_id":null}'::jsonb) IS NULL
+FROM c1_request;
+ROLLBACK;
+""")
+        self.assertEqual(['1|["SALARY_UNKNOWN", "OTHER"]','800','t|t|t'],rows)
+
+    def test_telegram_working_message_uncertain_and_replacement_fencing(self):
+        rows=self.sql(self.c1_fixture()+"""
+DO $$ DECLARE q jsonb; c jsonb; old_q jsonb; old_c jsonb; new_c jsonb; BEGIN
+ SELECT p INTO q FROM c1_request;
+ PERFORM public.telegram_browse_process(q); c:=public.telegram_browse_claim(q);
+ IF c->'message_id'<>'null'::jsonb THEN RAISE EXCEPTION 'first send bound'; END IF;
+ PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','AMBIGUOUS'));
+ IF public.telegram_browse_process(q)->>'outcome'<>'REPLAY' OR public.telegram_browse_claim(q)->>'outcome'<>'UNCERTAIN'
+ THEN RAISE EXCEPTION 'uncertain initial send replayed'; END IF;
+ old_q:=q; old_c:=c;
+ q:=q||jsonb_build_object('update_id',920001,'command_message_id',77);
+ PERFORM public.telegram_browse_process(q); c:=public.telegram_browse_claim(q);
+ IF c->'message_id'<>'null'::jsonb THEN RAISE EXCEPTION 'fresh send has no confirmed target'; END IF;
+ PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','DELIVERED','delivered_message_id',801));
+ IF public.telegram_browse_complete(old_q||jsonb_build_object('claim',old_c->>'claim','result','DELIVERED','delivered_message_id',999))->>'outcome'<>'STALE'
+ THEN RAISE EXCEPTION 'late completion accepted'; END IF;
+ q:=q||jsonb_build_object('update_id',920002);
+ PERFORM public.telegram_browse_process(q); c:=public.telegram_browse_claim(q);
+ IF c->>'message_id'<>'801' THEN RAISE EXCEPTION 'edit target lost'; END IF;
+ PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','AMBIGUOUS'));
+ IF (SELECT message_id FROM telegram_browse_navigation)<>801 THEN RAISE EXCEPTION 'uncertain edit cleared binding'; END IF;
+ q:=q||jsonb_build_object('update_id',920003);
+ PERFORM public.telegram_browse_process(q); c:=public.telegram_browse_claim(q);
+ IF c->>'message_id'<>'801' THEN RAISE EXCEPTION 'fresh start must edit known ID'; END IF;
+ old_c:=c;
+ IF public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','UNUSABLE'))->>'outcome'<>'PENDING'
+ THEN RAISE EXCEPTION 'replacement not authorized'; END IF;
+ new_c:=public.telegram_browse_claim(q);
+ IF new_c->'message_id'<>'null'::jsonb OR new_c->>'claim'=old_c->>'claim' THEN RAISE EXCEPTION 'replacement unfenced'; END IF;
+ IF public.telegram_browse_complete(q||jsonb_build_object('claim',old_c->>'claim','result','DELIVERED','delivered_message_id',801))->>'outcome'<>'STALE'
+ THEN RAISE EXCEPTION 'old edit claim overwrote replacement'; END IF;
+ PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',new_c->>'claim','result','DELIVERED','delivered_message_id',802));
+ IF public.telegram_browse_claim(q)->>'outcome'<>'SENT' THEN RAISE EXCEPTION 'replacement repeated'; END IF;
+END $$;
+SELECT message_id FROM telegram_browse_navigation;
+SELECT count(*) FROM telegram_browse_receipts WHERE replacement_used;
+SELECT count(*) FROM review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['802','1','0'],rows)
+
+    def test_telegram_working_message_replacement_is_single_attempt_and_authorized(self):
+        rows=self.sql(self.c2_fixture()+"""
+DO $$ DECLARE q jsonb; c jsonb; BEGIN
+ SELECT p||jsonb_build_object('update_id',930001,'command_message_id',77) INTO q FROM c1_request;
+ PERFORM public.telegram_browse_process(q); c:=public.telegram_browse_claim(q);
+ -- A definitive failure after the third edit still permits one replacement.
+ UPDATE telegram_browse_receipts SET attempts=3 WHERE update_id=930001;
+ PERFORM public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','UNUSABLE'));
+ c:=public.telegram_browse_claim(q);
+ IF c->>'outcome'<>'OK' OR c->'message_id'<>'null'::jsonb THEN RAISE EXCEPTION 'replacement refused'; END IF;
+ IF public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','PROVEN_NOT_DELIVERED'))->>'outcome'<>'FAILED_PERMANENT'
+ THEN RAISE EXCEPTION 'replacement send was retryable'; END IF;
+ IF public.telegram_browse_claim(q)->>'outcome'<>'FAILED_PERMANENT' THEN RAISE EXCEPTION 'extra replacement'; END IF;
+ UPDATE telegram_browse_navigation SET message_id=800;
+ q:=q||jsonb_build_object('update_id',930002);
+ PERFORM public.telegram_browse_process(q); c:=public.telegram_browse_claim(q);
+ UPDATE agent_accounts SET state='SUSPENDED';
+ IF public.telegram_browse_complete(q||jsonb_build_object('claim',c->>'claim','result','UNUSABLE'))->>'outcome'<>'INVALID'
+ THEN RAISE EXCEPTION 'revoked replacement authorized'; END IF;
+END $$;
+SELECT attempts FROM telegram_browse_receipts WHERE update_id=930001;
+ROLLBACK;
+""")
+        self.assertEqual(['4'],rows)
+
     def test_shared_reasons_history_reader_owner_and_legacy(self):
         def bind(statement, **values):
             for key in sorted(values, key=len, reverse=True):
@@ -1005,6 +1105,17 @@ DELETE FROM employers WHERE id=88001;
         self.assertEqual({'position':1,'total':2,'undecided':2},{k:back['screen']['counters'][k] for k in ('position','total','undecided')})
         self.assertNotIn('BACK',back['screen']['actions'])
         self.assertEqual(['2|0'],self.sql("SELECT (SELECT count(*) FROM telegram_browse_members WHERE visited),(SELECT count(*) FROM review_feedback);"))
+        start=dict(v=2,bot_id='123',update_id=991007,kind='MENU',user_id=456,private_chat_id=456,
+                   received_at=int(time.time()),message_date=int(time.time()),command_message_id=77)
+        callback=dict(back_a,update_id=991008,callback_id='during_start',action=back['screen']['actions']['NEXT'])
+        outcomes=race([start,callback])
+        self.assertEqual('OK',outcomes[0]);self.assertIn(outcomes[1],('OK','STALE'))
+        reused=finish(start)
+        self.assertEqual(800,reused['message_id'])
+        obsolete=dict(callback,update_id=991009,callback_id='obsolete_after_start')
+        self.assertEqual(['STALE'],self.sql("SELECT public.telegram_browse_process('"+json.dumps(obsolete)+"'::jsonb)->>'outcome';"))
+        self.assertEqual(['800|0'],self.sql("SELECT message_id,(SELECT count(*) FROM review_feedback) FROM telegram_browse_navigation;"))
+
 
 
     def test_telegram_selection_matrix_and_geography(self):

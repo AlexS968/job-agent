@@ -6,7 +6,7 @@ import os
 import re
 import time
 
-from telegram_shared import canonical_id, decode_body, parse_update, validate_payload
+from telegram_shared import canonical_id, decode_body, parse_update, validate_payload, timing
 
 SECRET = re.compile(r"[A-Za-z0-9_-]{1,256}\Z")
 CONTENT_TYPE = re.compile(r"application/json(?:\s*;\s*charset\s*=\s*(?:[A-Za-z0-9_-]+|\"[A-Za-z0-9_-]+\"))?\Z", re.I)
@@ -78,7 +78,9 @@ class Ingress:
         try:
             if deadline - self.monotonic() < 3:
                 return {"statusCode": 503, "body": ""}
+            started = self.monotonic()
             secret, allowlist = self.configuration()
+            timing("ingress_config", started, self.monotonic)
         except Exception:
             return {"statusCode": 503, "body": ""}
         if not hmac.compare_digest(supplied.encode("utf-8"), secret):
@@ -95,6 +97,7 @@ class Ingress:
             return {"statusCode": 200, "body": ""}
         if deadline - self.monotonic() < 3:
             return {"statusCode": 503, "body": ""}
+        started = self.monotonic()
         try:
             message = validate_payload(payload)
             client = self.sqs or sdk_client("sqs", 2, 3)
@@ -104,7 +107,9 @@ class Ingress:
             if not isinstance(sent, dict) or not isinstance(sent.get("MessageId"), str) \
                     or not sent["MessageId"]:
                 raise ValueError("unconfirmed queue send")
+            timing("enqueue", started, self.monotonic, payload)
         except Exception:
+            timing("enqueue", started, self.monotonic, payload, outcome="ERROR")
             return {"statusCode": 503, "body": ""}
         return {"statusCode": 200, "body": ""}
 
