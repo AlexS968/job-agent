@@ -557,3 +557,175 @@ application suites, build, scan or external operation was repeated for P1.
 
 Focused diff, exact command/results and execution history:
 `/private/tmp/job-agent-release-finalization-p1/HANDOFF.md`.
+
+## Cost-control corrections — activation prerequisite
+
+These controls reduce financial exposure; they are **not a hard spending cap**.
+No production operation or resource deletion was performed to implement them.
+The earlier setup hash is superseded by the newly rendered cost-control setup;
+use the exact inventory/hash in the correction handoff, not an earlier setup.
+
+### C1 — application image tar retention
+
+A deploy runner does not hydrate `java-image.tar`. Terminal completion now tags
+all existing exact-key S3 object versions remotely, without downloading the tar.
+Abandon and approved restore do the same before releasing the lock; ordinary
+failure/unresolved releases do not tag the tar. Version listing is paginated;
+lookup/tagging failure remains blocking and resumable. The existing tagged release
+lifecycle expires current versions after 30 days and noncurrent versions after
+one day. Expiration is asynchronous, not guaranteed physical deletion at that time.
+No lifecycle rule on unrelated documents is changed.
+
+### C2 — ECR retention proposal, awaiting owner decision
+
+**Proposal only. No deletion, lifecycle-policy change or cleanup implementation.**
+For `release-<sha>` image digests, protect the union of:
+- current deployed and previous deployed digests;
+- every unresolved release's image digest;
+- every image referenced by an ACTIVE task definition, any schedule target or
+  a still-running/pending task (including tasks on an INACTIVE definition).
+
+In addition, retain the three newest unprotected release-image digests; propose
+removal of older unprotected release images only after a fresh reference scan and
+an owner-reviewed deletion list. Stop on unresolved references or inspection errors.
+Do not delete a digest carrying unrelated tags, or assume a missing journal means
+an image is unreferenced. Never implement this through a simple ECR count lifecycle
+rule: that rule cannot inspect these external references.
+
+The bound is **three unprotected images plus the protected set**, not an absolute
+repository-size bound. ACTIVE task definitions can protect many historical images;
+therefore this proposal may reclaim little until the owner separately agrees how
+to retire unused definitions. No definition retirement is authorized here. The owner
+must accept this limitation or choose a separate retirement policy before C2 is
+implemented. No ECR delete authority was added to the release roles.
+
+### C3 — capacity, count and invocation controls
+
+Routine `plan_scope` rejects changed or unknown protected attributes with
+`COST_CONFIGURATION_REVIEW_REQUIRED`:
+- ECS task cpu, memory and ephemeral storage;
+- Lambda memory, timeout, reserved concurrency and ephemeral storage;
+- event-source mapping batch size and scaling/maximum-concurrency block;
+- schedule task count, retry policy and target input.
+
+Existing expression/timezone/state/window guards remain in force. Computed target
+ARN revision changes alone are allowed. The controller's temporary pauses and exact
+restoration remain separate desired-state operations and do not weaken the plan
+checks. An intentional sizing/frequency change needs a separate reviewed infrastructure
+change with explicit before/after values and cost assumptions, applied through an
+owner-authorized procedure; then reconcile the verified configuration/baseline and
+prepare a fresh ordinary release. There is no bypass flag for the routine guard.
+The guard is code enforcement, not an IAM or invoice cap.
+
+### C4 — migration deadline and recorded-task stop
+
+A release persists a 1,200-second deadline before its one migration launch. Resume
+uses that deadline rather than extending it. At expiry the controller verifies cluster ARN, exact recorded task ARN and
+task-definition ARN, `job-agent-p5a-migrate` family and release `startedBy`. Only if
+the task is still running and is not already stopping does it record stop intent
+immediately before calling StopTask for that task. It waits at most 30 two-second polls for STOPPED and records confirmation
+or an unresolved outcome. After confirmed stop it reads Flyway version, script,
+checksum and success history into private evidence. It does not infer rollback,
+mark migration success, replay migration or restore processing. An unresolved stop
+keeps the release lock and is reported as `MIGRATION_STOP_UNCONFIRMED`.
+
+If the original runner dies, dispatch the recorded revision/CI run with
+`stop-migration-request`. The prepare job requests the recorded approval; the
+production job shows action `stop-migration` and requires owner approval. It validates
+release binding and observes the recorded task (including a lost RunTask response)
+without launching one. It can reassert the idempotent stop after verifying the same
+running task. Afterwards a reviewed schema/code recovery is required; ordinary resume
+rejects `MIGRATION_STOP_REQUIRES_OPERATOR_REVIEW`.
+
+Only deploy receives `ecs:StopTask`, on
+`arn:aws:ecs:us-east-1:212857059160:task/job-agent-p5a-batch/*`, with an exact
+`ecs:cluster` ARN condition. Prepare receives none. AWS supports task-resource and
+cluster/tag conditions for StopTask, but no StopTask condition for task-definition
+family, startedBy or a future dynamically launched task ARN. Thus valid deploy
+credentials could stop another task in that cluster; release-specific identity is a
+controller check, not an IAM boundary. No task tagging or other new authority is added.
+
+**A runner-side deadline is not an independent watchdog or a spending cap.** A dead
+runner cannot issue StopTask. The owner must use the protected recorded-task stop or
+the manual emergency procedure below. Cancelling Actions does not stop AWS work.
+
+### ECS CPU/memory IAM finding (report only)
+
+The current [AWS ECS Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_ecs.html)
+lists numeric `ecs:task-cpu` and `ecs:task-memory` condition keys for both
+RegisterTaskDefinition and RunTask. Their documented values are request CPU units
+(1,024 = one vCPU) and memory in MiB. They can support request-sizing IAM conditions,
+including task-level RunTask sizing requests; this correction does not install them.
+
+Do not assume these keys cap aggregate concurrent tasks, duration, request count,
+container-level overrides, or effective inherited sizing when overrides are omitted.
+Those context/evaluation details have not been tested live. A future IAM sizing policy
+must account for omitted values and existing definitions and be separately reviewed.
+The SAR supports no StopTask startedBy/family condition. Reference inspected during
+this correction; no live IAM simulation or enforcement is claimed.
+
+### Manual emergency cost response (owner credentials)
+
+Use the recorded account/region and existing resource identifiers. These are owner
+emergency actions, not automatically authorized production operations. In particular,
+stopping the database interrupts both interfaces and scheduled processing.
+
+1. Prevent new releases: set `RELEASE_AUTOMATION_ENABLED=false`, disable the Production
+   release workflow, reject pending production approvals, then cancel remaining jobs.
+2. Revoke release access: remove both OIDC role trust relationships **and revoke already
+   issued role sessions**, using [AWS's session-revocation procedure](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_revoke-sessions.html). Trust removal alone
+   does not invalidate existing credentials; preserve the reviewed configuration so it
+   can later be restored deliberately.
+3. Stop workloads separately: disable both schedules; list and stop affected running
+   tasks in `job-agent-p5a-batch`; disable the Telegram event-source mapping and set
+   reserved concurrency to zero on affected Lambda functions. If Aurora is the cost
+   source, stop the stoppable database cluster using owner access. A stopped RDS/Aurora
+   cluster can restart automatically after its supported stop period, and storage costs
+   continue; verify service behaviour rather than treating stop as permanent removal.
+4. Verify actual stopped/disabled states and Flyway history before restoring anything.
+   Inspect partial schema/application deployment; do not reset the boundary, retry a
+   migration blindly or erase journal evidence.
+
+Cancelling a runner or revoking credentials does **not** stop running AWS work.
+Setting Lambda concurrency to zero prevents new invocations but does not kill an
+already-running invocation. For a single hung migration, first use the journal's task
+and definition: `aws ecs describe-tasks --profile job-agent --region us-east-1
+--cluster job-agent-p5a-batch --tasks <recorded-task-arn>`. Verify task identity against
+the release, then `aws ecs stop-task` with that exact cluster/task and an emergency
+reason. Confirm STOPPED and read Flyway; never substitute a task guessed from a name.
+
+### Owner checks before activation
+
+- Read applied Fargate On-Demand vCPU and Lambda concurrency quotas without raising
+  them. Record the actual values and shared workload exposure. Quotas are ceilings,
+  not dollar budgets; existing concurrency/sizing settings still matter.
+- Confirm an existing AWS Budget or anomaly notification reaches the owner. Merely
+  finding configuration is not proof of delivery. Notifications may lag usage and do
+  not stop consumption; no hard invoice limit is claimed.
+- Review the new setup hash and exact StopTask grant; complete the existing boundary,
+  OIDC/environment/S3/workflow read-backs before enabling automation.
+- Decide C2 retention separately before any ECR cleanup implementation.
+
+### C4-1 — observe natural exit without inventing a stop
+
+If no prior `migration_stop` intent exists and the task is already STOPPED, the
+stop request records a non-blocking `migration_stop_observation` of `already_exited`
+with its reported container exit code (or null if unavailable). It does not claim
+StopTask was called, mark migration success or restore processing. If the task is
+already stopping, bounded polling follows the same observation path once STOPPED.
+If it does not stop within that wait, `MIGRATION_STOP_UNCONFIRMED` retains the lock
+without inventing a blocking stop intent; an approved retry may observe it again.
+
+The owner may resume the same release through normal verification of exit code,
+image digest and Flyway history. Non-zero exit, an explicit external-stop code,
+wrong digest or incomplete history still fails; no task is relaunched. The deadline
+path performs the same distinction when a task exits just before the fresh stop read.
+Only normal deploy verification may subsequently restore processing.
+
+Once an actual StopTask attempt has an intent, including a lost response, the
+existing operator-review block stays. A residual race remains: the task may exit
+after the final DescribeTasks but before StopTask. The API was then attempted and
+its intent is deliberately retained; the controller does not infer that it caused
+the exit. Runner loss between durable intent and the API call is also ambiguous and
+remains conservative. This does not provide an atomic check-and-stop or exactly-once
+external operation. No IAM/setup change is needed for C4-1.

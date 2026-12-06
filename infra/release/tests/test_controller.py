@@ -129,18 +129,19 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual('DISABLED',request['State']);self.assertEqual('new',request['Target']['EcsParameters']['TaskDefinitionArn'])
 
     def test_completed_migration_with_lost_response_reconciles_stopped_task(self):
-        c=self.app();ecs=client('ecs');c.clients={'ecs':ecs};c.config={'ecs_cluster':'cluster'}
+        c=self.app();ecs=client('ecs');c.clients={'ecs':ecs};c.config={'ecs_cluster':f'arn:aws:ecs:{REGION}:{ACCOUNT}:cluster/job-agent-p5a-batch'}
         definition=f'arn:aws:ecs:{REGION}:{ACCOUNT}:task-definition/job-agent-p5a-migrate:29'
         task=f'arn:aws:ecs:{REGION}:{ACCOUNT}:task/job-agent-p5a-batch/'+'a'*32
         c.manifest={'migrations':{'V47__a.sql':'x','V48__b.sql':'y'},'pending_migrations':['V48__b.sql'],'image_digest':'sha256:'+'1'*64}
         c.state['operations']={'migration_definition':{'status':'done','result':definition},'migration_task':{'status':'intent'}}
+        c.state['migration_deadline_at']=0
         # The database write finished; only the RunTask response/checkpoint was lost.
         c.sql=Mock(side_effect=[[[{'stringValue':'47'},{'stringValue':'V47__a.sql'},{'longValue':1},{'booleanValue':True}],[{'stringValue':'48'},{'stringValue':'V48__b.sql'},{'longValue':2},{'booleanValue':True}]],[[{'stringValue':'V47__a.sql'},{'booleanValue':True}],[{'stringValue':'V48__b.sql'},{'booleanValue':True}]]])
-        stopped={'taskArn':task,'taskDefinitionArn':definition,'lastStatus':'STOPPED','startedBy':'release-'+c.revision[:24],'containers':[{'name':'job-agent','exitCode':0,'imageDigest':c.manifest['image_digest']}]}
+        stopped={'clusterArn':c.config['ecs_cluster'],'taskArn':task,'taskDefinitionArn':definition,'lastStatus':'STOPPED','startedBy':'release-'+c.revision[:24],'containers':[{'name':'job-agent','exitCode':0,'imageDigest':c.manifest['image_digest']}]}
         with Stubber(ecs) as stub:
-            stub.add_response('list_tasks',{'taskArns':[]},{'cluster':'cluster','family':'job-agent-p5a-migrate','desiredStatus':'RUNNING','maxResults':100})
-            stub.add_response('list_tasks',{'taskArns':[task]},{'cluster':'cluster','family':'job-agent-p5a-migrate','desiredStatus':'STOPPED','maxResults':100})
-            for _ in range(2):stub.add_response('describe_tasks',{'tasks':[stopped],'failures':[]},{'cluster':'cluster','tasks':[task]})
+            stub.add_response('list_tasks',{'taskArns':[]},{'cluster':c.config['ecs_cluster'],'family':'job-agent-p5a-migrate','desiredStatus':'RUNNING','maxResults':100})
+            stub.add_response('list_tasks',{'taskArns':[task]},{'cluster':c.config['ecs_cluster'],'family':'job-agent-p5a-migrate','desiredStatus':'STOPPED','maxResults':100})
+            for _ in range(2):stub.add_response('describe_tasks',{'tasks':[stopped],'failures':[]},{'cluster':c.config['ecs_cluster'],'tasks':[task]})
             c.migrate();stub.assert_no_pending_responses()
         self.assertEqual(task,c.state['operations']['migration_task']['result'])
 

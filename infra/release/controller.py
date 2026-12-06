@@ -221,6 +221,7 @@ class Controller:
             # resolves it as absent. Network/read failure retains the lock and intent.
             self.state['operations']['publish'] = {'status':'done','result':result,'resolution':'published' if result else 'absent'}
             self.checkpoint()
+        self.tag_completed(self.remote('java-image.tar'), optional=True)
         self.state['phase']='abandoned'; self.checkpoint(); self.store.finish(self.revision)
         self.outputs({'revision':self.revision,'deploy':'false'})
         self.summary({'revision':self.revision,'status':'ABANDONED_BEFORE_PRODUCTION_MUTATIONS','artifacts':'Retained; no implicit image deletion'})
@@ -231,6 +232,14 @@ class Controller:
         require(self.state and self.state['phase'] in ('prepared','deploying','restoring','restored'), 'RELEASE_NOT_RESTORABLE')
         self.hydrate()
         self.outputs(self.state['approval'] | {'deploy':'true','deploy_action':'restore'})
+
+    def stop_migration_request(self):
+        """Request a protected stop without prepare-role mutation authority."""
+        self.verify_github(); self.verify_environment()
+        require(self.state and self.state['phase'] == 'deploying' and
+                'migration_task' in self.state['operations'], 'NO_RECORDED_MIGRATION')
+        self.hydrate()
+        self.outputs(self.state['approval'] | {'deploy':'true','deploy_action':'stop-migration'})
 
     @staticmethod
     def restore_compatibility(pending, migrations):
@@ -303,6 +312,7 @@ class Controller:
         for file,field in (('inputs.json','inputs_sha256'),('plan.json','plan_json_sha256')):
             require(digest((self.root/file).read_bytes())==self.manifest[field], 'APPROVED_PRIVATE_EVIDENCE_CHANGED')
         if self.state['phase'] == 'restored':
+            self.tag_completed(self.remote('java-image.tar'), optional=True)
             self.store.finish(self.revision); return
         self.verify_operational_state(original)
         if 'apply' in self.state['operations']:
@@ -318,6 +328,7 @@ class Controller:
         self.restore(original,{})
         self.wait_restored(original)
         self.verify_operational_state(original)
+        self.tag_completed(self.remote('java-image.tar'), optional=True)
         self.state['phase']='restored'; self.checkpoint(); self.store.finish(self.revision)
         self.summary({'revision':self.revision,'status':'RESTORED_WITHOUT_DEPLOYMENT','migration_rollback':False})
 
@@ -486,7 +497,117 @@ class Controller:
             require(paused['concurrency']==0 and paused['mapping']['State']=='Disabled','REQUIRED_PAUSE_NOT_CONFIRMED')
         require(all(paused['schedules'][n]['State']=='DISABLED' for n in self.manifest['pause_schedules']), 'REQUIRED_PAUSE_NOT_CONFIRMED')
 
+    def locate_migration_task(self, definition):
+        ecs = self.client('ecs'); found = []
+        for status in ('RUNNING','STOPPED'):
+            page = ecs.list_tasks(cluster=self.config['ecs_cluster'], family='job-agent-p5a-migrate',
+                                  desiredStatus=status, maxResults=100)
+            require(not page.get('nextToken'), 'MIGRATION_LOOKUP_REQUIRES_OPERATOR')
+            if page['taskArns']:
+                response = ecs.describe_tasks(cluster=self.config['ecs_cluster'], tasks=page['taskArns'])
+                require(not response.get('failures'), 'MIGRATION_LOOKUP_UNAVAILABLE')
+                found.extend(t['taskArn'] for t in response['tasks'] if
+                             t.get('startedBy') == 'release-'+self.revision[:24] and
+                             t['taskDefinitionArn'] == definition)
+        found = list(set(found))
+        require(len(found) <= 1, 'MULTIPLE_MIGRATION_TASKS')
+        return found[0] if found else None
+
+    def recorded_migration_task(self):
+        operations = self.state['operations']
+        definition = operations.get('migration_definition', {})
+        require(definition.get('status') == 'done' and
+                re.fullmatch(f'arn:aws:ecs:{REGION}:{ACCOUNT}:task-definition/job-agent-p5a-migrate:[0-9]+',
+                             definition.get('result', '')), 'MIGRATION_IDENTITY_MISMATCH')
+        definition = definition['result']
+        require('migration_task' in operations, 'NO_RECORDED_MIGRATION')
+        def never_launch(): raise ReleaseError('MIGRATION_REPLAY_FORBIDDEN')
+        task = self.operation('migration_task', never_launch,
+                              lambda op: self.locate_migration_task(definition))
+        cluster = self.config['ecs_cluster']
+        cluster_name = cluster.rsplit('/',1)[-1]
+        require(re.fullmatch(f'arn:aws:ecs:{REGION}:{ACCOUNT}:task/{re.escape(cluster_name)}/[a-zA-Z0-9-]+', task),
+                'MIGRATION_IDENTITY_MISMATCH')
+        response = self.client('ecs').describe_tasks(cluster=cluster, tasks=[task])
+        require(not response.get('failures') and len(response.get('tasks', [])) == 1, 'MIGRATION_TASK_UNAVAILABLE')
+        value = response['tasks'][0]
+        require(value.get('taskArn') == task and value.get('clusterArn') == cluster and
+                value.get('taskDefinitionArn') == definition and
+                value.get('startedBy') == 'release-'+self.revision[:24], 'MIGRATION_IDENTITY_MISMATCH')
+        return value
+
+    def stop_recorded_migration(self):
+        """Record blocking intent only when this controller may issue StopTask."""
+        task = self.recorded_migration_task()
+        stop = self.state['operations'].get('migration_stop')
+        if stop:
+            require(stop.get('task') == task['taskArn'] and
+                    stop.get('definition') == task['taskDefinitionArn'], 'MIGRATION_IDENTITY_MISMATCH')
+        if task['lastStatus'] != 'STOPPED':
+            # An external stop or natural exit is not our StopTask attempt.
+            # Once our intent exists it stays conservative even after runner loss.
+            if task.get('desiredStatus') != 'STOPPED':
+                if stop is None:
+                    stop = {'status':'intent','task':task['taskArn'], 'definition':task['taskDefinitionArn'],
+                            'outcome':'requested','attempts':0}
+                    self.state['operations']['migration_stop'] = stop
+                stop.update(status='intent', outcome='requested', attempts=stop['attempts']+1)
+                self.checkpoint()  # Durable intent precedes the external call.
+                try:
+                    self.client('ecs').stop_task(cluster=self.config['ecs_cluster'], task=task['taskArn'],
+                                                 reason='Job Agent release migration deadline or approved recovery')
+                except Exception as error:
+                    stop.update(outcome='unconfirmed', error=error_category(error))
+                    self.checkpoint()
+            for _ in range(30):
+                task = self.recorded_migration_task()
+                if task['lastStatus'] == 'STOPPED': break
+                time.sleep(2)
+        if task['lastStatus'] != 'STOPPED':
+            if stop is not None:
+                stop.update(status='intent', outcome='unconfirmed')
+            else:
+                self.state['migration_stop_observation'] = {'outcome':'stopping_unconfirmed'}
+            self.checkpoint()
+            raise ReleaseError('MIGRATION_STOP_UNCONFIRMED')
+        if stop is None:
+            containers = task.get('containers', [])
+            exit_code = containers[0].get('exitCode') if len(containers) == 1 else None
+            self.state['migration_stop_observation'] = {'outcome':'already_exited','exit_code':exit_code}
+            self.checkpoint()
+            return {'stop':'not_attempted','outcome':'already_exited','exit_code':exit_code,
+                    'processing':'PAUSED_NORMAL_VERIFICATION_REQUIRED'}
+        stop.update(status='done', outcome='stopped'); self.checkpoint()
+        # A stopped task may have committed some migrations. Read back, do not
+        # infer rollback, mark migration_verified, reopen traffic or relaunch.
+        try:
+            rows = self.sql('SELECT version,script,checksum,success FROM public.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank')
+        except Exception:
+            stop['flyway_read'] = 'unconfirmed'; self.checkpoint()
+            raise ReleaseError('STOPPED_MIGRATION_FLYWAY_UNCONFIRMED') from None
+        stop.update(flyway_read='confirmed', flyway_history=rows); self.checkpoint()
+        return {'stop':'confirmed','flyway_read':'confirmed','processing':'NOT_RESTORED_REVIEW_REQUIRED'}
+
+    def migration_deadline_result(self):
+        # A task may exit between the wait-loop read and this fresh identity read.
+        self.stop_recorded_migration()
+        require('migration_stop' not in self.state['operations'], 'MIGRATION_DEADLINE_STOPPED_REQUIRES_REVIEW')
+        return self.recorded_migration_task()
+
+    def stop_migration(self, approval):
+        """Approval-gated recovery for the recorded task after original runner loss."""
+        self.verify_github(); self.verify_environment(); self.store.acquire(self.revision)
+        require(self.state and self.state['phase'] == 'deploying', 'RELEASE_NOT_DEPLOYING')
+        self.hydrate()
+        verify_binding(approval, self.manifest, (self.root/'release.tfplan').read_bytes())
+        require(self.state['approval'] == approval and self.manifest['ci_run'] == self.ci_run and
+                self.manifest['configuration_sha256'] == digest(encoded(self.config)), 'PREPARED_CONFIGURATION_CHANGED')
+        result = self.stop_recorded_migration()
+        status = 'MIGRATION_ALREADY_EXITED_NORMAL_VERIFICATION_REQUIRED' if result['stop'] == 'not_attempted' else 'MIGRATION_STOPPED_REVIEW_REQUIRED'
+        self.summary({'revision':self.revision,'status':status, **result})
+
     def migrate(self):
+        require('migration_stop' not in self.state['operations'], 'MIGRATION_STOP_REQUIRES_OPERATOR_REVIEW')
         rows = self.sql('SELECT version,script,checksum,success FROM public.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank')
         require(all(r[3].get('booleanValue') is True for r in rows), 'FLYWAY_HISTORY_FAILED')
         applied = {r[1]['stringValue'] for r in rows}
@@ -523,27 +644,22 @@ class Controller:
                 clientToken='release-'+self.revision, startedBy='release-'+self.revision[:24], networkConfiguration=self.config['network'])
             require(not r.get('failures') and len(r.get('tasks', [])) == 1, 'MIGRATION_LAUNCH_UNKNOWN')
             return r['tasks'][0]['taskArn']
-        def locate(op):
-            found=[]
-            # Include stopped tasks: a lost RunTask response may outlive the task itself.
-            for status in ('RUNNING','STOPPED'):
-                page=ecs.list_tasks(cluster=self.config['ecs_cluster'],family='job-agent-p5a-migrate',desiredStatus=status,maxResults=100)
-                require(not page.get('nextToken'), 'MIGRATION_LOOKUP_REQUIRES_OPERATOR')
-                if page['taskArns']:
-                    r=ecs.describe_tasks(cluster=self.config['ecs_cluster'],tasks=page['taskArns'])
-                    require(not r.get('failures'),'MIGRATION_LOOKUP_UNAVAILABLE')
-                    found.extend(t['taskArn'] for t in r['tasks'] if t.get('startedBy')=='release-'+self.revision[:24] and t['taskDefinitionArn']==definition)
-            require(len(found)<=1, 'MULTIPLE_MIGRATION_TASKS')
-            return found[0] if found else None
-        task = self.operation('migration_task', launch, locate)
+        if 'migration_deadline_at' not in self.state:
+            require('migration_task' not in self.state['operations'], 'MIGRATION_DEADLINE_UNAVAILABLE')
+            self.state['migration_deadline_at'] = time.time() + 1200
+            self.checkpoint()
+        self.operation('migration_task', launch, lambda op: self.locate_migration_task(definition))
         for _ in range(120):
-            r = ecs.describe_tasks(cluster=self.config['ecs_cluster'], tasks=[task])
-            require(not r.get('failures') and len(r['tasks']) == 1, 'MIGRATION_TASK_UNAVAILABLE')
-            t = r['tasks'][0]
+            t = self.recorded_migration_task()
             if t['lastStatus'] == 'STOPPED': break
-            time.sleep(10)
-        else: raise ReleaseError('MIGRATION_TASK_STILL_RUNNING')
-        require(t['taskDefinitionArn'] == definition and len(t['containers']) == 1 and
+            if time.time() >= self.state['migration_deadline_at']:
+                t = self.migration_deadline_result()
+                break
+            time.sleep(min(10, max(0, self.state['migration_deadline_at'] - time.time())))
+        else:
+            t = self.migration_deadline_result()
+        require(t['lastStatus'] == 'STOPPED' and t['taskDefinitionArn'] == definition and len(t['containers']) == 1 and
+                t.get('stopCode') in (None, 'EssentialContainerExited') and
                 t['containers'][0].get('exitCode') == 0 and t['containers'][0].get('imageDigest') == self.manifest['image_digest'], 'MIGRATION_FAILED')
         after = self.sql('SELECT script,success FROM public.flyway_schema_history WHERE version IS NOT NULL')
         require({r[0]['stringValue'] for r in after if r[1].get('booleanValue')} == expected, 'FLYWAY_OUTCOME_MISMATCH')
@@ -810,17 +926,27 @@ class Controller:
                       'owner_acceptance': 'Required only for changed user-visible behaviour',
                       'evidence': 'Private release evidence; raw plan/state are not public artifacts'})
 
-    def tag_completed(self, name):
-        key=self.store.prefix+name
-        versions=self.client('s3').list_object_versions(Bucket=self.store.bucket,Prefix=key,MaxKeys=1000)
-        require(not versions.get('IsTruncated'), 'RETENTION_VERSION_LOOKUP_UNRESOLVED')
-        # Tag every exact-key version: tagging only the latest would leave private
-        # superseded details on the bucket's unrelated 365-day default lifecycle.
-        found=[v for v in versions.get('Versions',[]) if v['Key']==key]
-        require(found, 'RETENTION_OBJECT_UNAVAILABLE')
-        for version in found:
-            self.client('s3').put_object_tagging(Bucket=self.store.bucket,Key=key,VersionId=version['VersionId'],
-                Tagging={'TagSet':[{'Key':'release-retention','Value':'completed'}]})
+    def tag_completed(self, name, optional=False):
+        key = self.store.prefix + name
+        request = {'Bucket':self.store.bucket, 'Prefix':key, 'MaxKeys':1000}
+        found = False
+        while True:
+            versions = self.client('s3').list_object_versions(**request)
+            # Tag exact-key object versions, not prefix siblings or delete markers.
+            for version in versions.get('Versions', []):
+                if version['Key'] != key: continue
+                found = True
+                self.client('s3').put_object_tagging(Bucket=self.store.bucket, Key=key,
+                    VersionId=version['VersionId'],
+                    Tagging={'TagSet':[{'Key':'release-retention','Value':'completed'}]})
+            if not versions.get('IsTruncated'): break
+            next_key, next_version = versions.get('NextKeyMarker'), versions.get('NextVersionIdMarker')
+            require(next_key and (next_key, next_version) !=
+                    (request.get('KeyMarker'),request.get('VersionIdMarker')), 'RETENTION_VERSION_LOOKUP_UNRESOLVED')
+            request['KeyMarker'] = next_key
+            if next_version: request['VersionIdMarker'] = next_version
+            else: request.pop('VersionIdMarker', None)
+        require(found or optional, 'RETENTION_OBJECT_UNAVAILABLE')
 
     def archive_evidence(self, completed=False):
         for file in self.root.iterdir():
@@ -828,6 +954,9 @@ class Controller:
                 self.upload(file.name)
                 if completed and file.name not in ('manifest.json','approval.json'):
                     self.tag_completed(self.remote(file.name))
+        if completed:
+            # Deploy runners intentionally do not download the large image tar.
+            self.tag_completed(self.remote('java-image.tar'), optional=True)
 
     def inspect(self):
         """Read-only recovery report; never releases a lock or retries a mutation."""
@@ -862,7 +991,7 @@ class Controller:
 
 
 def main():
-    parser = argparse.ArgumentParser(); parser.add_argument('stage', choices=('prepare', 'deploy', 'renew', 'abandon', 'inspect', 'restore-request', 'restore'))
+    parser = argparse.ArgumentParser(); parser.add_argument('stage', choices=('prepare', 'deploy', 'renew', 'abandon', 'inspect', 'restore-request', 'restore', 'stop-migration-request', 'stop-migration'))
     parser.add_argument('--revision', required=True); parser.add_argument('--ci-run', required=True, type=int)
     parser.add_argument('--manifest-hash'); parser.add_argument('--plan-hash')
     args = parser.parse_args(); controller = None
@@ -873,6 +1002,8 @@ def main():
         elif args.stage == 'abandon': controller.abandon()
         elif args.stage == 'inspect': controller.inspect()
         elif args.stage == 'restore-request': controller.restore_request()
+        elif args.stage == 'stop-migration-request': controller.stop_migration_request()
+        elif args.stage == 'stop-migration': controller.stop_migration({'revision':args.revision,'manifest_sha256':args.manifest_hash,'plan_sha256':args.plan_hash})
         elif args.stage == 'restore': controller.restore_release({'revision':args.revision,'manifest_sha256':args.manifest_hash,'plan_sha256':args.plan_hash})
         else: controller.deploy({'revision': args.revision, 'manifest_sha256': args.manifest_hash, 'plan_sha256': args.plan_hash})
     except Exception as error:

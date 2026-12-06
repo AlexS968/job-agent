@@ -90,6 +90,9 @@ def policies(config, state):
       statement(['ecs:TagResource'],task_families,{'StringEquals':{'ecs:CreateAction':'RegisterTaskDefinition'}}),
       statement(['ecs:DeregisterTaskDefinition'],['*']),
       statement(['ecs:RunTask'],[f'arn:aws:ecs:{REGION}:{ACCOUNT}:task-definition/job-agent-p5a-migrate:*'],{'ArnEquals':{'ecs:cluster':config['ecs_cluster']}}),
+      # StopTask cannot condition on startedBy or task-definition family. The
+      # controller verifies these; IAM confines the grant to this cluster's tasks.
+      statement(['ecs:StopTask'],[f'arn:aws:ecs:{REGION}:{ACCOUNT}:task/job-agent-p5a-batch/*'],{'ArnEquals':{'ecs:cluster':config['ecs_cluster']}}),
       statement(['iam:PassRole'],ecs_roles,{'StringEquals':{'iam:PassedToService':'ecs-tasks.amazonaws.com'}}),
       statement(['iam:PutRolePolicy'],scheduler_roles),
       statement(['scheduler:UpdateSchedule'],[f'arn:aws:scheduler:{REGION}:{ACCOUNT}:schedule/default/{n}' for n in config['schedules']]),
