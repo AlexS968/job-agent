@@ -197,7 +197,7 @@ resource "aws_lambda_function" "telegram_ingress" {
       TELEGRAM_QUEUE_URL                = aws_sqs_queue.telegram_source[0].id
     }
   }
-  depends_on = [aws_iam_role_policy.telegram_ingress, aws_cloudwatch_log_group.telegram_ingress]
+  depends_on = [aws_iam_role_policy.telegram_ingress, aws_cloudwatch_log_group.telegram_ingress, aws_lambda_function.telegram_worker]
 }
 
 resource "aws_lambda_function" "telegram_worker" {
@@ -266,7 +266,7 @@ resource "aws_lambda_event_source_mapping" "telegram_worker" {
   scaling_config {
     maximum_concurrency = 2
   }
-  depends_on = [aws_iam_role_policy.telegram_worker, aws_sqs_queue_policy.telegram_source_tls]
+  depends_on = [aws_iam_role_policy.telegram_worker, aws_sqs_queue_policy.telegram_source_tls, aws_lambda_function.telegram_worker]
 }
 
 resource "aws_cloudwatch_metric_alarm" "telegram_dlq_visible" {
