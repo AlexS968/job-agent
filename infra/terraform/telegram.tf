@@ -11,7 +11,7 @@ locals {
 }
 
 data "archive_file" "telegram_ingress" {
-  count       = var.enable_telegram_resources ? 1 : 0
+  count       = var.enable_telegram_resources && !contains(keys(var.release_archive_paths), "ingress") ? 1 : 0
   type        = "zip"
   output_path = "${path.module}/.telegram-ingress.zip"
   source {
@@ -25,7 +25,7 @@ data "archive_file" "telegram_ingress" {
 }
 
 data "archive_file" "telegram_worker" {
-  count       = var.enable_telegram_resources ? 1 : 0
+  count       = var.enable_telegram_resources && !contains(keys(var.release_archive_paths), "worker") ? 1 : 0
   type        = "zip"
   output_path = "${path.module}/.telegram-worker.zip"
   source {
@@ -180,15 +180,16 @@ resource "aws_iam_role_policy" "telegram_worker" {
 }
 
 resource "aws_lambda_function" "telegram_ingress" {
-  count            = var.enable_telegram_resources ? 1 : 0
-  function_name    = local.telegram_ingress_function_name
-  role             = aws_iam_role.telegram_ingress[0].arn
-  filename         = data.archive_file.telegram_ingress[0].output_path
-  source_code_hash = data.archive_file.telegram_ingress[0].output_base64sha256
-  handler          = "telegram_ingress.lambda_handler"
-  runtime          = "python3.12"
-  timeout          = 15
-  memory_size      = 128
+  count                          = var.enable_telegram_resources ? 1 : 0
+  reserved_concurrent_executions = var.release_telegram_ingress_concurrency
+  function_name                  = local.telegram_ingress_function_name
+  role                           = aws_iam_role.telegram_ingress[0].arn
+  filename                       = contains(keys(var.release_archive_paths), "ingress") ? var.release_archive_paths["ingress"] : data.archive_file.telegram_ingress[0].output_path
+  source_code_hash               = contains(keys(var.release_archive_paths), "ingress") ? filebase64sha256(var.release_archive_paths["ingress"]) : data.archive_file.telegram_ingress[0].output_base64sha256
+  handler                        = "telegram_ingress.lambda_handler"
+  runtime                        = "python3.12"
+  timeout                        = 15
+  memory_size                    = 128
   environment {
     variables = {
       TELEGRAM_BOT_ID                   = var.telegram_bot_id
@@ -204,8 +205,8 @@ resource "aws_lambda_function" "telegram_worker" {
   count            = var.enable_telegram_resources ? 1 : 0
   function_name    = local.telegram_worker_function_name
   role             = aws_iam_role.telegram_worker[0].arn
-  filename         = data.archive_file.telegram_worker[0].output_path
-  source_code_hash = data.archive_file.telegram_worker[0].output_base64sha256
+  filename         = contains(keys(var.release_archive_paths), "worker") ? var.release_archive_paths["worker"] : data.archive_file.telegram_worker[0].output_path
+  source_code_hash = contains(keys(var.release_archive_paths), "worker") ? filebase64sha256(var.release_archive_paths["worker"]) : data.archive_file.telegram_worker[0].output_base64sha256
   handler          = "telegram_worker.lambda_handler"
   runtime          = "python3.12"
   timeout          = 60
@@ -262,7 +263,7 @@ resource "aws_lambda_event_source_mapping" "telegram_worker" {
   function_name           = aws_lambda_function.telegram_worker[0].arn
   batch_size              = 1
   function_response_types = ["ReportBatchItemFailures"]
-  enabled                 = var.enable_telegram_transport
+  enabled                 = var.enable_telegram_transport && var.release_telegram_mapping_enabled
   scaling_config {
     maximum_concurrency = 2
   }

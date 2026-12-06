@@ -56,8 +56,9 @@ resource "aws_ecs_task_definition" "gmail_cutover" {
 }
 
 resource "aws_iam_role" "gmail_scheduler" {
-  count = var.prepare_gmail_cutover ? 1 : 0
-  name  = "${var.name_prefix}-gmail-scheduler"
+  permissions_boundary = lookup(var.release_scheduler_boundaries, "gmail_scheduler", null)
+  count                = var.prepare_gmail_cutover ? 1 : 0
+  name                 = "${var.name_prefix}-gmail-scheduler"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{

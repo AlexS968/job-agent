@@ -440,3 +440,37 @@ variable "legacy_feedback_owner_sub" {
     error_message = "Use the reviewed existing Cognito owner subject UUID or leave the legacy binding empty."
   }
 }
+
+# Production release controller supplies exact checked ZIPs; local packaging remains default.
+variable "release_archive_paths" {
+  type        = map(string)
+  default     = {}
+  description = "Verified local archive paths hydrated from the approved release manifest."
+  validation {
+    condition     = alltrue([for k in keys(var.release_archive_paths) : contains(["page", "session", "worker", "ingress"], k)])
+    error_message = "Unknown release archive component."
+  }
+}
+
+variable "release_telegram_mapping_enabled" {
+  type        = bool
+  default     = true
+  description = "Recorded original mapping state; temporary release pauses are explicitly restored."
+}
+
+variable "release_telegram_ingress_concurrency" {
+  type        = number
+  default     = -1
+  description = "Recorded original ingress reserved concurrency; -1 is unreserved."
+}
+
+# Owner-installed IAM maximums, retained during normal release plans.
+variable "release_scheduler_boundaries" {
+  description = "Reviewed permissions-boundary ARNs for the two existing Scheduler roles."
+  type        = map(string)
+  default     = {}
+  validation {
+    condition     = alltrue([for k, v in var.release_scheduler_boundaries : contains(["batch_scheduler", "gmail_scheduler"], k) && can(regex("^arn:aws:iam::[0-9]{12}:policy/job-agent-release-.*-boundary$", v))])
+    error_message = "Only the reviewed Scheduler permissions boundaries are supported."
+  }
+}

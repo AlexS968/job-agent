@@ -1,0 +1,215 @@
+{
+  "name": "Production release",
+  "run-name": "Production release / CI ${{ github.event.workflow_run.id || inputs.ci_run }}",
+  "permissions": {
+    "contents": "read",
+    "actions": "read",
+    "deployments": "read"
+  },
+  "concurrency": {
+    "group": "job-agent-production",
+    "cancel-in-progress": false,
+    "queue": "max"
+  },
+  "jobs": {
+    "prepare": {
+      "if": "vars.RELEASE_AUTOMATION_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' ||\n (github.event.workflow_run.conclusion == 'success' &&\n  github.event.workflow_run.event == 'push' &&\n  github.event.workflow_run.head_repository.id == 1414298987))",
+      "runs-on": "ubuntu-latest",
+      "permissions": {
+        "contents": "read",
+        "actions": "read",
+        "deployments": "read",
+        "id-token": "write"
+      },
+      "outputs": {
+        "revision": "${{ steps.prepare.outputs.revision }}",
+        "manifest_sha256": "${{ steps.prepare.outputs.manifest_sha256 }}",
+        "plan_sha256": "${{ steps.prepare.outputs.plan_sha256 }}",
+        "deploy": "${{ steps.prepare.outputs.deploy }}",
+        "deploy_action": "${{ steps.prepare.outputs.deploy_action }}"
+      },
+      "env": {
+        "REVISION": "${{ github.event.workflow_run.head_sha || inputs.revision }}",
+        "CI_RUN": "${{ github.event.workflow_run.id || inputs.ci_run }}",
+        "RELEASE_ACTION": "${{ inputs.action || 'prepare' }}",
+        "RELEASE_BUCKET": "${{ vars.RELEASE_BUCKET }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ github.workflow_sha }}"
+          }
+        },
+        {
+          "run": "python3 -m infra.release.resolve --revision \"$REVISION\" --ci-run \"$CI_RUN\""
+        },
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ env.REVISION }}",
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "run": "python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock\n"
+        },
+        {
+          "uses": "hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd",
+          "with": {
+            "terraform_version": "1.17.1",
+            "terraform_wrapper": false
+          }
+        },
+        {
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "if": "github.event_name != 'workflow_dispatch'",
+          "with": {
+            "name": "release-candidate-${{ env.REVISION }}",
+            "run-id": "${{ env.CI_RUN }}",
+            "github-token": "${{ github.token }}",
+            "path": ".release"
+          }
+        },
+        {
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "if": "github.event_name != 'workflow_dispatch'",
+          "with": {
+            "name": "release-session-${{ env.REVISION }}",
+            "run-id": "${{ env.CI_RUN }}",
+            "github-token": "${{ github.token }}",
+            "path": ".release/session-ci"
+          }
+        },
+        {
+          "if": "github.event_name != 'workflow_dispatch'",
+          "run": "mv .release/session-ci/.session.zip .release/session.zip"
+        },
+        {
+          "uses": "aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a",
+          "with": {
+            "role-to-assume": "${{ vars.RELEASE_PREPARE_ROLE_ARN }}",
+            "aws-region": "us-east-1",
+            "allowed-account-ids": "212857059160"
+          }
+        },
+        {
+          "id": "prepare",
+          "run": "python3 -m infra.release.controller \"$RELEASE_ACTION\" --revision \"$REVISION\" --ci-run \"$CI_RUN\""
+        },
+        {
+          "if": "failure() || cancelled()",
+          "run": "python3 -m infra.release.controller inspect --revision \"$REVISION\" --ci-run \"$CI_RUN\""
+        }
+      ]
+    },
+    "deploy": {
+      "needs": "prepare",
+      "if": "needs.prepare.outputs.deploy == 'true'",
+      "name": "Approve ${{ needs.prepare.outputs.deploy_action }} / ${{ needs.prepare.outputs.revision }} / plan ${{ needs.prepare.outputs.plan_sha256 }}",
+      "environment": "production",
+      "runs-on": "ubuntu-latest",
+      "permissions": {
+        "contents": "read",
+        "actions": "read",
+        "deployments": "write",
+        "id-token": "write"
+      },
+      "env": {
+        "REVISION": "${{ needs.prepare.outputs.revision }}",
+        "CI_RUN": "${{ github.event.workflow_run.id || inputs.ci_run }}",
+        "MANIFEST_HASH": "${{ needs.prepare.outputs.manifest_sha256 }}",
+        "PLAN_HASH": "${{ needs.prepare.outputs.plan_sha256 }}",
+        "RELEASE_BUCKET": "${{ vars.RELEASE_BUCKET }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "DEPLOY_ACTION": "${{ needs.prepare.outputs.deploy_action }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ env.REVISION }}",
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "run": "python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock\n"
+        },
+        {
+          "uses": "hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd",
+          "with": {
+            "terraform_version": "1.17.1",
+            "terraform_wrapper": false
+          }
+        },
+        {
+          "uses": "aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a",
+          "with": {
+            "role-to-assume": "${{ vars.RELEASE_DEPLOY_ROLE_ARN }}",
+            "aws-region": "us-east-1",
+            "allowed-account-ids": "212857059160"
+          }
+        },
+        {
+          "run": "python3 -m infra.release.controller \"$DEPLOY_ACTION\" --revision \"$REVISION\" --ci-run \"$CI_RUN\" --manifest-hash \"$MANIFEST_HASH\" --plan-hash \"$PLAN_HASH\""
+        },
+        {
+          "if": "failure() || cancelled()",
+          "run": "python3 -m infra.release.controller inspect --revision \"$REVISION\" --ci-run \"$CI_RUN\""
+        }
+      ]
+    }
+  },
+  "on": {
+    "workflow_run": {
+      "workflows": [
+        "CI"
+      ],
+      "types": [
+        "completed"
+      ],
+      "branches": [
+        "main"
+      ]
+    },
+    "workflow_dispatch": {
+      "inputs": {
+        "action": {
+          "description": "Resume, renew, abandon preparation, or request production-approved restoration",
+          "type": "choice",
+          "options": [
+            "prepare",
+            "renew",
+            "abandon",
+            "restore-request"
+          ],
+          "default": "prepare",
+          "required": true
+        },
+        "revision": {
+          "description": "Recorded release SHA to resume (never a new arbitrary candidate)",
+          "required": true
+        },
+        "ci_run": {
+          "description": "Original successful main CI run ID",
+          "required": true
+        }
+      }
+    }
+  }
+}

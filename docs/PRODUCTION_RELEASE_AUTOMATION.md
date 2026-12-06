@@ -1,0 +1,559 @@
+# Automated production release — implementation and activation handoff
+
+Status: implemented locally, **not activated or live-validated**. One PR and one
+independent review are intended. This does not reopen Phase 10.1 acceptance.
+
+## Source and preserved work
+
+Implementation branch: `codex/automated-production-release`, based on committed
+`1271b9cad8428dcd1c7e5fabcc4fa0a83de55e23`. During implementation GitHub main was
+`9f529cc75d275e53da435efdb2a42294fe2103f3`; both trees were
+`19b35c11f8bb63ce5aaaa7e648893b0433f206ce`. Local main/origin-main were still
+6dd010c. No fetch/pull was used; the implementation branch is based on the verified
+identical source tree, not the stale local main. Owner-controlled main alignment
+and publication remain separate. Existing MASTER_PLAN, handover, closeout, Start
+recovery and release-runbook edits, and pre-existing __pycache__, are preserved.
+
+## Operator experience
+
+A successful **push CI on main** triggers preparation when repository variable
+RELEASE_AUTOMATION_ENABLED is explicitly `true`; missing/false keeps it dormant.
+CI remains required: Build and test, Terraform validate and Sonar Quality Gate.
+No test suite or bootstrap-image permission check was removed. The existing
+bootstrap test image is a CI test dependency, never a production publication.
+
+Preparation publishes only required immutable application artifacts, hydrates
+unchanged artifacts from the private deployed manifest, saves one Terraform plan,
+and publishes a sanitized Actions summary. Production runtime remains untouched.
+The protected production job displays the exact revision/plan hash. Its single
+approval binds revision, manifest hash and saved-plan hash. Sensitive values and
+raw plan/state are never Actions artifacts or streamed logs.
+
+After approval: freshness/identity checks, necessary pause/drain, pending migration,
+explicit additive grants from existing protected contracts, exact saved-plan apply,
+artifact verification, restoration and bounded read-back. The final summary reports
+performed/skipped components and whether owner-visible acceptance is still needed.
+No source collection, Telegram sends, bootstrap/linking, webhook registration or
+manual vulnerability scan is part of delivery.
+
+`resolve.py` executes from trusted workflow code before candidate checkout/OIDC.
+It accepts only a successful main push CI from repository ID 1414298987 and verifies
+that the exact SHA is in main history. Public artifact identity includes SHA and CI
+run. New action references are pinned to resolved commit SHAs.
+
+## Component and artifact contract
+
+- Main Java/resources, Maven/Docker inputs and certificates require one CI-built
+  linux/amd64 image. ECR publication verifies the exact image ID/config digest and
+  migration bytes inside its JAR. Existing immutable tags cannot be overwritten.
+- Website/feedback share one ZIP. Session uses the existing Linux packager.
+- Worker-only changes build worker; shared Telegram changes build worker+ingress.
+- Terraform changes reuse unchanged artifacts. Unknown runtime paths conservatively
+  include all components. Renames/deletions include both source and destination.
+- Documentation/tests alone perform no production plan, publication or deployment.
+- Lambda-only releases retain the deployed image digest and do not replace unrelated
+  ECS task definitions. The existing session packaging validation remains in CI;
+  its checked artifact is used when the session actually changes.
+
+The initial/last successful deployed SHA drives classification, not the previous
+commit. An inactive GitHub deployment can still supply its recorded success.
+Private S3 last.json remains authoritative at preparation/deployment. An obsolete
+queued candidate cannot overwrite a newer successful deployment.
+
+Terraform `release_archive_paths` supplies checked ZIPs at the existing native
+filenames, preventing filename-only churn and rebuilds during plan/apply.
+Worker-before-ingress/mapping dependencies remain committed. Original mapping state
+and ingress reserved concurrency are explicit inputs, including Disabled/zero or
+other nondefault configurations. Temporary direct API pauses are restored explicitly
+because a plan prepared before pausing may contain no restoration action.
+
+## Plan, migration and permissions boundaries
+
+The current Terraform uses AWS/archive providers, not schema-dependent providers.
+It is planned before migration; no post-approval replanning is hidden. Computed
+revision ARNs resolve inside the approved plan. Serial/lineage, approval-bound operational snapshot/private-input/plan-JSON hashes,
+configuration hash and artifact checks are repeated before mutation.
+
+The controller supports existing task definitions, Lambda code/configuration,
+mapping, schedules and the existing scheduler/DLQ reference policies. Destructive
+changes beyond task-definition replacement, new resource classes or other IAM
+changes stop preparation with an explicit authority-review requirement. It is not
+a general infrastructure provisioning framework.
+
+Java/migration changes conservatively pause affected configured schedules and drain
+the project cluster; disabled schedules remain disabled. Worker/ingress/migration
+changes pause Telegram and use existing 60/15-second invocation bounds. Other
+Lambda changes do not pause Telegram. No queue purge or new application TTL exists.
+
+Migration registration changes only the image of the existing migration definition.
+RunTask uses a release-specific client token/startedBy marker. Recovery searches
+both running and stopped migration tasks; it does not blindly issue RunTask again.
+Flyway validates migration history in the image run. The controller checks scripts,
+success and final image digest/exit before dependent actions.
+
+`acl.py` reuses current reader/writer/worker contracts. Only explicitly missing,
+manifested column/function grants are issued, with individual journal intents.
+It never rotates secrets, creates accounts/roles or grants PUBLIC/table-wide rights.
+Worker EXECUTE signatures, absence of direct access and the exact boundary are checked.
+Changed grant contracts appear in the approval summary. Policy updates are limited
+to the existing two scheduler task references and equivalent DLQ policy; changed
+policy templates require authority review before preparation can succeed.
+
+## Durable failure/recovery
+
+GitHub concurrency uses one production group, cancel-in-progress=false and queue=max.
+This prevents cancellation of active mutations; it does **not** promise commit-order
+FIFO. A conditional S3 active.json plus ETag-fenced journal serializes recovery and
+fails closed on an unresolved prior release. There is no lock TTL.
+
+The journal records release identity, operation intent, actual external identifier
+and confirmed outcome. It is not an exactly-once execution guarantee.
+
+- Push uncertainty: inspect the same immutable tag and image config digest.
+- Registration uncertainty: compare bounded candidate definitions with the saved
+  exact image-only request; ambiguity stops.
+- Migration uncertainty: inspect the same matching task, including stopped tasks.
+- Apply uncertainty: compare known approved-plan values against actual Terraform
+  state. Fully matching completion may be adopted; partial/unknown state is not
+  permission to repeat apply.
+- A stale pre-mutation plan can be explicitly renewed by workflow_dispatch action
+  `renew`; the old evidence is retained and a NEW protected approval is required.
+- An explicitly rejected prepared release can be abandoned before production
+  mutations by action `abandon`. Unresolved/production-mutating operations cannot
+  be discarded this way.
+
+Use workflow_dispatch with the original revision and original CI run ID. Private
+artifacts allow recovery after public CI artifacts expire. A partial apply requiring
+correction needs an independently reviewed corrective plan/authorization using the
+recorded release evidence and existing runbook; the controller deliberately cannot
+invent a replacement plan or roll back schema. After a denied or cancelled approval,
+resume/renew/abandon that prepared release before another can proceed.
+
+Failure summaries report the pending stage, actual readable concurrency/mapping
+state or UNKNOWN, and the requirement to inspect the private journal. Paused states
+are never silently called restored. Logs remain private. Any automatic restoration
+occurs only after compatible deployment is verified. Rare external ambiguity is
+not converted into success.
+
+## Exact one-time setup prepared for review (superseded by blocker corrections below)
+
+No authority, GitHub protection, lifecycle or application state was changed in this
+implementation task. Bounded reads found:
+
+- Account 212857059160/us-east-1; no GitHub OIDC provider and no prepare/deploy roles.
+- No GitHub environments; Actions enabled, allowed_actions=all, SHA pinning not
+  globally required. Repository uses immutable OIDC subject prefix
+  `repo:AlexS968@61356947/job-agent@1414298987`.
+- Existing private bucket: AES256 encryption, all public-access blocks, versioning.
+- Existing state bucket: AES256 encryption and versioning.
+
+The render command uses existing local identifiers and verified V47 evidence; it
+prints only a review hash and writes private files outside Git:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 \
+/private/tmp/job-agent-working-message-evidence/sdk-venv/bin/python \
+  -m infra.release.bootstrap render \
+  --evidence /private/tmp/job-agent-v47-release-1271b9c \
+  --state /private/tmp/job-agent-v47-release-1271b9c/state-after-apply.private.json \
+  --identifiers "$HOME/JobAgent-private/telegram-connection-identifiers.json" \
+  --output /private/tmp/job-agent-release-automation-setup
+```
+
+Review directory contains two trust policies, complete permission documents and
+size-bounded managed-policy parts, production-environment request, prefix lifecycle
+rule, baseline archives/manifest and private configuration. review.json seals every
+file. Native SDK/CLI login is reused; no long-lived AWS key is introduced.
+
+Trust is exact audience sts.amazonaws.com plus the verified immutable subject:
+prepare uses :ref:refs/heads/main; deploy uses :environment:production. The owner is
+the sole required reviewer, self-review is permitted, admin bypass disabled and
+only main is eligible. Environment protection is configured before role creation.
+Existing mismatched authority/configuration stops setup instead of being overwritten.
+
+Prepare can publish to the existing ECR and read metadata/backend state, but cannot
+write state, call migrator Data API, pause or deploy. Neither role can alter its own
+roles, OIDC provider or release managed policies. Config/baseline reads are private;
+prepare cannot rewrite configuration.json or last.json. Deploy can update the last
+successful manifest after verification. Backend writes are scoped to its exact
+state key/lock; no new backend is introduced.
+
+Deploy has service-scoped existing-resource updates, exact ECS/scheduler PassRole,
+and inline-policy updates only for the two scheduler roles. Those policy-update
+permissions remain privileged. The corrected setup additionally installs immutable-to-
+release-role permissions boundaries on both Scheduler roles; controller template
+validation is not the security boundary. GetSecretValue is limited to the
+migrator ARN because Data API authorization requires it; the code never directly
+retrieves that value. No bot-token/SSM read or write permission is granted.
+
+Resource-unscoped Allow actions are individually justified:
+- ecr:GetAuthorizationToken: ECR authentication has no repository resource scope.
+- ecs:DescribeTaskDefinition: the current service reference provides no resource
+  scope; requests are bounded to the project definitions.
+- ecs:DeregisterTaskDefinition: the current service reference provides no resource
+  scope. Terraform replacements require this WRITE action; it can deregister a
+  definition outside the project if the protected deploy role is compromised. This
+  unavoidable capability is an explicit bootstrap-review item, not hidden by a
+  nonfunctional family-ARN restriction. RegisterTaskDefinition, RunTask and PassRole
+  ARE scoped to existing families/roles.
+- ecs:ListTaskDefinitions: bounded family lookup; this list action lacks resource scope.
+- ec2:DescribeVpcs, DescribeSubnets, DescribeSecurityGroups, DescribeRouteTables,
+  DescribeInternetGateways and DescribeAvailabilityZones: provider metadata reads
+  without resource-level support; no EC2 mutation permissions.
+- logs:DescribeLogGroups: provider group lookup without resource-level scope.
+- cognito-idp:DescribeUserPoolDomain: domain lookup without resource-level scope.
+RDS Describe and tag reads are scoped to existing cluster/instance/subnet ARNs.
+No Allow action wildcard is used; broad iam:* appears only in explicit self-authority Deny.
+
+After independent review and ONE owner authorization of the exact setup hash:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 \
+/private/tmp/job-agent-working-message-evidence/sdk-venv/bin/python \
+  -m infra.release.bootstrap apply \
+  --directory /private/tmp/job-agent-release-automation-setup \
+  --approval-hash THE_REVIEWED_SHA256
+```
+
+This owner-operated setup creates/configures the OIDC provider, two roles and their
+bounded managed policies, production protection/main rule, private release seed and
+one release-only lifecycle rule. Existing bucket lifecycle rules are preserved.
+Repository role/bucket/baseline variables are set; RELEASE_AUTOMATION_ENABLED remains
+false. A local private setup journal records each write; idempotent reruns inspect
+and compare existing objects. A mismatch needs review, not automatic broadening.
+
+The owner then explicitly activates the reviewed workflow:
+
+```bash
+gh variable set RELEASE_AUTOMATION_ENABLED --repo AlexS968/job-agent --body true
+```
+
+This is configuration activation, not an instruction to manufacture a deployment.
+The first suitable real main release validates the full path with one approval.
+Confirm the manifest, same CI artifacts, performed/skipped stages, task exit/Flyway
+when needed, actual Lambda hashes, restored operational states and private evidence.
+Use user acceptance only when behaviour changes. Do not send Telegram messages or
+collect vacancies merely to test automation.
+
+## Retention and costs
+
+Raw completed logs/plans/input snapshots are tagged for 30-day current-object
+expiration. Every exact-key version is tagged; noncurrent versions are eligible
+after one day, avoiding an extra 30-day version-retention period after a delete
+marker. Native S3 lifecycle runs asynchronously: this is an expiration policy,
+not a promise of physical erasure at an exact 30-day instant. Unresolved records remain untagged and retained. Current and
+last-known-good ZIPs remain available; an older superseded artifact is tagged only
+when no longer one of those two. Compact manifests/journals remain small and durable.
+No retention rule is applied to CVs or other existing private documents. Existing
+tagged ECR history is unchanged; the controller does not delete release images.
+
+Ordinary delivery: 0–1 application image builds/pushes, one build per changed ZIP,
+0–1 migration task, one saved plan and one apply. Java image changes still register
+up to nine shared-image task revisions, plus the explicit migration definition if
+needed; they do not launch nine tasks. No always-on service, capacity increase or
+manual scan cycle is added. Costs are bounded Actions/artifact, S3/ECR storage/API,
+and only necessary Fargate/Aurora usage; no zero-cost claim is made.
+
+## Verification boundaries
+
+Tests use the existing real Python 3.12/boto3 1.43.123/botocore 1.43.127 environment.
+SDK Stubber tests validate real request models with synthetic responses; controller
+flow tests mock Terraform/AWS and do not establish live deployment success.
+No dependency installation, Docker/PostgreSQL/Maven suite, production setup, cloud
+build/push, migration, apply or Telegram call ran during implementation.
+
+See the uncommitted handoff/evidence for exact commands, initial failures/corrections
+and final counts. Policies are rendered/offline-tested, not provisioned or proven
+against live IAM. Existing CI and independent review remain required before setup.
+
+Official syntax/permission references checked on 2026-12-06:
+- https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+- https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments
+- https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws
+- https://docs.aws.amazon.com/service-authorization/latest/reference/list_rds.html
+- https://docs.aws.amazon.com/service-authorization/latest/reference/list_ecs.html
+- https://docs.aws.amazon.com/service-authorization/latest/reference/list_cognito-idp.html
+
+### Initial implementation checks — 2026-12-06 (historical)
+
+- 32 focused release tests passed (core identity/component contracts, real SDK
+  request-model Stubber checks, workflow/IAM contracts and synthetic full-controller
+  prepare/deploy/recovery flows).
+- Existing isolated Telegram archive/import test passed: 1 test.
+- Both workflows parsed with the installed Ruby YAML parser. An initial unquoted
+  pip-command colon caused a parse failure; block-scalar syntax corrected it.
+- terraform fmt -check passed for four affected Terraform files.
+- Terraform validate passed with the existing Terraform 1.17.1, AWS 6.71.0 and archive
+  2.8.1 binaries: zero errors/warnings. Initial restricted execution could not start
+  the provider plugins; the standard authorized technical-access repeat passed.
+  No init, download, backend operation or provider installation was performed.
+- Policy-size inspection caught an oversized inline deploy document before setup;
+  bounded managed-policy parts now satisfy AWS per-document/attachment limits.
+- Tracked and new-file whitespace checks passed. No application suite was rerun.
+
+Evidence and the scoped uncommitted patch are in
+`/private/tmp/job-agent-release-automation-evidence/`. The private setup review is in
+`/private/tmp/job-agent-release-automation-setup/`; that original setup is now
+superseded by the B1–B3 setup below and must not be activated. These are prepared artifacts, not evidence that setup or
+production automation has executed.
+
+
+## B1–B3 corrections — authoritative recovery and activation contract
+
+This section supersedes the earlier recovery/setup instructions where they differ.
+No production setup, restore or release was executed for these corrections.
+
+### B1: paused-state reconciliation
+
+The original operational snapshot remains immutable. On pre-apply resume the
+controller accepts only the recorded original values or the exact pause values
+whose intent belongs to this release. Schedule creation/modification timestamps are
+not configuration. Timing, target, network, DLQ, mapping settings, timeouts and
+unrelated concurrency values still cause a drift stop. Returning processing to the
+original live state is not authorization to migrate against it: every continuation
+re-observes, re-establishes, verifies and drains its required pauses before migration
+or a first apply. A completed pause journal entry never substitutes for live reads.
+
+### B2: operation semantics and approved restoration
+
+- Plan generation is read-only and may be regenerated after runner loss, before
+  approval. Its resulting hash is always newly bound to a protected approval.
+- Pause/restore writes reconcile desired state on every attempt, including a lost
+  write response or lost completion checkpoint. They are idempotent desired-state
+  writes; apply, task launch and image publication are not treated that way.
+- `abandon` permits preparation-only journals, including a plan intent. An uncertain
+  publish first requires its original Actions runner to be completed, then an exact
+  immutable-tag/config-digest read. An unavailable outcome retains journal and lock;
+  a definitive absent or confirmed published artifact is recorded, never deleted.
+- Explicit dispatch action `restore-request` prepares only the recorded approval
+  identity. Its `restore` action runs exclusively inside the production environment
+  job, after approval of the release/manifest/plan identity. It preserves the journal
+  and releases the active lock only after confirmed restoration.
+- Restore is allowed before apply starts. A failed apply is restorable only after
+  a recorded nonzero process exit, unchanged full Terraform state and equal live
+  provider refresh snapshots taken before/after the attempt. State equality alone
+  is insufficient. Diagnostic refresh-only plans are never applied and are not
+  replacement deployment plans. Timeout/runner loss does not prove a nonzero exit.
+- A partial/unknown apply is not retried. Any already performed migration must
+  additionally have a verified outcome and a reviewed, exact script-hash declaration
+  in `infra/release/restore-compatibility.json`. No declaration is implicit: it is
+  absent by default, so unreviewed migration compatibility prevents restoration.
+  This declares compatibility with the prior code, not permission to undo schema.
+- No-change failure may be explicitly restored and closed; deployment then needs a
+  separately prepared/approved release. `renew` remains limited to pre-mutation
+  preparation; it does not erase failed apply or migration evidence.
+
+To request restoration after reviewing the recorded evidence (not run during local
+implementation):
+
+```bash
+gh workflow run production-release.yml --repo AlexS968/job-agent --ref main \
+  -f action=restore-request -f revision=RECORDED_FULL_SHA -f ci_run=ORIGINAL_CI_RUN_ID
+```
+
+The prepare role cannot perform the restore writes. Production approval is required.
+A restored/abandoned release retains its journal and artifacts; no S3 hand editing
+is part of recovery. The lock remains held for unresolved publication, migration,
+partial apply or restoration.
+
+For partial apply, keep the pause and retrieve the original private approval,
+inputs, plan, logs and before/current state into an isolated copy of the exact
+release tree. With separate owner authorization, prepare a corrective plan against
+that actual state using the same reviewed configuration/artifacts and inputs:
+
+```bash
+terraform -chdir=infra/terraform plan -input=false \
+  -var-file=/absolute/private-release/inputs.json \
+  -out=/absolute/private-release/corrective.tfplan
+terraform -chdir=infra/terraform show -json /absolute/private-release/corrective.tfplan
+```
+
+Keep raw output private. Independently review that concrete plan, migration/code
+compatibility and restoration order, then obtain approval to apply that corrective
+plan once. Do not send it to the original deployment job or overwrite its saved
+plan. Once the original approved final state is actually reached, resume the
+original release: its read-only reconciliation can adopt completion, verify live
+artifacts and restore. If the original target is unsafe/unreachable (including a
+failed migration requiring different code), the correction must include an explicit
+reviewed forward-recovery implementation/procedure before any unlock or restore;
+the current controller intentionally has no force-unlock or schema-rollback switch.
+
+Verified deployment is recorded before GitHub reporting and retention finalization.
+Blocking durability/retention/finalization failures afterward are reported as
+`DEPLOYED_FINALIZATION_PENDING`, not a failed runtime deployment. GitHub marker
+failures are non-blocking under the authoritative P1 rules below. Resume finalization without pausing, applying or migrating again.
+The prior baseline is durably captured before updating last.json. Lost deployment
+marker creation is reconciled by revision/manifest; absent markers may be recreated
+(reporting metadata only). Status reporting may repeat. Final lock deletion uses
+IfMatch; loss after deletion is safe to reconcile from the terminal journal.
+
+### B3: enforceable Scheduler maximums
+
+Owner setup installs one permissions boundary on each existing Scheduler role.
+The boundary preserves only that role's current RunTask family (any revision), exact
+cluster, ECS PassRole identities/service, and existing batch DLQ SendMessage scope.
+An explicit NotAction deny also prevents arbitrary universal Scheduler API targets
+such as IAM policy writes or AssumeRole. Even an editable inline Administrator-style
+allow cannot grant those actions. The release roles are explicitly denied boundary
+removal/replacement and Scheduler trust/role deletion. Boundary policy ARNs are
+inside their existing explicit IAM self-authority deny; no policy-version editing
+or boundary-management Allow is granted. Existing unrelated boundaries are rejected,
+not replaced. Terraform inputs retain the owner-installed boundary ARNs, preventing
+normal release plans from stripping them.
+
+These are static policy contracts, not live IAM simulation or a proof of all AWS
+resource-policy interactions. Activation must verify both installed boundaries and
+their default policy versions, existing Scheduler trust, target roles, permitted
+RunTask/PassRole/DLQ operations, and denial of the reported universal IAM target.
+Do not run an escalation attempt on production as an automatic release test.
+
+### Explicit trust and capability limits
+
+- Reviewed merged main controls privileged release code. Checkout, CI identity and
+  OIDC/environment restrictions do not sandbox malicious code deliberately merged
+  into main. Main review/branch controls and the owner's production approval remain
+  trust prerequisites.
+- Migrator Data API access permits SQL as the migrator, not only the controller's
+  current query allowlist. GetSecretValue permission is restricted to that secret;
+  code does not directly retrieve it, but IAM authority still exists.
+- ECS registration, migration RunTask and approved PassRole allow commands under
+  those roles. Scoping families/roles does not make container commands unprivileged.
+  Resource-unscoped DeregisterTaskDefinition remains the recorded limitation.
+- Both release roles can write/delete the active lock and release-run journals;
+  ETag/IfMatch guards accidental contention, not a malicious authorized writer.
+  Prepare cannot write configuration.json/last.json; deploy can write last/previous
+  and the exact Terraform state. Versioned S3 evidence is recoverable history, not
+  a tamper-proof ledger. Administrative bucket/IAM writers remain trusted.
+
+### Current workflow validation and setup identity
+
+CI acceptance is pinned to workflow ID `381323526` and path
+`.github/workflows/ci.yml`, as well as repository, push/main, revision and all three
+mandatory successful job results. A different workflow with identical job names
+is rejected before OIDC.
+
+Both workflow files use JSON syntax, a YAML 1.2 subset, to permit actual parsing
+with Python's standard JSON parser in every test environment; no Ruby/macOS path
+or new parser dependency remains. Local contract tests check production approval
+routing, restore action routing, concurrency and pinned actions. Current official
+GitHub documentation confirms `queue: max` with `cancel-in-progress: false`; it
+allows up to 100 pending runs and does not promise source-commit FIFO ordering.
+No actionlint executable was available; these checks are not a GitHub-hosted
+workflow run or complete expression/service validation.
+
+References checked 2026-12-06:
+- https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+- https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html
+
+New private setup directory:
+`/private/tmp/job-agent-release-automation-setup-b1-b3`
+
+Complete review hash:
+`e9233a359dc91392b384718bb1343b6a742dc1601ce0d5dbfe61478f5a042053`
+
+The old setup hash
+`92bf5df94a9374e59d73bd04581307189d0bd3ebedd8d072bd3e711758f8e748`
+is superseded and MUST NOT be used for activation.
+
+Changed policy files compared with that previous setup:
+- prepare-policy.json and prepare-managed-1.json;
+- deploy-policy.json and deploy-managed-1.json;
+- new batch_scheduler-boundary.json and gmail_scheduler-boundary.json.
+
+configuration.json also changed to retain the two boundary ARNs in Terraform
+inputs. review.json seals the complete new file set. Other policy parts, trusts,
+baseline artifacts and production-environment protection are unchanged.
+
+Before activation: finish the narrow P1 final check below; resolved B1–B3 remain
+unchanged. Retain the reviewed setup and require
+mandatory CI of the published implementation; owner approval of this exact setup
+hash; owner-operated setup; read-back of actual IAM/OIDC/environment/S3 protections
+and boundary retention in a saved plan; explicit enablement only afterward. These
+activation checks have NOT run. Remaining optional performance/coverage observations
+are deferred; no general audit, optimization or synthetic production release was
+performed. The partial-apply/different-code case deliberately requires a separately
+reviewed corrective procedure, never automatic rollback or manual journal edits.
+
+### Correction verification record
+
+54 focused release/controller/IAM/workflow tests passed with Python 3.12.16, boto3
+1.43.123 and botocore 1.43.127. Real-SDK request contracts use botocore Stubber;
+changing-state controller tests are synthetic. Six affected Terraform files passed
+fmt checking. Local validate with pinned existing providers returned zero errors and
+warnings after the standard technical-access repeat for provider process startup.
+No init/download/backend operation ran. Tracked and new-file whitespace checks passed.
+Failure/correction history, exact commands and focused patch:
+`/private/tmp/job-agent-release-blocker-evidence/HANDOFF.md`. Only local checks and
+read-only official documentation/GitHub workflow metadata were used; no live IAM
+validation, activation, synthetic production release or production mutation occurred.
+
+
+## Finalization P1 — authoritative correction (2026-12-06)
+
+GitHub deployment markers are optional reporting metadata, not deployment proof.
+Only after artifact/production verification and operational restoration succeed,
+and the durable deployed baseline has been saved, finalization attempts the marker.
+
+The journal records up to three attempt cycles across resumes. Each cycle reconciles
+an existing marker by the exact revision and manifest before creating one; it does
+not select among ambiguous duplicate matches. API requests retain their existing
+30-second timeout, with a one-second delay between retryable cycles. Creation and
+success-status reporting distinguish confirmed, uncertain and permanently rejected
+outcomes. Rate limits and transient/transport failures are not fabricated successes.
+An earlier uncertain creation remains uncertain even if a later lookup is rejected.
+A confirmed ID is durably saved before status reporting; status rejection does not
+turn a known created marker into an unknown ID.
+
+After bounded attempts or a permanent rejection, an unconfirmed marker/status is
+persisted, emits a constant visible Actions warning, and appears in the final
+summary. It does not prevent completion or lock release. No unknown outcome is
+reported as a created marker. A resumed terminal marker attempt is not restarted.
+A marker creation followed by runner loss is reconciled, preserving duplicate-marker
+handling. Production migrations, apply and pause are never repeated by resumed
+finalization.
+
+The non-blocking exception handling encloses GitHub reporting calls only. Baseline
+writes, journal checkpoints, artifact/production verification, private evidence,
+previous-baseline persistence, retention and conditional lock finalization remain
+blocking. No marker success can substitute for those checks. Production-approved
+job names now show deploy versus restore alongside full revision and plan hash.
+
+### Preserved setup and remaining activation prerequisites
+
+No rendered setup file or policy changed for P1. The setup directory remains
+`/private/tmp/job-agent-release-automation-setup-b1-b3`, with complete review hash
+`e9233a359dc91392b384718bb1343b6a742dc1601ce0d5dbfe61478f5a042053`.
+Every rendered file and review hash was checked locally; setup was not rerun.
+
+Remaining prerequisites: narrow final check of P1 only, mandatory CI for the
+published revision, owner approval of that unchanged setup hash, owner-operated
+setup and read-back of actual protections, followed by explicit activation. No
+hosted workflow, live IAM validation or production release was run for this change.
+
+Migration/restore limitation: compatibility declarations must remain disabled/absent
+until the migration-restore observation is corrected. Restore currently relies on
+the cached migration_verified flag and chooses before/after invariants using
+acl_verified; migration may change privileges before ACL verification completes.
+Before first enabling compatibility declarations, reconcile actual Flyway and
+post-migration ACL/invariant state against the approved compatibility contract and
+verify the restored-code requirements explicitly. The existing synthetic declared-
+compatibility test does not establish that production safety. This correction is
+deferred from P1; no declarations were added or enabled.
+
+### P1 focused verification and history
+
+63 focused release tests passed using the existing real Python/SDK environment
+(Python 3.12.16, boto3 1.43.123, botocore 1.43.127). New regressions cover permanent
+GitHub rejection, transient exhaustion, uncertain-create reconciliation, rejected
+status with a confirmed ID, resumed finalization without production replay, actual
+verification failure, and blocking journal/retention/lock failures. Services and
+Terraform remain synthetic; SDK Stubber checks are not live SDK service validation.
+
+The first 60-test run passed. A subsequent package-qualified focused invocation
+found an existing loose test-helper import; it was changed to a package-qualified
+import. The final 63-test run passed. Workflow JSON parsing, approval-name/routing
+contracts and tracked/untracked whitespace checks passed. No Terraform validation,
+application suites, build, scan or external operation was repeated for P1.
+
+Focused diff, exact command/results and execution history:
+`/private/tmp/job-agent-release-finalization-p1/HANDOFF.md`.

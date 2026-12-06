@@ -1,5 +1,5 @@
 data "archive_file" "vacancy_page" {
-  count       = var.enable_vacancy_page ? 1 : 0
+  count       = var.enable_vacancy_page && !contains(keys(var.release_archive_paths), "page") ? 1 : 0
   type        = "zip"
   output_path = "${path.module}/.vacancy-page.zip"
   source {
@@ -131,8 +131,8 @@ resource "aws_lambda_function" "vacancy_page" {
   count            = var.enable_vacancy_page ? 1 : 0
   function_name    = "${var.name_prefix}-vacancies"
   role             = aws_iam_role.vacancy_page[0].arn
-  filename         = data.archive_file.vacancy_page[0].output_path
-  source_code_hash = data.archive_file.vacancy_page[0].output_base64sha256
+  filename         = contains(keys(var.release_archive_paths), "page") ? var.release_archive_paths["page"] : data.archive_file.vacancy_page[0].output_path
+  source_code_hash = contains(keys(var.release_archive_paths), "page") ? filebase64sha256(var.release_archive_paths["page"]) : data.archive_file.vacancy_page[0].output_base64sha256
   handler          = "handler.handler"
   runtime          = "python3.12"
   timeout          = 30
@@ -267,8 +267,8 @@ resource "aws_lambda_function" "vacancy_feedback" {
   count            = var.enable_vacancy_feedback ? 1 : 0
   function_name    = "${var.name_prefix}-vacancy-feedback"
   role             = aws_iam_role.vacancy_feedback[0].arn
-  filename         = data.archive_file.vacancy_page[0].output_path
-  source_code_hash = data.archive_file.vacancy_page[0].output_base64sha256
+  filename         = contains(keys(var.release_archive_paths), "page") ? var.release_archive_paths["page"] : data.archive_file.vacancy_page[0].output_path
+  source_code_hash = contains(keys(var.release_archive_paths), "page") ? filebase64sha256(var.release_archive_paths["page"]) : data.archive_file.vacancy_page[0].output_base64sha256
   handler          = "handler.handler"
   runtime          = "python3.12"
   timeout          = 30
