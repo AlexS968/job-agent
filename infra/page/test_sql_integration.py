@@ -1718,6 +1718,10 @@ ROLLBACK;
         for key,value in {'legacy_owner':"''",'owner':"'c1-owner'",'profile':"'alex-de'",'source':"'ALL'",
                           'status':"'ALL'",'limit':'20','offset':'0'}.items():
             query=query.replace(':'+key,value)
+        lookup = page.VACANCY_LOOKUP_SQL
+        for key,value in {'legacy_owner':"''",'owner':"'c1-owner'",'profile':"'alex-de'",'source':"'ALL'",
+                          'status':"'ALL'",'limit':'1','offset':'0','vacancy_id':'88020'}.items():
+            lookup=lookup.replace(':'+key,value)
         fixture = self.c1_sent_menu(isolate_vacancies=True)+self.c1_vacancies()+"""
 INSERT INTO public.vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
  OVERRIDING SYSTEM VALUE SELECT id,88001,'himalayas',id::text,'Java Engineer 技術 '||id,'Germany',repeat('a',64)
@@ -1734,7 +1738,7 @@ INSERT INTO public.source_item_facts(source_item_id,facts) SELECT id,/*facts*/ F
 DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader; END IF; END $$;
 """.replace('/*facts*/',literal)
         grants=';'.join(reader.GRANTS)+';GRANT SELECT ('+','.join(feedback.READ_COLUMNS)+') ON public.review_feedback TO job_agent_page_reader;'
-        rows=self.sql(fixture+grants+"SET LOCAL ROLE job_agent_page_reader; SELECT row_to_json(projected)::text FROM ("+query+") projected; RESET ROLE;"+"""
+        rows=self.sql(fixture+grants+"SET LOCAL ROLE job_agent_page_reader; SELECT row_to_json(projected)::text FROM ("+query+") projected; SELECT row_to_json(projected)::text FROM ("+lookup+") projected; RESET ROLE;"+"""
 UPDATE public.telegram_browse_navigation SET view='CARD',vacancy_id=88020,expanded=false,
  context_hash=(public.telegram_review_card('alex-de','c1-owner',88020,NULL,88020,'ALL')->>'contextHash');
 SELECT public.telegram_review_screen(account_id,public.telegram_review_card('alex-de','c1-owner',88020,NULL,88020,'ALL'))::text FROM public.telegram_browse_navigation;
@@ -1742,15 +1746,18 @@ UPDATE public.telegram_browse_navigation SET expanded=true;
 SELECT public.telegram_review_screen(account_id,public.telegram_review_card('alex-de','c1-owner',88020,NULL,88020,'ALL'))::text FROM public.telegram_browse_navigation;
 ROLLBACK;
 """)
-        self.assertEqual(22,len(rows))
+        self.assertEqual(23,len(rows))
         cells=[]
-        for line in rows[:20]:
+        for line in rows[:21]:
             values=json.loads(line,object_pairs_hook=lambda pairs:[value for _,value in pairs])
             cells.append([{'isNull':True} if value is None else {'booleanValue':value} if isinstance(value,bool)
                           else {'longValue':value} if isinstance(value,int) else {'stringValue':value} for value in values])
         request=test_handler.event();request['queryStringParameters']['status']='ALL'
         with patch.dict(os.environ,{'DB_CLUSTER_ARN':'synthetic','DB_READER_SECRET_ARN':'synthetic','ACCOUNT_FOUNDATION_ENABLED':'false','COGNITO_ISSUER':'https://synthetic-issuer.test'}):
-            response=page.read_page(request,test_handler.FakeDataApi(cells))
+            response=page.read_page(request,test_handler.FakeDataApi(cells[:20]))
+            exact_request=test_handler.event()
+            exact_request['queryStringParameters'].update({'status':'ALL','vacancyId':'88020'})
+            exact_response=page.read_page(exact_request,test_handler.FakeDataApi(cells[20:]))
         self.assertEqual(200,response['statusCode'])
         body=json.loads(response['body'])
         print('FACTS_PAGE_BYTES',len(response['body'].encode('utf-8')))
@@ -1766,11 +1773,26 @@ ROLLBACK;
             self.assertNotIn('salaryEvidence',compact)
             self.assertNotIn('skillCandidates',compact)
             self.assertNotIn('unparsedRequirements',compact)
-            self.assertIn('skillGroups',compact)
+            self.assertNotIn('skillGroups',compact)
+            self.assertTrue(item['detailsAvailable'])
             self.assertLessEqual(len(json.dumps(compact,ensure_ascii=False).encode()),1800)
+        # The website list is intentionally smaller than Telegram's compact facts.
+        # Its exact lookup must still expose the complete evidence under reader ACLs.
+        self.assertEqual(200,exact_response['statusCode'])
+        exact_body=json.loads(exact_response['body'])
+        self.assertLessEqual(len(exact_response['body'].encode('utf-8')),page.MAX_BODY)
+        self.assertEqual(1,len(exact_body['items']))
+        exact=exact_body['items'][0]
+        self.assertEqual(88020,exact['vacancyId'])
+        for key in ('skills','skillGroups','conditions','description','skillCandidates','unparsedRequirements'):
+            self.assertIn(key,exact['sourceFacts'])
+        self.assertEqual(16,len(exact['sourceFacts']['skillCandidates']))
+        self.assertTrue(exact['sourceFacts']['skillCandidatesTruncated'])
+        self.assertIn('alle paar Wochen',json.dumps(exact['sourceFacts']))
         compact,details=map(json.loads,rows[-2:])
         self.assertEqual('CARD',compact['view']);self.assertEqual('CARD',details['view'])
         self.assertNotIn('skills',compact['card']['sourceFacts'])
+        self.assertIn('skillGroups',compact['card']['sourceFacts'])
         self.assertIn('skills',details['card']['sourceFacts'])
         self.assertEqual(16,len(details['card']['sourceFacts']['skillCandidates']))
         self.assertTrue(details['card']['sourceFacts']['skillCandidatesTruncated'])
@@ -1783,8 +1805,19 @@ ROLLBACK;
                 screen['locale']=locale
                 rendered=ui.render_screen(screen,None)
                 self.assertLessEqual(ui.units(__import__('html').unescape(re.sub('<[^>]*>','',rendered['text']))),3500)
-        # Compact projection remains idempotent when review_screen projects a card again.
-        self.assertEqual(body['items'][0]['sourceFacts'],compact['card']['sourceFacts'])
+        # Website headline facts agree with Telegram without requiring identical
+        # list projections. Compare the shared detailed facts explicitly: Telegram
+        # reprojects its transport payload, while website Details projects raw facts.
+        self.assertEqual(body['items'][0]['sourceFacts'],{key:value for key,value in
+            compact['card']['sourceFacts'].items() if key in body['items'][0]['sourceFacts']})
+        self.assertIn('salaryEvidence',exact['sourceFacts'])
+        self.assertTrue(exact['sourceFacts']['salaryEvidence'].startswith('Evidence '))
+        self.assertLessEqual(len(exact['sourceFacts']['salaryEvidence'].encode('utf-8')),320)
+        for key in ('salary','skills','skillGroups','conditions','description','skillCandidates',
+                    'unparsedRequirements','skillCandidatesTruncated','unparsedRequirementsTruncated'):
+            with self.subTest(shared_detail=key):
+                self.assertEqual(exact['sourceFacts'][key],details['card']['sourceFacts'][key])
+        self.assertEqual(exact['reviewContext']['hash'],details['card']['contextHash'])
 
 
         # The same public examples pass Java extraction, real SQL transport projection,
