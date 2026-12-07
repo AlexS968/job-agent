@@ -68,6 +68,25 @@ resource "aws_s3_bucket_lifecycle_configuration" "private" {
       noncurrent_days = 365
     }
   }
+  # Keep the release retention rule installed by the owner-operated bootstrap.
+  rule {
+    id     = "release-completed-details-30-days"
+    status = "Enabled"
+    filter {
+      and {
+        prefix = "release/"
+        tags = {
+          release-retention = "completed"
+        }
+      }
+    }
+    expiration {
+      days = 30
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+  }
 }
 
 resource "aws_ecr_repository" "app" {
