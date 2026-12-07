@@ -45,7 +45,12 @@
       });
     }
     async function read(url, options) {
-      const key = new URL(url, "https://local.invalid").pathname;
+      const target = new URL(url, "https://local.invalid");
+      // List refreshes supersede lists; card and history reads have separate slots.
+      const key = target.pathname === "/vacancies" && target.searchParams.has("vacancyId")
+        ? JSON.stringify([target.pathname, target.searchParams.get("profile"),
+            target.searchParams.get("vacancyId"), target.searchParams.get("history") || "card"])
+        : target.pathname;
       pending.get(key)?.controller.abort();
       const task = {controller: new AbortController(), epoch, deadline: now() + budgetMs};
       pending.set(key, task);
@@ -73,7 +78,7 @@
             const diagnostic = result.clone();
             try {
               const body = await diagnostic.json();
-              if (body.code === "READ_FAILED" || body.code === "VACANCY_CARD_TOO_LARGE" ||
+              if (body.code === "READ_FAILED" || body.code === "COHORT_UNAVAILABLE" || body.code === "VACANCY_CARD_TOO_LARGE" ||
                   body.code === "VACANCY_METADATA_TOO_LARGE") return result;
               waking = body.code === "DATABASE_RESUMING";
             } catch { /* Gateway errors may be text. */ }

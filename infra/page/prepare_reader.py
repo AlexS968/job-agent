@@ -67,7 +67,7 @@ EXPECTED_COLUMNS = {f"{table}.{column}" for table, columns in TABLE_COLUMNS.item
 GRANTS = (
     f"GRANT CONNECT ON DATABASE {DATABASE} TO {ROLE}",
     f"GRANT USAGE ON SCHEMA public TO {ROLE}",
-    f"GRANT EXECUTE ON FUNCTION public.source_facts_projection(jsonb,boolean), public.review_reason_set(text,jsonb), public.review_reasons_valid(text,text,jsonb) TO {ROLE}",
+    f"GRANT EXECUTE ON FUNCTION public.website_vacancy_cohort(bigint), public.source_facts_projection(jsonb,boolean), public.review_reason_set(text,jsonb), public.review_reasons_valid(text,text,jsonb) TO {ROLE}",
     *(f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {ROLE}"
       for table, columns in TABLE_COLUMNS.items()),
 )

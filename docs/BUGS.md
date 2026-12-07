@@ -24,7 +24,8 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-002 — Vacancy page is difficult to read and opens on a misleading scope
 
-- Status: open; target Phase 10.2, with the agreed redesign and portfolio README.
+- Status: increment 1 implemented locally; independent review, deployment and owner
+  desktop/mobile acceptance pending. Portfolio screenshots/README polish remain later.
 - Evidence: inline filters wrap without a usable layout; cards repeat uncertainty
   and publication text, expose internal source IDs and display raw timestamps. The
   initial candidate scope previously displayed zero despite stored observations.
@@ -53,9 +54,11 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-004 — Historical inventory returns in the normal daily list
 
-- Status: open; target Phase 10.2; owner requirement recorded 2026-12-01.
-- Current: stored historical vacancies remain browsable; no archive/default-hide
-  mechanism has been implemented. Opening a page does not hide a vacancy.
+- Status: increment 1 implemented locally; review/deployment/owner acceptance pending.
+  The existing V42 boundary is the approved cohort; no new cutoff is introduced.
+- Prepared behaviour: Current delegates to V42; Historical archive is its complement.
+  My decisions spans cohorts within owner/profile namespaces. No historical records
+  are updated and opening alone saves no decision. Production behaviour is unverified.
 - Expected: retain the historical cohort in storage and make it accessible through
   an explicit archive/history view or filter, while opening the normal daily view
   on the new active inventory. Define the cutover cohort explicitly during design;
@@ -117,17 +120,20 @@ those to the owner rather than assuming this deferral accepts them.
   that cannot fit yields a terminal HTTP 413 with a distinct safe code. Preserve
   production request/error evidence; investigate other handler, integration and
   timeout behavior if the observed failure remains after deployment.
-- Limitation pending owner decision: a single oversized card can prevent paging
-  beyond its position. This is not recorded as an accepted residual risk.
+- Increment 1 adds concise list/date projections, bounded display text and on-demand
+  Details so oversized display fields do not silently skip a vacancy or block later
+  list entries. Full Details/global metadata can still return explicit terminal 413;
+  original links and list navigation remain available. No production closure claimed.
 - Fixing scope/phase is for Architect/owner triage during the agreed audit cycle.
 
 ## BUG-008 — Other protected reads can still return size-related HTTP 502
 
-- Status: open; target phase and owner disposition not assigned.
-- The `/linkedin`, `/yield` and `/quality` handlers still return HTTP 502 when
-  their serialized responses exceed `MAX_BODY`. F1 changes only `/vacancies`;
-  these routes need separate investigation and disposition. No production occurrence
-  on these routes is established by the vacancy-list screenshot.
+- Status: Phase 10.2 increment 1 locally corrects the deterministic size paths;
+  independent review/deployment/acceptance remain pending.
+- The known `/linkedin`, `/yield` and `/quality` size-related 502 branches are
+  replaced locally by bounded diagnostic pages or truthful terminal 413 errors.
+  Actual returned offsets and aggregate evidence semantics are preserved. No production
+  occurrence on these routes is established by the vacancy-list screenshot.
 
 ## Related accepted security follow-up
 
@@ -145,3 +151,9 @@ evidence and limits. This is not a waiver for new audit findings.
 - Preserve the original SARIF and build evidence at `/private/tmp/job-agent-b2-release.8GGjzA/`; this temporary path is not a durable archive. Preserve evidence with the release record before temporary files are lost.
 - Monday follow-up: consolidate SASL/Expat fixes and any justified base-image/package changes into one maintenance cycle. Package purging and a distribution change are not prerequisites for this release.
 - Exception: a concrete severe applicable exposure or incident requires immediate owner escalation. This acceptance does not cover a different image, newly established severe exploitability, disabled CI, or unrelated production changes.
+
+## Phase 10.2 increment 1 evidence
+
+See [website/archive handoff](PHASE_10_2_WEBSITE_ARCHIVE.md) for local results,
+limitations and the migration-before-page release requirement. BUG-001/003 and
+BUG-005/006 remain deferred; no historical extraction or paid collection was run.

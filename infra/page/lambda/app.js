@@ -7,6 +7,8 @@ const readRecovery = createReadRecovery({status: (active, waking) => {
 const browserSession = createBrowserSession({ended: clearPrivateViews, restored: restoreAuthority});
 const readFetch = (url, options) => browserSession.read(url, options, (u, o) => readRecovery.read(u, o));
 let config, sessionEpoch, feedbackOwner, profile = "alex-de", offset = 0;
+let cohort = "CURRENT", visitedOffsets = [], nextOffset = null, pageMoveRequested = false;
+const previousButton = document.querySelector("#previous");
 const state = document.querySelector("#state");
 const items = document.querySelector("#items");
 const more = document.querySelector("#more");
@@ -25,11 +27,14 @@ async function signIn() {
   clearPrivateViews();
   location.assign(await browserSession.login());
 }
-async function restoreSession() {
+async function restoreSession({preserveView = false} = {}) {
+  const previousEpoch = sessionEpoch, previousOwner = feedbackOwner;
   config = await configPromise;
   const metadata = await browserSession.ensure();
   if (!metadata) return;
   const returnView = sessionStorage.getItem("sign-in-view");
+  if (preserveView && previousEpoch && sessionEpoch === previousEpoch &&
+      feedbackOwner === previousOwner && !returnView) return;
   sessionStorage.removeItem("sign-in-view");
   if (pageViews.includes(returnView)) history.replaceState(null,"",returnView === "vacancies" ? "/" : "#"+returnView);
   return selectView();
@@ -38,10 +43,13 @@ function restoreAuthority(metadata, {replaced = false} = {}) {
   const owner = JSON.stringify([metadata.issuer, metadata.subject]);
   if (!sessionEpoch || feedbackOwner !== owner) {
     sessionEpoch = crypto.randomUUID();
-    authState.textContent = "Signed in.";
+    authState.textContent = "";
   }
   feedbackOwner = owner;
   document.querySelector("#signin").hidden = true;
+  document.querySelector("#site-navigation").hidden = false;
+  document.querySelector("#welcome").hidden = true;
+  document.querySelector("#vacancy-view").hidden = selectedView()!=="vacancies";
   document.querySelector("#signout").hidden = false;
   for (const id of ["profiles", "vacancy-filters", "quality-section", "yield-section", "source-report-filters"])
     document.querySelector("#"+id).hidden = false;
@@ -52,10 +60,11 @@ function restoreAuthority(metadata, {replaced = false} = {}) {
   }
 }
 function clearPrivateViews(reason) {
+  const hadAuthority=Boolean(sessionEpoch);
   readRecovery.cancel();
   sessionEpoch = undefined; feedbackOwner = undefined;
   vacancyRequest++; reportRequest++; marketRequest++;
-  offset = 0; yieldOffset = 0;
+  offset = 0; visitedOffsets = []; nextOffset = null; yieldOffset = 0;
   for (const id of ["items", "yield-items", "quality-details", "source-report-rows", "source-report-boards", "market-analysis-rows", "market-analysis-boards", "enrichment-status"])
     document.querySelector("#"+id)?.replaceChildren();
   for (const id of ["profiles", "vacancy-filters", "quality-section", "yield-section", "source-report-filters", "signout"])
@@ -63,10 +72,16 @@ function clearPrivateViews(reason) {
   document.querySelector("#source-report-results").hidden = true;
   document.querySelector("#market-analysis-results").hidden = true;
   document.querySelector("#signin").hidden = false;
+  document.querySelector("#site-navigation").hidden = true;
+  document.querySelector("#welcome").hidden = false;
+  document.querySelector("#vacancy-view").hidden = true;
+  document.querySelector("#action-needed").hidden = true;
+  previousButton.hidden = true; more.hidden = true;
   for (const id of ["state", "yield-state", "quality-state", "source-report-state", "market-analysis-state"])
     document.querySelector("#"+id).textContent = "Sign in to view stored data.";
   if (reason === "REAUTHENTICATE") authState.textContent = "Sign in again to restore access. Pending decisions are retained.";
-  else if (reason === "ENDED") authState.textContent = "Session ended. Sign in again; pending decisions are retained.";
+  else if (reason === "ENDED" && hadAuthority) authState.textContent = "Session ended. Sign in again; pending decisions are retained.";
+  if (reason==="ENDED" && !hadAuthority) authState.textContent="";
   renderPendingDecisions();
 }
 function line(label, values) {
@@ -81,6 +96,13 @@ const decisionReasons = {
   NEED_MORE_INFO: ["WORK_COUNTRY_UNCONFIRMED", "SALARY_UNKNOWN", "REMOTE_POLICY_UNKNOWN",
     "ROLE_DETAILS_UNKNOWN", "OTHER"]
 };
+const decisionLabels = {INTERESTED:"Interested",NOT_INTERESTED:"Not a fit",NEED_MORE_INFO:"Needs clarification"};
+const reasonLabels = {WORK_COUNTRY_UNCONFIRMED:"Work country",SALARY_UNKNOWN:"Salary",REMOTE_POLICY_UNKNOWN:"Remote terms",
+  ROLE_DETAILS_UNKNOWN:"Role details",OTHER:"Other",ROLE_MISMATCH:"Role mismatch",SENIORITY:"Seniority",
+  LOCATION_OR_WORK_COUNTRY:"Location or work country",REMOTE_POLICY:"Remote policy",SALARY:"Salary",
+  TECH_STACK:"Tech stack",COMPANY_OR_BUSINESS_MODEL:"Company or business model"};
+const decisionLabel = value => decisionLabels[value] || "No saved decision";
+const reasonLabel = value => reasonLabels[value] || "Other condition";
 const readable = value => value.replaceAll("_", " ").toLowerCase();
 const pendingDecisionPrefix = "job-agent-pending-decision-v1:";
 const maximumPendingDecisions = 20;
@@ -102,7 +124,7 @@ function canonicalReasons(decision, values) {
 function savedReasons(value) {
   return value.ownerReasons ?? (value.ownerReason ? [value.ownerReason] : []);
 }
-const reasonText = values => values.map(readable).join("; ");
+const reasonText = values => values.map(reasonLabel).join(" · ");
 function validPendingDecision(saved, selectedProfile, vacancyId) {
   return saved && ["context,decision,profile,reason,requestId,vacancyId", "context,decision,profile,reasons,requestId,vacancyId"].includes(Object.keys(saved).sort().join(","))
     && typeof saved.requestId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(saved.requestId)
@@ -155,12 +177,12 @@ function clearResolvedDecision(owner, request) {
   return false;
 }
 
-async function readRecoveryVacancy(owner, selectedProfile, vacancyId) {
+async function readRecoveryVacancy(owner, selectedProfile, vacancyId, purpose="recovery") {
   const requestToken = sessionEpoch;
   if (!owner || owner!==feedbackOwner || !requestToken) return null;
   const query = new URLSearchParams({profile:selectedProfile,source:"ALL",status:"ALL",vacancyId:String(vacancyId),limit:"1"});
   const response = await readFetch("/vacancies?" + query, {cache:"no-store"});
-  if (!response.ok) throw Error("Current context could not be refreshed. The saved request is retained.");
+  if (!response.ok) throw Error(purpose==="details" ? (response.status===413 ? "Stored details exceed the byte limit. Use the original posting; navigation and saved decisions are unchanged." : "Stored details could not be loaded. Close and reopen to retry.") : "Current context could not be refreshed. The saved request is retained.");
   const page = await response.json();
   if (feedbackOwner!==owner || sessionEpoch!==requestToken) return null;
   if (page.profile!==selectedProfile || page.items.length!==1 || page.items[0].vacancyId!==vacancyId || !page.items[0].reviewContext) {
@@ -187,7 +209,7 @@ function renderPendingDecisions(clearCard = true) {
       const retained = readPendingDecision(owner,selectedProfile,vacancyId);
       if (!retained) throw Error("Pending request needs review; no replacement was created.");
       const button = document.createElement("button"); button.type = "button";
-      button.textContent = `Review saved request for vacancy ${vacancyId}`;
+      button.textContent = `Review saved request ${controls.children.length + 1}`;
       button.addEventListener("click", async () => {
         const generation = ++pendingReadGeneration;
         const stillRetained = () => feedbackOwner===owner && profile===selectedProfile &&
@@ -227,7 +249,7 @@ function appendFeedbackHistory(section, item, selectedProfile) {
       if (sessionEpoch !== epoch || feedbackOwner !== owner) return;
       if (!before) history.replaceChildren();
       for (const entry of data.items) history.append(paragraph(
-        new Date(entry.recordedAt).toLocaleString()+" — "+readable(entry.decision)+
+        readableSourceDate(entry.recordedAt)+" — "+decisionLabel(entry.decision)+
         (requestReasons(entry).length ? " — "+reasonText(requestReasons(entry)) : "")));
       if (!data.items.length && !before) history.append(paragraph("No decision history recorded."));
       before = data.nextBefore; button.textContent = before ? "More decision history" : "Reload decision history";
@@ -237,12 +259,12 @@ function appendFeedbackHistory(section, item, selectedProfile) {
   section.append(button,history);
 }
 
-function feedbackEditor(item, selectedProfile, replaceCard) {
+function feedbackEditor(item, selectedProfile, replaceCard, onSaved) {
   const section = document.createElement("section");
   const heading = document.createElement("h3"); heading.textContent = "Your decision";
   const latest = document.createElement("p");
   latest.textContent = item.ownerDecision ?
-    `${readable(item.ownerDecision)}${savedReasons(item).length ? " — " + reasonText(savedReasons(item)) : ""}` +
+    `${decisionLabel(item.ownerDecision)}${savedReasons(item).length ? " — " + reasonText(savedReasons(item)) : ""}` +
       (item.earlierDecisionContext ? " (recorded for an earlier or legacy context)" : "") :
     "No owner decision recorded.";
   section.append(heading, latest);
@@ -260,7 +282,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
   const reasonLabel = document.createElement("label"); reasonLabel.textContent = "Reason "; reasonLabel.append(reason);
   for (const value of ["", ...Object.keys(decisionReasons)]) {
     const option = document.createElement("option"); option.value = value;
-    option.textContent = value ? readable(value) : "Choose a decision"; choice.append(option);
+    option.textContent = value ? decisionLabel(value) : "Choose a decision"; choice.append(option);
   }
   const reasonGroup = document.createElement("fieldset");
   let reasonChecks = [];
@@ -273,9 +295,10 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
     reason.replaceChildren();
     for (const value of ["", ...(decisionReasons[choice.value] || [])]) {
       const option = document.createElement("option"); option.value = value;
-      option.textContent = value ? readable(value) : "Choose a reason"; reason.append(option);
+      option.textContent = value ? (reasonLabels[value] || "Other condition") : "Choose a reason"; reason.append(option);
     }
-    reasonLabel.hidden = choice.value === "INTERESTED" || choice.value === "NEED_MORE_INFO";
+    reasonLabel.hidden = choice.value !== "NOT_INTERESTED";
+    cancel.hidden = !choice.value; button.hidden = !choice.value;
     reasonGroup.hidden = choice.value !== "NEED_MORE_INFO";
     reasonChecks = []; reasonGroup.replaceChildren();
     const legend = document.createElement("legend"); legend.textContent = "Clarification reasons — select one or more";
@@ -283,7 +306,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
     if (choice.value === "NEED_MORE_INFO") for (const value of decisionReasons.NEED_MORE_INFO) {
       const label = document.createElement("label"), input = document.createElement("input");
       input.type = "checkbox"; input.value = value; input.checked = false;
-      label.textContent = readable(value); label.append(input); reasonGroup.append(label); reasonChecks.push(input);
+      label.textContent = reasonLabels[value]; label.append(input); reasonGroup.append(label); reasonChecks.push(input);
     }
   }
   choice.addEventListener("change", updateReasons);
@@ -311,7 +334,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
       refreshedItem = await readRecoveryVacancy(owner,selectedProfile,item.vacancyId);
       if (!refreshedItem || !stillPending(rejected)) return;
       latest.textContent = refreshedItem.ownerDecision ?
-        `${readable(refreshedItem.ownerDecision)}${savedReasons(refreshedItem).length ? " — " + reasonText(savedReasons(refreshedItem)) : ""}` +
+        `${decisionLabel(refreshedItem.ownerDecision)}${savedReasons(refreshedItem).length ? " — " + reasonText(savedReasons(refreshedItem)) : ""}` +
           (refreshedItem.earlierDecisionContext ? " (recorded for an earlier or legacy context)" : "") : "No owner decision recorded.";
       retire.hidden = false;
       status.textContent = "Current context and latest saved decision refreshed. Retiring removes only this rejected local retry record. It does not cancel any earlier in-flight request or erase history.";
@@ -377,11 +400,12 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
         return; // A late response must not overwrite a replacement editor/decision.
       }
       item.earlierDecisionContext = submitted.context.hash !== item.reviewContext?.hash;
-      latest.textContent = `${readable(saved.decision)}` + (requestReasons(saved).length ? ` — ${reasonText(requestReasons(saved))}` : "")
+      latest.textContent = `${decisionLabel(saved.decision)}` + (requestReasons(saved).length ? ` — ${reasonText(requestReasons(saved))}` : "")
         + (item.earlierDecisionContext ? " (recorded for an earlier context)" : "");
       status.textContent = "Decision saved. Earlier decisions remain in history.";
       item.reviewed = true; item.ownerDecision = saved.decision; item.ownerReason = saved.reason; item.ownerReasons = requestReasons(saved);
       item.feedbackId = saved.feedbackId;
+      onSaved?.();
       pendingRequest = readPendingDecision(owner, selectedProfile, item.vacancyId);
       if (pendingRequest) restorePending();
       else { lockSelection(false); button.textContent = "Save decision"; }
@@ -404,7 +428,7 @@ function feedbackEditor(item, selectedProfile, replaceCard) {
   return section;
 }
 const vacancyControls = {
-  source: {id:"vacancy-source", initial:"ALL"}, status: {id:"vacancy-status", initial:"CANDIDATES"},
+  source: {id:"vacancy-source", initial:"ALL"}, status: {id:"vacancy-status", initial:"ALL"},
   publication: {id:"vacancy-publication", initial:"ALL"}, publishedFrom: {id:"vacancy-published-from", initial:""},
   publishedTo: {id:"vacancy-published-to", initial:""}, reviewed: {id:"vacancy-reviewed", initial:"ALL"},
   availability: {id:"vacancy-availability", initial:"ALL"}, geography: {id:"vacancy-geography", initial:"ALL"},
@@ -413,7 +437,20 @@ const vacancyControls = {
 };
 let vacancyRequest = 0;
 function vacancySelection() {
-  return Object.fromEntries(Object.entries(vacancyControls).map(([key,control]) => [key,document.querySelector("#"+control.id).value]));
+  return {cohort,...Object.fromEntries(Object.entries(vacancyControls).map(([key,control]) => [key,document.querySelector("#"+control.id).value]))};
+}
+function renderFilterChips() {
+  const target=document.querySelector("#active-filters");target.replaceChildren();let count=0;
+  for (const [key,control] of Object.entries(vacancyControls)) {
+    const node=document.querySelector("#"+control.id);
+    if (node.value===control.initial) continue;
+    count++;const chip=document.createElement("button");chip.type="button";
+    chip.textContent=`${key}: ${node.selectedOptions?.[0]?.textContent || node.value} ×`;
+    chip.setAttribute("aria-label",`Remove ${key} filter`);
+    chip.addEventListener("click",()=>{node.value=control.initial;publicationRangeState();return reloadVacancies();});target.append(chip);
+  }
+  document.querySelector("#more-filters-label").textContent=`More filters (${count})`;
+  document.querySelector("#filter-panel-label").textContent=`Filters (${count})`;
 }
 function publicationRangeState() {
   const unknown = document.querySelector("#vacancy-publication").value === "UNKNOWN";
@@ -423,9 +460,11 @@ function publicationRangeState() {
   }
 }
 function reloadVacancies() {
-  readRecovery.cancel(); offset = 0; return load();
+  renderFilterChips();
+  readRecovery.cancel(); offset = 0; visitedOffsets = []; nextOffset = null; return load();
 }
 function resetVacancyFilters() {
+  cohort = "CURRENT"; updateCohortControls();
   for (const control of Object.values(vacancyControls)) document.querySelector("#"+control.id).value = control.initial;
   publicationRangeState(); return reloadVacancies();
 }
@@ -443,34 +482,61 @@ async function load() {
   document.querySelectorAll("[data-profile]").forEach(button =>
     button.setAttribute("aria-pressed", String(button.dataset.profile === profile)));
   state.textContent = "Loading vacancies…";
-  more.hidden = true;
+  more.hidden = true; previousButton.hidden = true;
   retry.hidden = true;
   try {
     const query = new URLSearchParams({profile:selectedProfile,...selection,offset:String(requestedOffset),limit:"20"});
     const response = await readFetch("/vacancies?" + query, {cache:"no-store"});
     if (response.status === 401 || response.status === 403) throw Error("Access expired or denied. Sign in again.");
     if (response.status === 400) throw Error("Check the selected filters and the From/To publication-date range, then retry.");
-    if (response.status === 413) throw Error("The vacancy list exceeds the response limit. Note the selected filters and arrange a code fix; an oversized card may block later pages.");
+    if (response.status === 413) throw Error("Stored data exceeds the response limit. No vacancies were skipped; report this selection for correction.");
+    if (response.status === 503) throw Error("This read or current/archive classification is unavailable. Retry later; saved decisions remain accessible.");
     if (!response.ok) throw Error("Vacancies could not be loaded. Please retry later.");
     const page = await response.json();
     if (!isCurrent()) return;
     const enrichment = document.querySelector("#enrichment-status");
     enrichment.replaceChildren(renderEnrichmentStatus(page.enrichment || {}));
     enrichment.hidden = !sessionEpoch;
-    for (const item of page.items) items.append(renderVacancy(item, selectedProfile));
+    items.replaceChildren(...page.items.map(item => renderVacancy(item, selectedProfile)));
+    showActionableNotices(page.enrichment || {});
     const scope = document.querySelector("#vacancy-status").selectedOptions[0].textContent;
-    state.textContent = page.total ?
-      `${scope}: ${page.total} distinct stored vacancies matching all selected filters; showing ${items.children.length}. ` +
-      `Assessment profile: ${country}. Advertised geography is not work-country eligibility.` :
-      `No stored vacancies match all selected filters for the ${country} assessment. Use Reset filters to widen the selection.`;
+    const range = page.items.length ? `${requestedOffset+1}–${requestedOffset+page.items.length} of ${page.total}` : `0 of ${page.total}`;
+    state.textContent = `${cohortLabels[cohort]} · ${range} · ${country}. ` +
+      (page.items.length ? "Results reflect this request; new intake may change later pages." : "No matching observations. Reset filters or choose another collection.");
     if (page.pageLimitReached) state.textContent += " Pagination limit reached; narrow the filters to inspect more matches.";
-    if (page.nextOffset !== null) { offset = page.nextOffset; more.hidden = false; }
+    nextOffset = page.nextOffset;
+    more.hidden = nextOffset === null; previousButton.hidden = !visitedOffsets.length;
+    more.disabled = false; previousButton.disabled = false;
+    if (pageMoveRequested) {state.focus?.();state.scrollIntoView?.({block:"start"});pageMoveRequested=false;}
   } catch (error) {
     if (error.name === "AbortError") return;
     if (!isCurrent()) return;
     state.textContent = `${country} vacancies could not be loaded. ${error.message}`;
     retry.hidden = false;
   }
+}
+const cohortLabels = {CURRENT:"Current",HISTORICAL:"Historical archive",DECISIONS:"My decisions"};
+function openCollection(selected) {
+  cohort=selected;
+  for (const control of Object.values(vacancyControls)) document.querySelector("#"+control.id).value=control.initial;
+  publicationRangeState();updateCohortControls();return reloadVacancies();
+}
+function updateCohortControls() {
+  for (const option of document.querySelector("#vacancy-status").options || []) {
+    if (option.value==="ALL") option.textContent=cohort==="CURRENT" ? "All current observations" : cohort==="HISTORICAL" ? "All historical observations" : "All saved decisions";
+  }
+  document.querySelectorAll("[data-cohort]").forEach(button => button.setAttribute("aria-pressed",String(button.dataset.cohort===cohort)));
+  document.querySelector("#collection-title").textContent=cohortLabels[cohort];
+}
+function showActionableNotices(status) {
+  const messages={BUDGET_EXHAUSTED:"Acquisition allowance is exhausted. Check Source report; this is not proof of account exhaustion.",
+    CHECKPOINT_REQUIRED:"Acquisition accounting requires a verified checkpoint. See Source report.",
+    CHECKPOINT_EXPIRED:"Acquisition accounting needs renewal. See Source report.",
+    UNACCOUNTED_USAGE:"Acquisition usage requires reconciliation. See Source report.",
+    ACCOUNTING_MISMATCH:"Acquisition accounting needs operator attention. See Source report."};
+  const banner=document.querySelector("#action-needed");
+  banner.textContent=[...new Set((status.notices || []).map(n=>messages[n.reason] || "Acquisition requires operator review. See Source report."))].join(" ");
+  banner.hidden=!banner.textContent;
 }
 function paragraph(text) {
   const node = document.createElement("p"); node.textContent = text; return node;
@@ -479,7 +545,7 @@ function renderEnrichmentStatus(status) {
   const section = document.createElement("div");
   if (typeof status.pending !== "number") return section;
   section.append(paragraph(`LinkedIn descriptions waiting: ${status.pending}.` +
-    (status.oldestPendingAt ? ` Oldest pending observation: ${status.oldestPendingAt}.` : "")));
+    (status.oldestPendingAt ? ` Oldest pending observation: ${readableSourceDate(status.oldestPendingAt)}.` : "")));
   const messages = {
     CHECKPOINT_REQUIRED: "Description acquisition is paused: the owner must record a confirmed provider budget checkpoint.",
     CHECKPOINT_EXPIRED: "Description acquisition is paused: refresh the checkpoint; it expired or has too little validity left for another collection.",
@@ -488,105 +554,120 @@ function renderEnrichmentStatus(status) {
     BUDGET_EXHAUSTED: "The confirmed description budget is reserved or exhausted. Review provider usage, refresh the checkpoint, or explicitly approve a bounded paid allowance."
   };
   for (const notice of status.notices || []) section.append(paragraph(messages[notice.reason] || "Description budget needs operator review."));
-  if (status.checkpoint) section.append(paragraph(`Provider-confirmed free credits: ${status.checkpoint.providerConfirmedLeft}, as of ${status.checkpoint.confirmedAt}. ` +
+  if (status.checkpoint) section.append(paragraph(`Provider-confirmed free credits: ${status.checkpoint.providerConfirmedLeft}, as of ${readableSourceDate(status.checkpoint.confirmedAt)}. ` +
     `This is not a live balance. Unreconciled local record reservations: ${status.heldRecords ?? 0}. Gmail and other sources continue.`));
   return section;
 }
 
+function cleanEvidence(value) {
+  return String(value || "").replace(/\bsource\s+\d+\s*,?\s*/gi,"").replace(/\bobservation\s+\d+\s*,?\s*/gi,"")
+    .replace(/^location:\s*(Role work location:\s*)?/i,"").trim();
+}
+function savedDecisionText(item, selectedProfile) {
+  const country=selectedProfile==="alex-de" ? "Germany" : "Austria";
+  return `${decisionLabel(item.ownerDecision)}${savedReasons(item).length ? ": "+reasonText(savedReasons(item)) : ""} · ${country}` +
+    (item.cohort==="HISTORICAL" ? " · Historical observation" : "") +
+    (item.earlierDecisionContext ? " · Earlier version of this vacancy or profile" : "");
+}
+function cardDate(item) {
+  const facts=item.dateFacts || {}, date=facts.publication || {};
+  if (["DATE_ONLY","TIMESTAMP"].includes(date.kind) && date.value) {
+    const updated=(item.source==="HIMALAYAS" && date.field==="pubDate") || ["updatedAt","updated_at","updatedDate","lastModified"].includes(date.field);
+    return `${updated ? "Updated" : "Published"}: ${readableSourceDate(date.value)}` + (date.precision==="PROVIDER_APPROXIMATE" ? " (approximate)" : "");
+  }
+  return facts.firstStoredAt ? `First stored: ${readableSourceDate(facts.firstStoredAt)}` : "Publication date not established";
+}
+function payText(item) {
+  const salary=item.sourceFacts?.salary;
+  if (!salary) return "Pay not established";
+  const number=v=>typeof v==="number" ? new Intl.NumberFormat("en-GB",{maximumFractionDigits:2}).format(v) : "";
+  const range=[...new Set([salary.minSalary,salary.maxSalary].filter(v=>v!=null))].map(number).join("–");
+  return `${salary.qualifier==="AT_LEAST" ? "from " : ""}${range} ${salary.currency || "currency unconfirmed"} / ${salary.period || "period unconfirmed"}` +
+    ((item.unknowns || []).includes("SALARY_NOT_COMPARABLE") ? " · not comparable" : "");
+}
 function renderVacancy(item, selectedProfile, card = document.createElement("article")) {
-  card.replaceChildren();
-  const heading = document.createElement("h3");
-  if (item.url) {
-    const link = document.createElement("a");
-    link.href = item.url; link.rel = "noopener noreferrer"; link.textContent = item.title; heading.append(link);
-  } else heading.textContent = item.title;
+  card.replaceChildren(); card.className="vacancy-card";
+  const badge=paragraph(savedDecisionText(item,selectedProfile));badge.className="decision-badge";card.append(badge);
+  const heading=document.createElement("h3");
+  if (item.url) {const link=document.createElement("a");link.href=item.url;link.rel="noopener noreferrer";link.textContent=item.title;heading.append(link);}
+  else heading.textContent=item.title;
   card.append(heading);
-  const sources = {LINKEDIN:"LinkedIn alert", HIMALAYAS:"Himalayas", CAREER_BOARDS:"Verified company career board"};
-  const employer = item.employer || "Employer not established";
-  const employerEvidence = ["LINKEDIN", "HIMALAYAS"].includes(item.source) && item.employer
-    ? `Advertised employer: ${employer} (source claim)` : employer;
-  card.append(paragraph(`${sources[item.source] || "Stored source"} · ${employerEvidence}`));
-  const directions = {GERMANY:"Germany", AUSTRIA:"Austria", REMOTE_EUROPE:"Remote Europe",
-    REMOTE_WORLDWIDE:"Remote Worldwide", UNKNOWN:"Unknown"};
-  card.append(paragraph(`Advertised geography: ${directions[item.advertisedDirection] || "Unknown"}` +
-    (item.advertisedLocation || item.location ? ` (${item.advertisedLocation || item.location})` : "") +
-    ". Advertised geography is not personal work authorization."));
-  if (item.source === "LINKEDIN") {
-    const states = {PENDING:"Description acquisition is pending", SUBMITTING:"Description submission is being reconciled",
-      RUNNING:"Description collection is in progress", ACQUIRED:"Posting description acquired",
-      UNAVAILABLE:"The provider could not supply this posting; closure is not established",
-      RETRYABLE_FAILURE:"Description retrieval is deferred", EXHAUSTED:"Description request limit reached",
-      UNCERTAIN:"Submission outcome needs operator review", REVIEW:"Description acquisition needs operator review",
-      SKIPPED:"Explicit non-engineering profession; description acquisition skipped"};
-    card.append(paragraph(states[item.acquisitionStatus] || "No description acquisition is recorded for this observation."));
-    if (item.descriptionExcerpt) {
-      const details = document.createElement("details"), summary = document.createElement("summary");
-      summary.textContent = item.descriptionSource === "SUMMARY_FALLBACK" ? "Source summary (full description unavailable)" : "Provider description (completeness unverified)"; details.append(summary, paragraph(item.descriptionExcerpt));
-      if (item.descriptionTruncated) details.append(paragraph("Excerpt only; inspect the original posting for the full text."));
-      details.append(paragraph("Acquired: " + item.acquiredAt + ". Provider availability is unverified; this does not establish closure."));
-      details.append(paragraph("Working arrangement: " + (item.workingArrangement || "UNKNOWN").toLowerCase() +
-        ". Source location is not personal work authorization."));
-      card.append(details);
-    }
+  const sources={LINKEDIN:"LinkedIn alert",HIMALAYAS:"Himalayas",CAREER_BOARDS:"Verified company career board"};
+  const employer=paragraph(`${item.employer || "Employer not established"} (source claim) · ${sources[item.source] || "Stored source"}`);employer.className="employer";card.append(employer);
+  const directions={GERMANY:"Germany",AUSTRIA:"Austria",REMOTE_EUROPE:"Remote Europe",REMOTE_WORLDWIDE:"Remote Worldwide",UNKNOWN:"Location not established"};
+  const location=cleanEvidence(item.advertisedLocation || item.location) || directions[item.advertisedDirection] || directions.UNKNOWN;
+  const arrangement={REMOTE:"Remote",HYBRID:"Hybrid",ONSITE:"On-site"}[item.workingArrangement] || item.sourceFacts?.arrangement || "Arrangement not established";
+  const facts=document.createElement("div");facts.className="card-facts";
+  for (const value of [location,[arrangement,item.sourceFacts?.contract,item.sourceFacts?.workload].filter(Boolean).join(" · "),payText(item),cardDate(item)]) facts.append(paragraph(value));
+  card.append(facts);
+  const explanation=item.explanation || {questions:[],exclusions:[]};
+  const conditions={SALARY_UNKNOWN:"Salary",SALARY_NOT_COMPARABLE:"Pay comparison",WORK_ELIGIBILITY_UNCONFIRMED:"Work country",
+    SOURCE_COUNTRY_UNRESOLVED:"Work country",CONFLICTING_COUNTRY_ELIGIBILITY:"Conflicting work-country terms",REMOTE_POLICY_UNKNOWN:"Remote terms",
+    ROLE_NOT_ESTABLISHED:"Role details",ROLE_CANDIDATE_UNCERTAIN:"Role details",CONTRACT_UNKNOWN:"Contract"};
+  const labels=[...new Set((item.unknowns || []).map(code=>conditions[code] || "Other condition"))];
+  const assessment=paragraph(item.decision==="EXCLUDED" ? "Outside criteria: "+(explanation.exclusions || []).join(" ") :
+    (explanation.decisionLabel || "No current assessment")+(labels.length ? " · To check: "+labels.join(" · ") : ""));
+  assessment.className="assessment";card.append(assessment);
+  const availability=item.dateFacts?.availability || {};
+  const expired=item.expiresAt && Date.parse(item.expiresAt.replace(" ","T").replace(/([+-]\d{2})$/,"$1:00"))<=Date.now();
+  card.append(paragraph(expired ? `Listed expiry passed: ${readableSourceDate(item.expiresAt)}; current availability unverified.` : ["OPEN","CLOSED"].includes(availability.status) && availability.checkedAt ?
+    `Source-supported ${availability.status.toLowerCase()} · checked ${readableSourceDate(availability.checkedAt)}` : "Availability unverified"));
+  if (["UNCERTAIN","REVIEW","EXHAUSTED","RETRYABLE_FAILURE"].includes(item.acquisitionStatus)) {
+    const warning=paragraph("Description acquisition needs attention. See Source report.");warning.className="warning";card.append(warning);
   }
-  if (item.sourceFacts && item.sourceFacts.version === "himalayas-facts-v1") {
-    const facts = item.sourceFacts;
-    if (facts.contract || facts.workload) card.append(paragraph([facts.contract, facts.workload].filter(Boolean).join(" · ")));
-    if (facts.remoteEvidence) card.append(paragraph("Source remote terms: " + facts.remoteEvidence));
-    if (facts.locationRestrictions?.length) card.append(paragraph("Countries reported by source: " + facts.locationRestrictions.join(", ")));
-    const salary = facts.salary;
-    if (salary) {
-      const range = [...new Set([salary.minSalary, salary.maxSalary].filter(x => x != null))].join("–");
-      card.append(paragraph("Pay: " + (salary.qualifier === "AT_LEAST" ? "from " : "") + range + " " +
-        (salary.currency || "") + (salary.period ? " / " + salary.period : "")));
-    }
-    if (facts.summary) card.append(paragraph(facts.summary));
-    const groups = facts.skillGroups || {};
-    if (!facts.skillGroups) for (const skill of facts.skills || []) {
-      (groups[skill.requirement || "MENTIONED"] ||= []).push(skill.name);
-    }
-    for (const [key,label] of [["REQUIRED","Required"],["PREFERRED","Preferred"],["MENTIONED","Mentioned"]]) {
-      if (groups[key]?.length) card.append(paragraph(label + ": " + [...new Set(groups[key])].join(", ")));
-    }
-    const details = document.createElement("details"), label = document.createElement("summary"), content = document.createElement("div");
-    label.textContent = "Stored source description and evidence"; details.append(label,content);
-    let loaded = false, loading = false;
-    if (facts.detail) { appendSourceFactDetails(content,facts); loaded = true; }
-    details.addEventListener("toggle", async () => {
-      if (!details.open || loaded || loading) return;
-      loading = true; content.replaceChildren(paragraph("Loading stored details…"));
-      try {
-        const refreshed = await readRecoveryVacancy(feedbackOwner,selectedProfile,item.vacancyId);
-        if (!refreshed) { content.replaceChildren(); return; }
-        if (refreshed.reviewContext?.hash !== item.reviewContext?.hash) {
-          content.replaceChildren(paragraph("Source context changed. Reload this vacancy before using its details.")); return;
-        }
-        content.replaceChildren(); appendSourceFactDetails(content,refreshed.sourceFacts || {}); loaded = true;
-      } catch (_) { content.replaceChildren(paragraph("Stored details could not be loaded. Close and reopen to retry.")); }
-      finally { loading = false; }
-    });
-    card.append(details);
+  const details=document.createElement("details"), detailsLabel=document.createElement("summary"), content=document.createElement("div");
+  detailsLabel.textContent="Details";details.append(detailsLabel,content);
+  function displayDetails(full) {
+    content.replaceChildren();
+    const e=full.explanation || {};
+    for (const text of [e.assessment,e.relevance,e.countryEvidence,...(e.exclusions || []),...(e.questions || []),e.nextAction].filter(Boolean)) content.append(paragraph(cleanEvidence(text)));
+    content.append(paragraph("Facts are source claims and may be unverified. Advertised location and worldwide remote scope do not establish personal work authorization."));
+    if (full.descriptionExcerpt) content.append(paragraph(full.descriptionExcerpt),paragraph(full.descriptionSource==="SUMMARY_FALLBACK" ? "Source summary; full description unavailable." : "Stored excerpt; inspect the original posting for the full text."));
+    appendSourceFactDetails(content,full.sourceFacts || {});
+    content.append(renderVacancyDates(full.dateFacts || {},full.source));
+    appendFeedbackHistory(content,full,selectedProfile);
+    if (full.summaryTruncated) content.append(paragraph("Some display text was shortened. The original posting remains the source of the full text."));
   }
-  card.append(renderVacancyDates(item.dateFacts || {}, item.source));
-  card.append(paragraph("Advertised working arrangement: " + ({REMOTE:"Remote",HYBRID:"Hybrid",ONSITE:"On-site"}[item.workingArrangement] || "Unknown or conflicting") + ". This is not work-country eligibility."));
-  const explanation = item.explanation;
-  card.append(paragraph("Application assessment: " + explanation.decisionLabel),
-    paragraph(explanation.assessment), paragraph(explanation.relevance));
-  if (explanation.countryEvidence) card.append(paragraph("Role work-location evidence: " + explanation.countryEvidence));
-  for (const text of [...explanation.exclusions, ...explanation.questions]) card.append(paragraph(text));
-  card.append(paragraph(explanation.nextAction));
-  if (item.applicationUrl) {
-    const apply = document.createElement("a"); apply.href = item.applicationUrl;
-    apply.rel = "noopener noreferrer"; apply.textContent = "Apply on the advertised application site"; card.append(apply);
+  let loaded=!(item.detailsAvailable || (item.sourceFacts?.version && !item.sourceFacts?.detail)), loading=false;
+  if (loaded) displayDetails(item);
+  details.addEventListener("toggle",async()=>{
+    detailsLabel.textContent=details.open ? "Collapse" : "Details";
+    if (!details.open || loaded || loading) return;
+    loading=true;content.replaceChildren(paragraph("Loading stored details…"));
+    try {
+      const refreshed=await readRecoveryVacancy(feedbackOwner,selectedProfile,item.vacancyId,"details");
+      if (!refreshed) {content.replaceChildren();return;}
+      if (refreshed.reviewContext?.hash!==item.reviewContext?.hash) {content.replaceChildren(paragraph("Source context changed. Reload this vacancy before using its details."));return;}
+      displayDetails(refreshed);loaded=true;
+    } catch (error) {content.replaceChildren(paragraph(error.message));}
+    finally {loading=false;}
+  });
+  card.append(details);
+  const editor=document.createElement("details"), label=document.createElement("summary");label.textContent="Decide";editor.append(label,
+    feedbackEditor(item,selectedProfile,refreshed=>renderVacancy(refreshed,selectedProfile,card),()=>{badge.textContent=savedDecisionText(item,selectedProfile);}));
+  card.append(editor);
+  if (typeof item.applicationUrl === "string" && item.applicationUrl.length <= 2048 &&
+      !/[\x00-\x1f]/.test(item.applicationUrl)) {
+    try {
+      const url = new URL(item.applicationUrl);
+      if (url.protocol === "https:" && url.hostname && !url.username && !url.password) {
+        const apply = document.createElement("a"); apply.href = item.applicationUrl;
+        apply.rel = "noopener noreferrer";
+        apply.textContent = "Apply on the advertised application site";
+        card.append(apply);
+      }
+    } catch { /* Invalid application links remain absent. */ }
   }
-  if (!item.url) card.append(paragraph("Posting link is unavailable until Job Agent refreshes this evidence."));
-  card.append(feedbackEditor(item, selectedProfile, refreshed => {
-    renderVacancy(refreshed, selectedProfile, card);
-  }));
+  if (!item.url) card.append(paragraph("Posting link is unavailable in the saved evidence."));
   return card;
 }
 
 function appendSourceFactDetails(content, facts) {
+  for (const [key,label] of [["REQUIRED","Required"],["PREFERRED","Preferred"],["MENTIONED","Mentioned"]]) {
+    if (facts.skillGroups?.[key]?.length) content.append(paragraph(label+": "+[...new Set(facts.skillGroups[key])].join(", ")));
+  }
+  if (facts.remoteEvidence) content.append(paragraph("Source remote terms: "+facts.remoteEvidence));
+  if (facts.locationRestrictions?.length) content.append(paragraph("Countries reported by source: "+facts.locationRestrictions.join(", ")));
   for (const condition of [...new Set(facts.conditions || [])]) content.append(paragraph(condition));
   const priority = {REQUIRED:0,PREFERRED:1,MENTIONED:2}, seen = new Set();
   for (const skill of [...(facts.skills || [])].sort((a,b) => (priority[a.requirement] ?? 2)-(priority[b.requirement] ?? 2))) {
@@ -612,7 +693,7 @@ function appendSourceFactDetails(content, facts) {
 function readableSourceDate(value) {
   if (typeof value !== "string") return "unknown";
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.split("-").reverse().join(".");
-  const date = new Date(value);
+  const date = new Date(value.replace(" ","T").replace(/([+-]\d{2})$/,"$1:00"));
   if (Number.isNaN(date.getTime())) return "unknown";
   const iso = date.toISOString();
   return iso.slice(0,10).split("-").reverse().join(".") + " · " + iso.slice(11,16) + " (UTC)";
@@ -632,32 +713,32 @@ function renderVacancyDates(facts, source) {
       (publication.precision === "PROVIDER_APPROXIMATE" ? " (provider-derived, approximate)" : "");
   } else if (publication.kind === "RELATIVE" && publication.wording) {
     label = `Source publication wording: “${publication.wording}”` +
-      (publication.referenceTime ? `, as observed at ${publication.referenceTime}` : ", reference time unavailable") +
+      (publication.referenceTime ? `, as observed at ${readableSourceDate(publication.referenceTime)}` : ", reference time unavailable") +
       ". Exact publication date unknown; this is not today's age.";
   }
   if (publication.explanation && publication.kind === "UNKNOWN") label += ". " + publication.explanation;
   section.append(paragraph(label), paragraph(facts.firstStoredAt
     ? `First stored in Job Agent: ${readableSourceDate(facts.firstStoredAt)}` : "First storage time unknown"));
-  if (facts.firstAlertReceivedAt) section.append(paragraph(`First alert received: ${facts.firstAlertReceivedAt}` +
-    (facts.latestAlertReceivedAt !== facts.firstAlertReceivedAt ? `; latest alert received: ${facts.latestAlertReceivedAt}` : "") +
+  if (facts.firstAlertReceivedAt) section.append(paragraph(`First alert received: ${readableSourceDate(facts.firstAlertReceivedAt)}` +
+    (facts.latestAlertReceivedAt !== facts.firstAlertReceivedAt ? `; latest alert received: ${readableSourceDate(facts.latestAlertReceivedAt)}` : "") +
     ". Alert receipt is not publication."));
   const availability = facts.availability || {};
   section.append(paragraph(["OPEN", "CLOSED"].includes(availability.status) && availability.checkedAt
-    ? `Source-supported ${availability.status.toLowerCase()} as of ${availability.checkedAt}; not a live guarantee.`
+    ? `Source-supported ${availability.status.toLowerCase()} as of ${readableSourceDate(availability.checkedAt)}; not a live guarantee.`
     : "Current availability unverified. Retrieval errors, expiry and provider flags do not establish closure."));
   const details = document.createElement("details"), summary = document.createElement("summary");
   summary.textContent = "Date and availability evidence"; details.append(summary);
   for (const evidence of facts.publicationEvidence || []) {
-    details.append(paragraph(`Source ${evidence.namespace || "unknown"}, observation ${evidence.sourceItemId || "unknown"}, field ${evidence.field || "unknown"}: ` +
-      `${evidence.wording || evidence.value || "unknown"}; precision ${readable(evidence.precision || "UNKNOWN")}; observed ${evidence.observedAt || "unknown"}.`));
+    details.append(paragraph(`Source ${evidence.namespace || "unknown"}, field ${evidence.field || "unknown"}: ` +
+      `${evidence.wording || evidence.value || "unknown"}; precision ${readable(evidence.precision || "UNKNOWN")}; observed ${readableSourceDate(evidence.observedAt)}.`));
     if (evidence.relativeWording) {
       const comparison = {COMPATIBLE:"Compatible with the approximate reported date",CONTRADICTORY:"Contradicts the reported date",
         UNINTERPRETED:"Wording could not be compared",ABSOLUTE_UNUSABLE:"Reported absolute date is unusable",RELATIVE_ONLY:"Relative wording only"};
-      details.append(paragraph(`Additional relative wording: ${evidence.relativeWording}; reference ${evidence.referenceTime || "unknown"}. ${comparison[evidence.comparisonStatus] || "Comparison unavailable"}.`));
+      details.append(paragraph(`Additional relative wording: ${evidence.relativeWording}; reference ${readableSourceDate(evidence.referenceTime)}. ${comparison[evidence.comparisonStatus] || "Comparison unavailable"}.`));
     }
     if (evidence.reportedWording) details.append(paragraph(`Original absolute date wording: ${evidence.reportedWording}. Provider claim, not independently verified.`));
   }
-  if (availability.sourceItemId) details.append(paragraph(`Availability source ${availability.namespace}, observation ${availability.sourceItemId}; basis ${readable(availability.basis)}.`));
+  if (availability.namespace) details.append(paragraph(`Availability source ${availability.namespace}; basis ${readable(availability.basis)}.`));
   if (facts.publicationDisagreement) details.append(paragraph("Stored publication claims cannot be reconciled; no publication update is inferred."));
   if (facts.evidenceLimitReached) details.append(paragraph("Publication comparison is limited to 50 distinct usable absolute claims; no resolved date is claimed."));
   section.append(details);
@@ -699,7 +780,7 @@ async function loadQuality() {
       "Owner judgments are separate from agent evaluations; applications are not tracked." +
       (data.feedbackVacancies < 10 ? " This small feedback sample supports no trend conclusion." : "");
     const limits = document.createElement("p");
-    limits.textContent = `All stored observations from currently active verified sources as of ${data.asOf}; ` +
+    limits.textContent = `All stored observations from currently active verified sources as of ${readableSourceDate(data.asOf)}; ` +
       `current profile ${data.profileVersion || "not registered"}, ${data.policyVersion}, ${data.countryEvidencePolicy}. ` +
       `${data.crossSourceOverlap} vacancies are linked to multiple active sources; Germany and Austria ` +
       "counts can refer to the same vacancy. This sample is not the whole job market.";
@@ -756,7 +837,7 @@ async function loadYield() {
       yieldItems.append(card);
     }
     yieldState.textContent = data.rows.length ?
-      `All stored observations as of ${data.rows[0].asOf}. Policy ${data.policyVersion}; country evidence ${data.countryEvidencePolicy}. Cross-source overlap: ${data.rows[0].crossSourceOverlap} vacancies. Source counts can overlap.` :
+      `All stored observations as of ${readableSourceDate(data.rows[0].asOf)}. Policy ${data.policyVersion}; country evidence ${data.countryEvidencePolicy}. Cross-source overlap: ${data.rows[0].crossSourceOverlap} vacancies. Source counts can overlap.` :
       "No active sources or registered country profiles in this view. Zero here does not describe all vacancies on a platform or in a country.";
     if (data.nextOffset !== null) { yieldOffset = data.nextOffset; yieldMore.hidden = false; }
   } catch (error) {
@@ -793,11 +874,11 @@ function selectView() {
   }
   const title = {"vacancies": "vacancies", "source-report": "Source Report", "market-analysis": "Market Analysis"};
   document.title = "Job Agent " + title[view];
-  if (!sessionEpoch) return;
-  if (view === "source-report") return loadSourceReport();
+  if (!sessionEpoch) {document.querySelector("#vacancy-view").hidden=true;return;}
+  if (view === "source-report") return Promise.all([loadSourceReport(),loadQuality(),loadYield()]);
   if (view === "market-analysis") return loadMarketAnalysis();
   {
-    load(); loadQuality(); loadYield();
+    load();
   }
 }
 
@@ -811,8 +892,9 @@ function reportRow(entry, label) {
     const cell = document.createElement("td");
     cell.textContent = entry[key] ?? 0;
     if (key === "candidates") {
-      cell.append(paragraph(`Current-policy evidence: ${entry.candidateV3 ?? 0}; historical compatible v2 evidence: ${entry.candidateLegacyV2 ?? 0}.`));
-      cell.append(paragraph(`Review: ${entry.candidateReview ?? 0}; explicit current-policy non-candidates: ${entry.notCandidate ?? 0}; unknown or incompatible evidence: ${entry.candidateUnknown ?? 0}.`));
+      const evidence=document.createElement("details"), label=document.createElement("summary");label.textContent="Evidence";evidence.append(label);
+      evidence.append(paragraph(`Current-policy evidence: ${entry.candidateV3 ?? 0}; historical compatible v2 evidence: ${entry.candidateLegacyV2 ?? 0}.`));
+      evidence.append(paragraph(`Review: ${entry.candidateReview ?? 0}; explicit current-policy non-candidates: ${entry.notCandidate ?? 0}; unknown or incompatible evidence: ${entry.candidateUnknown ?? 0}.`));cell.append(evidence);
     }
     row.append(cell);
   }
@@ -873,10 +955,13 @@ async function loadSourceReport() {
     if (request !== reportRequest || selectedView() !== "source-report") return;
     reportState.textContent = data.total ? `${data.total} unique vacancies. Confirmed cross-channel overlap: ${data.overlap}.` :
       "No stored vacancies match this period and advertised geography.";
-    reportState.textContent += ` Current shortlist as of ${new Date(data.asOf).toLocaleString()}. ` +
+    reportState.textContent += ` Current shortlist as of ${readableSourceDate(data.asOf)}. ` +
       "Candidate evidence is versioned and may describe historical observations, not today's recommendation. " +
       "Historical v2 non-candidate decisions are unknown under the changed policy until compatible evidence exists.";
     renderSourceReport(data);
+    document.querySelector("#enrichment-status").replaceChildren(renderEnrichmentStatus(data.enrichment || {}));
+    document.querySelector("#enrichment-status").hidden=false;
+    showActionableNotices(data.enrichment || {});
     if (data.employersTruncated) {
       reportState.textContent += " The employer breakdown shows the first 50 employers.";
     }
@@ -919,7 +1004,7 @@ function renderMarketAnalysis(months) {
     rows.append(comparisonRow(source.label, months.map(month => {
       const entry = month.sources[index];
       const observed = entry.vacancies === 0 ? "No stored observations" : String(entry.vacancies);
-      return entry.coverage === "UNKNOWN" ? observed + " · coverage unknown" : observed;
+      return observed;
     })));
   }
   for (const [index, geography] of months[0].geographies.entries()) {
@@ -1008,13 +1093,23 @@ document.querySelector("#signout").addEventListener("click", async () => {
 });
 const sessionChannel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("job-agent-session");
 sessionChannel?.addEventListener("message", event => { if (event.data === "ended") browserSession.invalidate(); });
-window.addEventListener("focus", () => { if (sessionEpoch) restoreSession().catch(() => authState.textContent = "Session temporarily unavailable."); });
+window.addEventListener("focus", () => { if (sessionEpoch) return restoreSession({preserveView:true}).catch(() => authState.textContent = "Session temporarily unavailable."); });
 document.querySelectorAll("[data-profile]").forEach(button => button.addEventListener("click", () => {
   readRecovery.cancel();
-  profile = button.dataset.profile; offset = 0; yieldOffset = 0;
-  load(); loadQuality(); loadYield();
+  profile = button.dataset.profile; offset = 0; visitedOffsets = []; nextOffset = null; yieldOffset = 0;
+  selectView();
 }));
-more.addEventListener("click", load);
+more.addEventListener("click", () => {
+  if (nextOffset===null) return;
+  visitedOffsets.push(offset); offset=nextOffset; pageMoveRequested=true; return load();
+});
+previousButton.addEventListener("click", () => {
+  if (!visitedOffsets.length) return;
+  offset=visitedOffsets.pop(); pageMoveRequested=true; return load();
+});
+document.querySelectorAll("[data-cohort]").forEach(button=>button.addEventListener("click",()=>{
+  return openCollection(button.dataset.cohort);
+}));
 retry.addEventListener("click", load);
 yieldMore.addEventListener("click", loadYield);
 yieldRetry.addEventListener("click", loadYield);
@@ -1025,5 +1120,10 @@ for (const control of Object.values(vacancyControls)) {
   });
 }
 document.querySelector("#reset-vacancy-filters").addEventListener("click", resetVacancyFilters);
+
+const filterPanel=document.querySelector("#filter-panel");
+const narrowFilters=window.matchMedia?.("(max-width:640px)");
+filterPanel.open=!narrowFilters?.matches;
+narrowFilters?.addEventListener("change",()=>{filterPanel.open=!narrowFilters.matches;});
 
 restoreSession().catch(error => authState.textContent = error.message);

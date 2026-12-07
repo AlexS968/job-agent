@@ -1885,6 +1885,82 @@ INSERT INTO public.vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fin
  FROM public.vacancies WHERE id IN (88001,88002);
 """
 
+    def website_query(self, cohort, owner="synthetic-owner", legacy="synthetic-owner", profile="alex-de"):
+        query, parameters=page.filtered_vacancy_sql(page.BROWSE_DEFAULTS,cohort)
+        bindings={"cohort":cohort,"profile":profile,"source":"ALL","status":"ALL","owner":owner,"legacy_owner":legacy,"limit":21,"offset":0}
+        for key in sorted(bindings,key=len,reverse=True):
+            v=bindings[key];query=query.replace(":"+key,str(v) if isinstance(v,int) else "'"+v.replace("'","''")+"'")
+        return query
+
+    def website_grants(self):
+        return """
+DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN
+ CREATE ROLE job_agent_page_reader; END IF; END $$;
+"""+";".join(reader.GRANTS)+";GRANT SELECT ("+",".join(feedback.READ_COLUMNS)+") ON public.review_feedback TO job_agent_page_reader;"
+
+    def test_website_archive_cohort_and_reader(self):
+        current=self.website_query("CURRENT");historical=self.website_query("HISTORICAL")
+        rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+"""
+UPDATE public.source_items SET created_at=(SELECT started_at-interval '1 second' FROM telegram_intake_boundary) WHERE id=88001;
+-- Refetching the old listing later does not change its first observation.
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,
+ raw_payload,input_version,normalization_version,input_digest,content_digest)
+OVERRIDING SYSTEM VALUE VALUES(88003,'himalayas','refetched-old','himalayas','c1-1','https://example.test/1',now(),'{}','himalayas-search-v1','v1',repeat('b',64),repeat('a',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(88001,88003);
+"""+"""
+UPDATE vacancy_evaluation_inputs SET expires_at=now()-interval '1 day' WHERE vacancy_id=88002;
+UPDATE source_items SET raw_payload=raw_payload||'{"pubDate":"2000-01-01T00:00:00Z"}' WHERE id=88002;
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+OVERRIDING SYSTEM VALUE VALUES (88004,88001,'greenhouse:website','web-4','Unassessed board role','Berlin',repeat('a',64)),
+ (88005,88001,'linkedin','12345678','Unassessed alert role','Vienna',repeat('a',64));
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,
+ raw_payload,input_version,normalization_version,input_digest,content_digest)
+OVERRIDING SYSTEM VALUE VALUES(88004,'greenhouse:website','web-4','greenhouse:website','web-4','https://example.test/4',now(),'{}','greenhouse-board-v1','v1',repeat('a',64),repeat('a',64)),
+ (88005,'linkedin:gmail','web-5','linkedin','12345678','https://www.linkedin.com/jobs/view/12345678/',now(),'{}','linkedin-alert-v1','v1',repeat('a',64),repeat('a',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(88004,88004),(88005,88005);
+"""+self.website_grants()+"SET LOCAL ROLE job_agent_page_reader;"+
+          "SELECT public.website_vacancy_cohort(88001),public.website_vacancy_cohort(88002);"+
+          "SELECT array_agg(vacancy_id ORDER BY vacancy_id) FROM ("+current+") q WHERE vacancy_id IS NOT NULL;"+
+          "SELECT array_agg(vacancy_id ORDER BY vacancy_id) FROM ("+historical+") q WHERE vacancy_id IS NOT NULL;"+
+          "SELECT has_table_privilege(current_user,'public.telegram_intake_boundary','SELECT'),has_table_privilege(current_user,'public.agent_accounts','SELECT'),has_function_privilege('public','public.website_vacancy_cohort(bigint)','EXECUTE');ROLLBACK;")
+        self.assertEqual(['HISTORICAL|CURRENT','{88002,88004,88005}','{88001}','f|f|f'],rows)
+        rows=self.sql("BEGIN;TRUNCATE telegram_intake_boundary;"+self.website_grants()+
+          "SET LOCAL ROLE job_agent_page_reader;SELECT public.website_vacancy_cohort(NULL),public.website_vacancy_cohort(88001);ROLLBACK;")
+        self.assertEqual(['UNAVAILABLE|UNAVAILABLE'],rows)
+
+        rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+"""
+UPDATE source_items SET created_at=(SELECT started_at FROM telegram_intake_boundary) WHERE id=88001;
+SELECT public.website_vacancy_cohort(88001),public.website_vacancy_cohort(88002);ROLLBACK;
+""")
+        self.assertEqual(['HISTORICAL|CURRENT'],rows)
+
+    def test_website_archive_decisions_and_namespaces(self):
+        decisions=self.website_query("DECISIONS");denied=self.website_query("DECISIONS",legacy="")
+        other=self.website_query("DECISIONS",owner="another-owner",legacy="")
+        at=self.website_query("DECISIONS",profile="alex-at",legacy="")
+        inserts="""
+UPDATE source_items SET created_at=(SELECT started_at-interval '1 second' FROM telegram_intake_boundary) WHERE id IN (88001,88002);
+INSERT INTO review_feedback(request_id,vacancy_id,evaluation_id,profile_id,profile_version,vacancy_revision,owner_decision)
+SELECT gen_random_uuid(),88002,e.id,'alex-de',e.profile_version,e.vacancy_revision,'INTERESTED'
+ FROM vacancy_evaluations e WHERE vacancy_id=88002 AND profile_id='alex-de';
+"""
+        ctx=page.review_context_sql("88001").replace(":profile","'alex-de'")
+        save=page.INSERT_FEEDBACK_SET_SQL
+        values={"request":str(uuid.uuid4()),"profile":"alex-de","vacancy":88001,"decision":"NEED_MORE_INFO",
+                "reason":"SALARY_UNKNOWN","selected_reasons":'["SALARY_UNKNOWN","OTHER"]',"owner":"synthetic-owner"}
+        save=save.replace(":context_hash","(SELECT context_hash FROM ("+ctx+") current_context)")
+        for key in sorted(values,key=len,reverse=True):
+            value=values[key];save=save.replace(":"+key,str(value) if isinstance(value,int) else "'"+value.replace("'","''")+"'")
+        rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+inserts+save+";"+self.website_grants()+
+            "SET LOCAL ROLE job_agent_page_reader;"+
+            "SELECT array_agg(vacancy_id ORDER BY vacancy_id) FROM ("+decisions+") q WHERE vacancy_id IS NOT NULL;"+
+            "SELECT owner_reasons::jsonb FROM ("+decisions+") q WHERE vacancy_id=88001;"+
+            "SELECT array_agg(vacancy_id ORDER BY vacancy_id) FROM ("+denied+") q WHERE vacancy_id IS NOT NULL;"+
+            "SELECT count(vacancy_id) FROM ("+other+") q;"+
+            "SELECT count(vacancy_id) FROM ("+at+") q;"+
+            "SELECT count(vacancy_id) FROM ("+self.website_query("CURRENT")+") q;ROLLBACK;")
+        self.assertEqual(['{88001,88002}','["SALARY_UNKNOWN", "OTHER"]','{88001}','0','0','0'],rows)
+
     def test_telegram_c1_navigation_and_context(self):
         # Isolate all four scenarios, including EMPTY, inside their own rollback transaction.
         # TRUNCATE and its cascades roll back on psql session exit even after SQL failure.
@@ -3818,6 +3894,7 @@ CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         self.sql("ALTER TABLE public.review_feedback OWNER TO job_agent_migrator;")
         # Match V41 executed by the migrator, including the projection's private helper.
         self.sql("ALTER FUNCTION public.source_fact_text(text,integer) OWNER TO job_agent_migrator;")
+        self.sql("ALTER TABLE public.telegram_intake_boundary OWNER TO job_agent_migrator; ALTER FUNCTION public.website_vacancy_cohort(bigint) OWNER TO job_agent_migrator; ALTER FUNCTION public.telegram_new_arrival(bigint) OWNER TO job_agent_migrator;")
         self.sql("ALTER FUNCTION public.review_reason_set(text,jsonb) OWNER TO job_agent_migrator; ALTER FUNCTION public.review_reasons_valid(text,text,jsonb) OWNER TO job_agent_migrator;")
         self.sql("ALTER FUNCTION public.source_facts_projection(jsonb,boolean) OWNER TO job_agent_migrator;")
         for grant in reader.GRANTS[:2]:
