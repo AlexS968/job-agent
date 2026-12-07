@@ -147,6 +147,40 @@ def safe_extract(archive, destination):
         z.extractall(destination)
 
 
+def plan_path(value, path):
+    """Select a Terraform leaf, preserving unknown ancestors as fail-closed."""
+    for key in path:
+        if value is True:
+            return True
+        if isinstance(key, int):
+            value = value[key] if isinstance(value, list) and len(value) > key else None
+        else:
+            value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def plan_unknown(value):
+    if isinstance(value, dict): return any(plan_unknown(v) for v in value.values())
+    if isinstance(value, list): return any(plan_unknown(v) for v in value)
+    return value is True
+
+
+def guard_cost_attributes(resource):
+    """Routine releases may not silently change capacity or invocation controls."""
+    paths = {
+        'aws_ecs_task_definition': [('cpu',), ('memory',), ('ephemeral_storage',)],
+        'aws_lambda_function': [('memory_size',), ('timeout',), ('reserved_concurrent_executions',), ('ephemeral_storage',)],
+        'aws_lambda_event_source_mapping': [('batch_size',), ('scaling_config',)],
+        'aws_scheduler_schedule': [('target', 0, 'ecs_parameters', 0, 'task_count'),
+                                   ('target', 0, 'retry_policy'), ('target', 0, 'input')],
+    }
+    change = resource['change']
+    for path in paths.get(resource['type'], []):
+        require(not plan_unknown(plan_path(change.get('after_unknown', {}), path)) and
+                plan_path(change.get('before') or {}, path) == plan_path(change.get('after') or {}, path),
+                'COST_CONFIGURATION_REVIEW_REQUIRED')
+
+
 def plan_scope(plan, manifest):
     """No broad resource allowance: display every ordinary managed change for approval."""
     resources = plan['configuration']['root_module']['resources']
@@ -167,6 +201,7 @@ def plan_scope(plan, manifest):
         action = r['change']['actions']
         require('delete' not in action or (r['type'] == 'aws_ecs_task_definition' and set(action) == {'delete', 'create'}), 'DESTRUCTIVE_PLAN')
         before, after = r['change'].get('before') or {}, r['change'].get('after') or {}
+        guard_cost_attributes(r)
         if r['type'] == 'aws_ecs_task_definition':
             require('java' in manifest['components'], 'UNRELATED_IMAGE_REPLACEMENT')
             require(json.loads(after['container_definitions'])[0]['image'] == IMAGE_REPO + '@' + manifest['image_digest'], 'TASK_IMAGE_MISMATCH')

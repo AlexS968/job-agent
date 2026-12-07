@@ -190,13 +190,14 @@
     "workflow_dispatch": {
       "inputs": {
         "action": {
-          "description": "Resume, renew, abandon preparation, or request production-approved restoration",
+          "description": "Resume, renew, abandon preparation, or request approved restoration/migration stop",
           "type": "choice",
           "options": [
             "prepare",
             "renew",
             "abandon",
-            "restore-request"
+            "restore-request",
+            "stop-migration-request"
           ],
           "default": "prepare",
           "required": true
