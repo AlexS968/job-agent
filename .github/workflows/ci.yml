@@ -78,6 +78,7 @@
           "with": {
             "name": "release-candidate-${{ github.sha }}",
             "path": ".release-ci/*",
+            "include-hidden-files": true,
             "if-no-files-found": "error",
             "retention-days": 7
           }
