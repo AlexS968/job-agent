@@ -63,6 +63,17 @@ class ContractTest(unittest.TestCase):
         for name in ('terraform','sonar'):
             self.assertEqual({'contents':'read'},ci['jobs'][name]['permissions'])
 
+    def test_release_candidate_upload_includes_hidden_output_directory(self):
+        steps=workflow('ci.yml')['jobs']['build']['steps']
+        uploads=[s for s in steps if s.get('with',{}).get('name')=='release-candidate-${{ github.sha }}']
+        self.assertEqual(1,len(uploads))
+        upload=uploads[0]
+        self.assertTrue(upload['uses'].startswith('actions/upload-artifact@'))
+        self.assertEqual('.release-ci/*',upload['with']['path'])
+        self.assertIs(True,upload['with']['include-hidden-files'])
+        self.assertEqual('error',upload['with']['if-no-files-found'])
+        self.assertTrue(any(s.get('run')=='python3 -m infra.release.ci --output .release-ci' for s in steps))
+
     def test_private_artifacts_never_uploaded_by_production_workflow(self):
         w=workflow('production-release.yml')
         self.assertFalse(any('upload-artifact' in s.get('uses','') for j in w['jobs'].values() for s in j['steps']))
