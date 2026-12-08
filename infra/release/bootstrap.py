@@ -54,6 +54,45 @@ def terraform_refresh_reads(state):
     return result
 
 
+
+def terraform_release_read_amendment(state):
+    """Audited G1-G10 reads beyond the installed six-read amendment.
+
+    Source-confirmed reads are included before their preceding calls succeed.
+    Tags are read to prevent a false tag-change plan; no tag writes are granted.
+    """
+    region = {'StringEquals': {'aws:RequestedRegion': REGION}}
+    result = [
+        statement(['ec2:DescribeSecurityGroupRules'], ['*'], region),
+        statement(['rds:DescribeGlobalClusters'],
+                  [f'arn:aws:rds::{ACCOUNT}:global-cluster:*'], region),
+    ]
+    scopes = (
+        ('aws_rds_cluster_parameter_group',
+         ['rds:DescribeDBClusterParameters', 'rds:ListTagsForResource'],
+         rf'arn:aws:rds:{REGION}:{ACCOUNT}:cluster-pg:job-agent-p5a-[A-Za-z0-9-]+'),
+        ('aws_cloudwatch_event_rule',
+         ['events:ListTagsForResource', 'events:ListTargetsByRule'],
+         rf'arn:aws:events:{REGION}:{ACCOUNT}:rule/job-agent-p5a-[A-Za-z0-9_.-]+'),
+        ('aws_lambda_function',
+         ['lambda:ListVersionsByFunction', 'lambda:GetFunctionCodeSigningConfig', 'lambda:ListTags'],
+         rf'arn:aws:lambda:{REGION}:{ACCOUNT}:function:job-agent-p5a-[A-Za-z0-9_-]+'),
+        ('aws_lambda_event_source_mapping', ['lambda:ListTags'],
+         rf'arn:aws:lambda:{REGION}:{ACCOUNT}:event-source-mapping:'
+         r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'),
+    )
+    for kind, actions, pattern in scopes:
+        targets = sorted({i['attributes'].get('arn', '')
+                          for resource in state['resources']
+                          if resource.get('mode') == 'managed' and resource['type'] == kind
+                          for i in resource['instances']})
+        require(all(re.fullmatch(pattern, arn) for arn in targets),
+                'TERRAFORM_RELEASE_READ_RESOURCE_SCOPE')
+        if targets:
+            result.append(statement(actions, targets, region))
+    return result
+
+
 def policies(config, state):
     """Existing resource scope is derived from reviewed Terraform state, never '*'."""
     resources={}
@@ -105,6 +144,7 @@ def policies(config, state):
     common.append(statement(['scheduler:ListTagsForResource'],[f'arn:aws:scheduler:{REGION}:{ACCOUNT}:schedule/default/{n}' for n in config['schedules']]))
     common.append(statement(['cognito-idp:ListTagsForResource'],[config['cognito_pool_arn']]))
     common.extend(terraform_refresh_reads(state))
+    common.extend(terraform_release_read_amendment(state))
     task_families=sorted({v['arn_without_revision']+':*' for (kind,name),v in resources.items() if kind=='aws_ecs_task_definition'})
     ecs_roles=sorted({v[k] for (kind,name),v in resources.items() if kind=='aws_ecs_task_definition' for k in ('execution_role_arn','task_role_arn') if v.get(k)})
     scheduler_roles=[v['arn'] for (kind,name),v in resources.items() if kind=='aws_iam_role' and name in ('batch_scheduler','gmail_scheduler')]
@@ -133,6 +173,11 @@ def policies(config, state):
       statement(['rds-data:ExecuteStatement'],[config['cluster']]),
       statement(['secretsmanager:GetSecretValue'],[config['migrator_secret']]),
     ]
+    # ListTasks does not authorize against task or cluster resource ARNs.
+    # Keep this desired read deploy-only, bounded by the request cluster/region.
+    deploy.append(statement(['ecs:ListTasks'], ['*'],
+        {'ArnEquals': {'ecs:cluster': config['ecs_cluster']},
+         'StringEquals': {'aws:RequestedRegion': REGION}}))
     # Scheduler UpdateSchedule also requires PassRole of its existing scheduler roles.
     scheduler_roles=[v['arn'] for (kind,name),v in resources.items() if kind=='aws_iam_role' and name in ('batch_scheduler','gmail_scheduler')]
     deploy.append(statement(['iam:PassRole'],scheduler_roles,{'StringEquals':{'iam:PassedToService':'scheduler.amazonaws.com'}}))

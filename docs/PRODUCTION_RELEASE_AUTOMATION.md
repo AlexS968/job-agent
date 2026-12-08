@@ -970,3 +970,65 @@ No automatic retry, migration or deployment is authorized by this document.
 The first failed refresh establishes these six gaps only. Further provider reads
 may fail after them; IAM sufficiency is not claimed before the real plan succeeds.
 Local policy-contract tests do not prove live IAM evaluation.
+
+#### Consolidated G1-G11 IAM amendment (2026-12-08; pending installation)
+
+Preparation `48174283051` resumed stored release `d72bc33` after the six-read
+policy was installed. Refresh then reported G1-G4. The targeted independent audit
+identified G5-G11 from provider/controller source, including reads used after
+pause/migration. This amendment covers the consolidated findings; it does not
+establish full live IAM sufficiency.
+
+`terraform_release_read_amendment()` supplies G1-G10 to both release roles. The
+following resources are derived from reviewed managed Terraform state, with
+`aws:RequestedRegion=us-east-1` on every statement:
+
+| Gaps | Actions | Resource scope |
+| --- | --- | --- |
+| G1/G6 | `rds:DescribeDBClusterParameters`, `rds:ListTagsForResource` | Exact cluster parameter-group ARN |
+| G2 | `ec2:DescribeSecurityGroupRules` | `*`; AWS has no resource-level scope for this action |
+| G3/G5/G10 | `lambda:ListVersionsByFunction`, `lambda:GetFunctionCodeSigningConfig`, `lambda:ListTags` | Exact five existing function ARNs |
+| G4/G8 | `events:ListTagsForResource`, `events:ListTargetsByRule` | Exact existing task-failure rule ARN |
+| G7 | `rds:DescribeGlobalClusters` | `arn:aws:rds::212857059160:global-cluster:*` (global ARN has no region segment) |
+| G9 | `lambda:ListTags` | Exact existing event-source-mapping ARN |
+| G11 (deploy only) | `ecs:ListTasks` | `*`, with `ArnEquals ecs:cluster` equal to the existing batch cluster ARN |
+
+G11 fixes an ineffective resource match: the old task/cluster-ARN statement does
+not authorize ListTasks. The new statement is deploy-only, region- and
+cluster-conditioned. It enables draining and migration reconciliation, not task
+launches. AWS documents this ListTasks pattern in its
+[ECS identity-policy examples](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security_iam_id-based-policy-examples.html).
+Lambda function/code-signing/tag scopes are documented in the
+[Lambda authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_lambda.html).
+Other resource scopes use the RDS/EC2/EventBridge references linked above.
+
+G10 matters even without an AccessDenied: GetFunction can omit tags when ListTags
+is absent, producing misleading Terraform tag differences. Before production
+approval, inspect the private saved plan at attribute level for **every** resource:
+`tags` and `tags_all` must be known and unchanged (including nested tag fields),
+and only expected resource changes may remain. Unknown or changed tags require
+review; do not approve based only on the address/action summary. Do not grant
+`lambda:TagResource` or `lambda:UntagResource` as a workaround. There is no evidence
+supporting additional KMS permissions.
+
+Install this as a separately sealed, owner-approved additive inline policy named
+`job-agent-release-terraform-audited-read` on each release role, using its own
+prepare/deploy document (deploy also has G11). Preserve the earlier
+`job-agent-release-terraform-refresh-read` policy. Pre-read both new policy names;
+refuse a different existing value, reconcile an equal value without rewriting,
+record intent/outcome and read back. No trust, boundary or non-read permission is
+added. Two IAM writes are proposed; none is authorized by this text.
+
+Do not rerun full bootstrap: it rejects release roles with inline policies, and
+its newly generated managed documents differ from the installed original
+setup. A future full setup change must explicitly reconcile both additive
+policies and the managed-policy baseline; do not delete inline policies just to
+bypass that guard. Original setup/amendment seals remain historical evidence.
+
+After owner-authorized installation/read-back, resume the same stored `d72bc33`
+release and original CI `48160541069`, checking the owned lock and preparing /
+publish:done / plan:intent state first. No image rebuild/republish or abandonment
+is required. Plan review and production approval remain separate. Stop and report
+any further denied action or unexpected plan; do not broaden permissions
+speculatively. Provider framework/waiters and live policy evaluation remain
+partly unverified, as recorded by the audit.
