@@ -28,7 +28,7 @@ test("retry budget expires with generic failures", async () => {
 test("auth validation and permanent database failures stop", async () => {
   for (const [code, body] of [[401, ""], [403, ""], [400, ""], [413, "VACANCY_CARD_TOO_LARGE"],
                              [413, "VACANCY_METADATA_TOO_LARGE"], [422, ""], [500, "READ_FAILED"],
-                             [502, "VACANCY_CARD_TOO_LARGE"]]) {
+                             [502, "VACANCY_CARD_TOO_LARGE"], [503, "COHORT_UNAVAILABLE"]]) {
     let attempts = 0;
     const recovery = createReadRecovery({fetcher: async () => { attempts++; return reply(code, body); }});
     assert.equal((await recovery.read("/vacancies")).status, code);
@@ -70,4 +70,41 @@ test("cancelled late responses and parsed bodies cannot replace new results", as
   const response = await fast.read("/market-analysis");
   fast.cancel();
   await assert.rejects(response.json(), {name: "AbortError"});
+});
+
+
+test("card/history reads stay independent while newer list reads supersede lists", async () => {
+  let started;const entered=new Promise(resolve=>started=resolve);
+  const calls=[];let active=0,maximum=0;
+  const recovery=createReadRecovery({fetcher:async(url,options)=>{
+    calls.push(url);active++;maximum=Math.max(maximum,active);
+    try {
+      if(calls.length===1)return await new Promise((resolve,reject)=>{
+        started();
+        options.signal.addEventListener("abort",()=>reject(new DOMException("cancelled","AbortError")),{once:true});
+      });
+      return reply(200,url);
+    } finally {active--;}
+  }});
+  const old=recovery.read('/vacancies?offset=0');
+  const rejected=assert.rejects(old,{name:'AbortError'});await entered;
+  const detail=recovery.read('/vacancies?profile=alex-de&vacancyId=1');
+  const other=recovery.read('/vacancies?profile=alex-de&vacancyId=2');
+  const history=recovery.read('/vacancies?profile=alex-de&vacancyId=1&history=decisions');
+  const next=recovery.read('/vacancies?offset=2');
+  await rejected;
+  for(const response of await Promise.all([detail,other,history,next]))assert.equal(response.status,200);
+  assert.equal(maximum,1);assert.equal(calls.length,5);
+});
+
+test("cancel still aborts an active card read and queued history/list reads",async()=>{
+  let started;const entered=new Promise(resolve=>started=resolve);let calls=0;
+  const recovery=createReadRecovery({fetcher:async(url,options)=>{
+    calls++;started();return new Promise((resolve,reject)=>options.signal.addEventListener('abort',
+      ()=>reject(new DOMException('cancelled','AbortError')),{once:true}));
+  }});
+  const reads=[recovery.read('/vacancies?profile=alex-de&vacancyId=1'),
+    recovery.read('/vacancies?profile=alex-de&vacancyId=1&history=decisions'),recovery.read('/vacancies?offset=2')];
+  const checked=reads.map(p=>assert.rejects(p,{name:'AbortError'}));
+  await entered;recovery.cancel();await Promise.all(checked);assert.equal(calls,1);
 });

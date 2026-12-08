@@ -257,6 +257,11 @@ CROSS JOIN LATERAL (SELECT jsonb_build_object('version','review-v1','owner',CAST
 # Source/status filters apply before pagination and the total is computed from the same rows.
 # Historical evaluations supply existence only; their assessment is never presented as current.
 ROLE_LOCATION_SQL = "CASE WHEN enrichment.vacancy_id IS NOT NULL THEN coalesce(v.location,card.advertised_location) WHEN v.source_namespace='linkedin' THEN card.advertised_location ELSE v.location END"
+SUMMARY_DATES_SQL = """jsonb_build_object('version',entries.date_facts->'version',
+ 'publication',entries.date_facts->'publication','firstStoredAt',entries.date_facts->'firstStoredAt',
+ 'availability',entries.date_facts->'availability',
+ 'publicationDisagreement',entries.date_facts->'publicationDisagreement',
+ 'evidenceLimitReached',entries.date_facts->'evidenceLimitReached')"""
 SQL_TEMPLATE = f"""
 WITH profile AS (
   SELECT profile_version, criteria_hash FROM evaluation_profiles WHERE profile_id = :profile
@@ -366,7 +371,7 @@ SELECT entries.id, entries.vacancy_id,
        entries.description_excerpt, entries.description_truncated, entries.posted_date_reported, entries.posted_relative,
        entries.date_precision, entries.working_arrangement, entries.availability_status, entries.acquired_at::text, entries.description_source,
        (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget, entries.country_evidence,
-       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, entries.date_facts::text, public.source_facts_projection(source_facts.facts,false)::text AS source_facts, public.review_reason_set(entries.owner_reason,entries.owner_reasons)::text AS owner_reasons
+       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, {SUMMARY_DATES_SQL}::text, public.source_facts_projection(source_facts.facts,false)::text AS source_facts, public.review_reason_set(entries.owner_reason,entries.owner_reasons)::text AS owner_reasons, public.website_vacancy_cohort(NULL) AS cohort_state, public.website_vacancy_cohort(entries.vacancy_id) AS intake_cohort, entries.expires_at::text AS expires_at
 FROM (SELECT count(*) AS total FROM filtered) totals
 LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY /* publication_order */ LIMIT :limit OFFSET :offset) entries ON TRUE
 LEFT JOIN public.source_item_facts source_facts ON source_facts.source_item_id=entries.source_item_id
@@ -376,8 +381,13 @@ LEFT JOIN LATERAL ({review_context_sql('entries.vacancy_id')}) rc ON TRUE
 SQL = SQL_TEMPLATE.replace("/* browse_filters */", "").replace("/* publication_order */",publication_order("NEWEST"))
 
 
-def filtered_vacancy_sql(filters):
+def filtered_vacancy_sql(filters, cohort=None):
     clauses, parameters = [], []
+    if cohort in ("CURRENT", "HISTORICAL"):
+        clauses.append("public.website_vacancy_cohort(vacancy_id) = :cohort")
+        parameters.append(parameter("cohort",cohort))
+    elif cohort == "DECISIONS":
+        clauses.append("feedback_id IS NOT NULL")
     if filters["publication"]!="ALL":
         clauses.append("publication_day IS NOT NULL" if filters["publication"]=="KNOWN" else "publication_day IS NULL")
     for key, operator in (("publishedFrom",">="),("publishedTo","<=")):
@@ -397,12 +407,15 @@ def filtered_vacancy_sql(filters):
         clauses.append("owner_decision = :ownerDecision")
         parameters.append(parameter("ownerDecision",filters["ownerDecision"]))
     predicates = "AND " + " AND ".join(clauses) if clauses else ""
-    return (SQL_TEMPLATE.replace("/* browse_filters */",predicates)
+    template = SQL_TEMPLATE
+    if cohort in ("CURRENT", "HISTORICAL", "DECISIONS"):
+        template = template.replace("    AND (expires_at IS NULL OR expires_at > now())\n", "", 1)
+    return (template.replace("/* browse_filters */",predicates)
             .replace("/* publication_order */",publication_order(filters["sort"])), parameters)
 
 # Exact owner/profile recovery uses the same projection, including supported expired
 # observations. It never makes an expired observation a recommendation.
-VACANCY_LOOKUP_SQL = SQL.replace(
+VACANCY_LOOKUP_SQL = SQL.replace(SUMMARY_DATES_SQL,"entries.date_facts").replace(
     "public.source_facts_projection(source_facts.facts,false)", "public.source_facts_projection(source_facts.facts,true)"
 ).replace(
     "WHERE ((v.source_namespace", "WHERE v.id = :vacancy_id AND ((v.source_namespace", 1
@@ -1048,8 +1061,7 @@ def decode_row(row):
     item = dict(zip(keys, values))
     if item.get("vacancyId") is None:
         return None
-    if item["url"] and not safe_link(item["url"]):
-        return None
+    item["url"] = safe_link(item["url"])
     extras = ("source", "evaluationState", "countryEligibility", "candidateDecision", "recommended",
               "applicationUrl", "location", "advertisedDirection", "advertisedLocation", "total", "acquisitionStatus", "acquisitionReason",
               "descriptionExcerpt", "descriptionTruncated", "postedDateReported", "postedRelative",
@@ -1062,6 +1074,8 @@ def decode_row(row):
     item["dateFacts"] = json.loads(values[41]) if len(values)>41 and values[41] else {}
     item["sourceFacts"] = json.loads(values[42]) if len(values)>42 and values[42] else {}
     item["ownerReasons"] = json.loads(values[43]) if len(values)>43 and values[43] else ([item["ownerReason"]] if item.get("ownerReason") else [])
+    item["cohort"] = values[45] if len(values)>45 else "UNAVAILABLE"
+    item["expiresAt"] = values[46] if len(values)>46 else None
     item["applicationUrl"] = safe_link(item.get("applicationUrl"))
     item["explanation"] = explain_vacancy(item)
     for key in ("reasons", "unknowns"):
@@ -1086,7 +1100,9 @@ def explain_vacancy(item):
         "STALE": "An earlier assessment exists but does not match the current profile, policy or evidence. Job Agent needs to reassess this vacancy.",
         "NOT_EVALUATED": "No assessment is stored for this profile. Job Agent needs to evaluate it; processing is not known to be queued.",
     }
-    if state in assessments:
+    if item.get("cohort")=="HISTORICAL":
+        assessment="Historical observation. Stored assessments are not refreshed; this is not a current recommendation."
+    elif state in assessments:
         assessment = assessments[state]
     elif item.get("decision") == "EXCLUDED":
         assessment = "The current assessment does not match this profile; review the specific reasons below."
@@ -1177,7 +1193,10 @@ def read_source_report(event, client):
             for channel, label in SOURCE_REPORT_CHANNELS.items()]
         for employer in report["employers"]:
             employer["label"] = f"{employer.pop('employer_name')} ({employer.pop('namespace')})"
-        return response(200, report)
+        budget = client.execute_statement(resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
+            database="job_agent", sql="SELECT status::text FROM public.linkedin_enrichment_owner_status")
+        report["enrichment"] = json.loads(cell_value(budget["records"][0][0])) if budget.get("records") else {}
+        return bounded_report(report, "SOURCE_REPORT_TOO_LARGE")
     except Exception as error:
         return read_failure(error)
 
@@ -1209,6 +1228,65 @@ def read_market_analysis(event, client):
 
 
 
+def bounded_text(value, size):
+    if not isinstance(value,str) or len(value)<=size: return value
+    return value[:size].rsplit(" ",1)[0] + "…"
+
+
+def summary_item(item):
+    """Useful bounded list data; full evidence is loaded by the exact context path.
+
+    This is a display projection, never feedback validation or historical mutation.
+    """
+    result=dict(item)
+    for key,size in (("title",255),("employer",180),("location",180),("advertisedLocation",180),
+                     ("countryEvidence",400),("descriptionExcerpt",600)):
+        if key in result:
+            short=bounded_text(result[key],size)
+            if short!=result[key]: result["summaryTruncated"]=True
+            result[key]=short
+            if key=="descriptionExcerpt" and short!=item[key]: result["descriptionTruncated"]=True
+    dates=item.get("dateFacts") or {}
+    result["dateFacts"]={key:dates[key] for key in ("version","publication","firstStoredAt","availability",
+        "publicationDisagreement","evidenceLimitReached") if key in dates}
+    # Date provenance can itself contain a long original wording/evidence fragment.
+    for key in ("publication","availability"):
+        if isinstance(result["dateFacts"].get(key),dict):
+            result["dateFacts"][key]={k:bounded_text(v,240) for k,v in result["dateFacts"][key].items()
+                if k in ("kind","value","field","precision","status","checkedAt","wording")}
+    facts=item.get("sourceFacts") or {}
+    result["sourceFacts"]={k:v for k,v in facts.items() if k in ("version","employer","salary","contract","workload","arrangement")}
+    for key in ("employer","contract","workload","arrangement"):
+        if key in result["sourceFacts"]: result["sourceFacts"][key]=bounded_text(result["sourceFacts"][key],180)
+    explanation=item.get("explanation") or {}
+    result["explanation"]={k:([bounded_text(v,240) for v in value[:10]] if isinstance(value,list)
+        else bounded_text(value,400)) for k,value in explanation.items()}
+    result["detailsAvailable"]=True
+    return result
+
+
+def bounded_report(body, code):
+    if len(response(200,body)["body"].encode("utf-8"))>MAX_BODY:
+        return response(413,{"error":"Report exceeds the byte limit; narrow its selection. No counts were discarded.","code":code})
+    return response(200,body)
+
+
+def bounded_page(body, entries, more, offset, code, key="items"):
+    # Never skip an entry: a too-large single diagnostic entry is an explicit 413.
+    body[key]=list(entries)
+    if not body[key]:
+        body["nextOffset"]=None
+        return bounded_report(body,code)
+    while body[key]:
+        returned=len(body[key]); has_more=more or returned<len(entries)
+        body["nextOffset"]=offset+returned if has_more and offset+returned<=MAX_OFFSET else None
+        if has_more and body["nextOffset"] is None: body["pageLimitReached"]=True
+        else: body.pop("pageLimitReached",None)
+        if len(response(200,body)["body"].encode("utf-8"))<=MAX_BODY: return response(200,body)
+        body[key].pop()
+    return response(413,{"error":"A diagnostic entry exceeds the byte limit; no entries were skipped.","code":code})
+
+
 def read_page(event, client):
     if not authorized(event):
         return response(403, {"error": "Owner access required"})
@@ -1217,7 +1295,8 @@ def read_page(event, client):
     if profile not in ("alex-de", "alex-at"):
         return response(400, {"error": "Choose Germany or Austria"})
     source = query.get("source", "ALL")
-    status = query.get("status", "ALL" if "vacancyId" in query else "CANDIDATES")
+    status = query.get("status", "ALL")
+    cohort = query.get("cohort", "ALL" if "vacancyId" in query else "CURRENT")
     if source not in ("ALL", "LINKEDIN", "HIMALAYAS", "CAREER_BOARDS") or status not in (
             "CANDIDATES", "SHORTLIST", "ALL", "EXCLUDED", "UNASSESSED"):
         return response(400, {"error": "Choose a supported source and list scope"})
@@ -1226,6 +1305,8 @@ def read_page(event, client):
         offset = integer(query.get("offset", "0"), 0, MAX_OFFSET)
         vacancy_id = integer(query["vacancyId"], 1, 9007199254740991) if "vacancyId" in query else None
         filters = browse_filters(query, exact=vacancy_id is not None)
+        if cohort not in (("ALL",) if vacancy_id is not None else ("CURRENT","HISTORICAL","DECISIONS")):
+            raise ValueError("Unsupported website cohort")
         if vacancy_id is not None:
             if source != "ALL" or status != "ALL" or offset != 0:
                 raise ValueError("Exact lookup requires the full observation scope")
@@ -1233,7 +1314,7 @@ def read_page(event, client):
     except ValueError:
         return response(400, {"error": "Invalid vacancy filters, date range, pagination or exact lookup"})
     try:
-        sql, filter_parameters = filtered_vacancy_sql(filters)
+        sql, filter_parameters = filtered_vacancy_sql(filters, cohort)
         result = client.execute_statement(
             resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
             database="job_agent", sql=VACANCY_LOOKUP_SQL if vacancy_id is not None else sql,
@@ -1244,11 +1325,18 @@ def read_page(event, client):
                             event, client, os.environ["DB_READER_SECRET_ARN"], profile)
                        + ([parameter("vacancy_id", vacancy_id)] if vacancy_id is not None else filter_parameters))
         records = result.get("records", [])
+        cohort_state = cell_value(records[0][44]) if records and len(records[0])>44 else "UNAVAILABLE"
+        if cohort in ("CURRENT","HISTORICAL") and cohort_state != "AVAILABLE":
+            return response(503, {"error":"Current/archive classification is unavailable; existing decisions remain accessible.",
+                                  "code":"COHORT_UNAVAILABLE"})
         items = [item for row in records if (item := decode_row(row))]
+        if vacancy_id is None:
+            items = [summary_item(item) for item in items]
         total = cell_value(records[0][24]) if records and len(records[0]) >= 25 else len(items)
-        body = {"profile": profile, "source": source, "status": status, "total": total, "items": items[:limit],
+        body = {"profile": profile, "source": source, "status": status, "cohort":cohort,
+                "offset":offset, "total": total, "items": items[:limit],
                 "nextOffset": None,
-                "enrichment": json.loads(cell_value(records[0][36])) if records and len(records[0]) > 36 else {}}
+                "enrichment": json.loads(cell_value(records[0][36]) or "{}") if records and len(records[0]) > 36 else {}}
         # Preserve the existing excerpt cap before reducing the number of cards.
         if len(response(200, body)["body"].encode("utf-8")) > MAX_BODY:
             for item in body["items"]:
@@ -1318,9 +1406,7 @@ def read_linkedin(event, client):
                           "unknowns": unknown_codes})
         body = {"profile": profile, "items": items,
                 "nextOffset": offset + limit if len(rows) > limit else None}
-        if len(json.dumps(body).encode("utf-8")) > MAX_BODY:
-            return response(502, {"error": "Page is too large; choose fewer entries"})
-        return response(200, body)
+        return bounded_page(body, items, len(rows)>len(items), offset, "LINKEDIN_PAGE_TOO_LARGE")
     except Exception as error:
         return read_failure(error)
 
@@ -1357,9 +1443,7 @@ def read_yield(event, client):
         body = {"window": "All stored observations; current active sources and latest selected profile version",
                 "policyVersion": "rules-v3", "countryEvidencePolicy": "country-v1",
                 "rows": rows, "nextOffset": offset + limit if len(records) > limit else None}
-        if len(json.dumps(body).encode("utf-8")) > MAX_BODY:
-            return response(502, {"error": "Diagnostic page is too large"})
-        return response(200, body)
+        return bounded_page(body, rows, len(records)>len(rows), offset, "YIELD_PAGE_TOO_LARGE", "rows")
     except Exception as error:
         return read_failure(error)
 
@@ -1419,7 +1503,7 @@ def read_quality(event, client):
                     "previousShortlisted", "currentInterested", "previousInterested"):
             del body[key]
         if len(json.dumps(body).encode("utf-8")) > MAX_BODY:
-            return response(502, {"error": "Diagnostic response is too large"})
+            return response(413, {"error":"Diagnostic response exceeds the byte limit; no aggregate counts were discarded.", "code":"QUALITY_TOO_LARGE"})
         return response(200, body)
     except PermissionError:
         return response(403, {"error": "Owner account or profile grant unavailable"})

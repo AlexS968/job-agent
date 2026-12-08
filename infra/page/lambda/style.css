@@ -1,18 +1,23 @@
-body{font:1rem/1.5 system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem;color:#17212b;background:#f7f9fb}
-main{background:white;padding:1.5rem;border-radius:.5rem}button{margin:.3rem;padding:.5rem .8rem}
-article{border-top:1px solid #ccd6df;padding:1rem 0}a{overflow-wrap:anywhere}ul{margin:.3rem 0 1rem}
-button[aria-pressed="true"]{background:#153e75;color:white;font-weight:700}
-button:focus-visible,a:focus-visible{outline:3px solid #b75b00;outline-offset:2px}
-nav[aria-label="Job Agent"]{display:flex;gap:1rem}
-nav a[aria-current="page"]{font-weight:700}
-#source-report-filters label{margin-right:.25rem}
-#source-report-filters select{margin-right:1rem}
-.report-table{overflow-x:auto}
-.report-table table{border-collapse:collapse;width:100%}
-.report-table caption{text-align:left;margin-bottom:.5rem}
-.report-table th,.report-table td{border-bottom:1px solid #ccd6df;padding:.5rem;text-align:left}
-#source-report-boards th{padding-left:1.25rem;font-weight:normal}
-
-.loading-spinner{display:inline-block;width:1rem;height:1rem;margin-right:.5rem;border:2px solid #ccd6df;border-top-color:#153e75;border-radius:50%;animation:loading-spin 1s linear infinite}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{color-scheme:light;--ink:#172b3a;--blue:#174b76;--muted:#526474;--line:#d6e0e8;--paper:#fff;--bg:#f4f7fa}
+body{font:1rem/1.5 system-ui,sans-serif;max-width:76rem;margin:0 auto;padding:1.5rem;color:var(--ink);background:var(--bg)}
+main{min-width:0}header{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:1rem;margin-bottom:1rem}
+.brand{font-size:1.25rem;font-weight:750;margin:0 auto 0 0}.brand span{display:block;font-size:.8rem;font-weight:500;color:var(--muted)}
+h1{font-size:1.7rem;line-height:1.2;margin:.75rem 0}h2{font-size:1.15rem}h3{font-size:1.2rem;line-height:1.35;margin:.35rem 0}
+p{margin:.35rem 0 .65rem}a{color:var(--blue);overflow-wrap:anywhere}button,select,input{font:inherit;min-height:44px;max-width:100%;border:1px solid #b6c6d3;border-radius:.4rem;padding:.45rem .7rem;background:var(--paper);color:var(--ink)}
+button{cursor:pointer}button:disabled{cursor:wait;opacity:.65}button[aria-pressed="true"]{background:var(--blue);color:white;border-color:var(--blue);font-weight:650}
+button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid #b75b00;outline-offset:3px}
+nav{display:flex;gap:.5rem;flex-wrap:wrap}nav a{min-height:44px;display:inline-flex;align-items:center;padding:.3rem .6rem;white-space:nowrap;overflow-wrap:normal}
+nav a[aria-current="page"]{font-weight:700;background:#e6eff6;border-radius:.35rem}.collections{margin:.5rem 0}#profiles{margin:.75rem 0}.context,.caveat{font-size:.875rem;color:var(--muted)}
+#vacancy-filters{background:#eaf0f5;padding:.75rem;border-radius:.6rem;margin:.75rem 0}.primary-filters,.secondary-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.6rem}.secondary-filters{padding:.75rem 0}.filter{min-width:0;display:grid;gap:.2rem}.filter label{font-size:.8rem;font-weight:650}.filter input,.filter select{width:100%}
+#active-filters{display:flex;gap:.3rem;flex-wrap:wrap}#active-filters button{font-size:.8rem}#reset-vacancy-filters{margin:.3rem 0}summary{cursor:pointer;min-height:44px;padding:.55rem .1rem;font-weight:650}details{min-width:0}details[open]>summary{margin-bottom:.3rem}details>div{min-width:0}fieldset{border:1px solid var(--line);border-radius:.4rem;margin:.7rem 0;padding:.6rem}fieldset label{display:flex;align-items:center;gap:.5rem;min-height:44px}fieldset input{min-height:24px;width:24px;height:24px}legend{font-weight:650}section>label{display:block;margin:.5rem 0}section>button{margin:.4rem .3rem .4rem 0}
+#items{display:grid;gap:1rem}.vacancy-card{background:var(--paper);border:1px solid var(--line);border-radius:.7rem;padding:1rem 1.15rem;overflow-wrap:anywhere}.decision-badge{font-size:.85rem;font-weight:700;background:#e7f2eb;color:#254f38;padding:.3rem .5rem;border-radius:.3rem;width:fit-content;max-width:100%}.employer{color:var(--muted);font-size:.9rem}.card-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 .8rem;font-size:.9rem}.card-facts p{margin:.25rem 0}.assessment{font-size:.9rem}.vacancy-card>details{border-top:1px solid var(--line);margin-top:.4rem}.vacancy-card>details>div,.vacancy-card>details>section{padding:.3rem 0 .7rem}.vacancy-card ul{padding-left:1.2rem}
+.warning{border-left:4px solid #98610c;background:#fff2d6;padding:.6rem .8rem;color:#573c13}.pagination{justify-content:space-between;margin:1rem 0}.report-table{overflow-x:auto;background:var(--paper);border:1px solid var(--line);border-radius:.5rem}.report-table table{border-collapse:collapse;width:100%;min-width:40rem}.report-table caption{text-align:left;padding:.7rem}.report-table th,.report-table td{border-bottom:1px solid var(--line);padding:.6rem;text-align:right;vertical-align:top;min-width:6rem}.report-table th:first-child{text-align:left;min-width:10rem}.report-table td details{white-space:normal;max-width:18rem;text-align:left}.report-table td p{font-size:.85rem}#source-report-boards th{padding-left:1.25rem;font-weight:normal}.scroll-hint{font-size:.8rem;color:var(--muted)}#quality-section,#yield-section,#enrichment-status{background:var(--paper);border:1px solid var(--line);padding:1rem;border-radius:.5rem;margin:1rem 0}#source-report-filters{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.loading-spinner{display:inline-block;width:1rem;height:1rem;margin-right:.5rem;border:2px solid #ccd6df;border-top-color:var(--blue);border-radius:50%;animation:loading-spin 1s linear infinite}
 @keyframes loading-spin{to{transform:rotate(360deg)}}
+@media(max-width:640px){body{padding:.75rem}header{gap:.4rem}nav[aria-label="Job Agent"]{order:3;flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto}.brand{font-size:1.1rem}.primary-filters,.secondary-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.collections button{flex:1;padding:.35rem;font-size:.85rem}.vacancy-card{padding:.8rem}h3{font-size:1.1rem}.card-facts{font-size:.85rem}.caveat{font-size:.8rem}.report-table{max-width:100%}}
 @media(prefers-reduced-motion:reduce){.loading-spinner{animation:none}}
+
+.mobile-filter-summary{display:none}
+@media(max-width:640px){.mobile-filter-summary{display:list-item}}

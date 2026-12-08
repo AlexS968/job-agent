@@ -42,6 +42,7 @@ function app(storage = new SessionStore(), owner = "synthetic-owner") {
   vm.runInContext('for (const control of Object.values(vacancyControls)) document.querySelector("#"+control.id).value=control.initial;',context);
   return context;
 }
+const cardForm = card => card.children.find(n=>n.tag==="details" && n.children[0]?.textContent==="Decide").children[1];
 const vacancy = {vacancyId: 1, title: "Synthetic Java Engineer", employer: "Synthetic employer",
   source: "HIMALAYAS", url: "https://himalayas.app/jobs/fixture", applicationUrl: "https://example.test/apply",
   advertisedDirection: "REMOTE_EUROPE", recommended: false, ownerDecision: "NEED_MORE_INFO",
@@ -58,12 +59,15 @@ test("card preserves attribution, actionable uncertainty and distinct owner judg
   const text = card.textContent;
   assert.match(text, /Himalayas/);
   assert.match(text, /Remote Europe/);
-  assert.match(text, /Application assessment: No current assessment/);
+  assert.match(text, /No current assessment/);
   assert.match(text, /ask the employer/);
-  assert.match(text, /Your decision.*need more info.*earlier or legacy context/);
+  assert.match(text, /Needs clarification: Salary.*Earlier version/);
   assert.doesNotMatch(text, /ROLE_NOT_ESTABLISHED|SALARY_UNKNOWN|Reasons: none|Role: unknown/);
-  assert.equal(card.children[0].children[0].href, vacancy.url);
-  assert.equal(card.children.find(c => c.tag === "a").href, vacancy.applicationUrl);
+  assert.equal(card.children.find(n=>n.tag==="h3").children[0].href, vacancy.url);
+  const apply=card.children.find(c => c.tag === "a");
+  assert.equal(apply.href, vacancy.applicationUrl);
+  assert.equal(apply.rel, "noopener noreferrer");
+  assert.equal(apply.textContent, "Apply on the advertised application site");
   assert.doesNotMatch(text, /Save decision/); // No write against a missing/stale assessment.
 });
 
@@ -71,9 +75,9 @@ test("a missing refreshed posting link stays explicit and cannot invent a recomm
   const context = app();
   context.item = {...vacancy, url: null, applicationUrl: null, advertisedDirection: "UNKNOWN"};
   const card = vm.runInContext('renderVacancy(item, "alex-de")', context);
-  assert.equal(card.children[0].textContent, vacancy.title);
+  assert.equal(card.children.find(n=>n.tag==="h3").textContent, vacancy.title);
   assert.match(card.textContent, /Posting link is unavailable/);
-  assert.match(card.textContent, /not personal work authorization/);
+  assert.match(card.textContent, /do not establish personal work authorization/);
   assert.equal(card.children.filter(c => c.tag === "a").length, 0);
 });
 
@@ -85,7 +89,7 @@ test("budget notice is owner-readable, distinct from live balance, and rendering
     notices:[{reason:"BUDGET_EXHAUSTED"}]};
   const section=vm.runInContext("renderEnrichmentStatus(status)",context);
   assert.match(section.textContent,/waiting: 12/);
-  assert.match(section.textContent,/2026-11-20/);
+  assert.match(section.textContent,/20\.11\.2026/);
   assert.match(section.textContent,/explicitly approve a bounded paid allowance/);
   assert.match(section.textContent,/not a live balance/);
   assert.doesNotMatch(section.textContent,/BUDGET_EXHAUSTED|payment method|Bearer/);
@@ -120,7 +124,7 @@ test("LinkedIn role-location evidence remains visible before a review context is
   context.item={...vacancy,source:"LINKEDIN",recommended:true,evaluationId:7,
     explanation:{...vacancy.explanation,countryEvidence:"source 42, location: Role work location: Berlin, Germany"}};
   const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
-  assert.match(card.textContent,/Role work-location evidence: source 42/);
+  assert.match(card.textContent,/Berlin, Germany/);
   assert.match(card.textContent,/Berlin, Germany/);
   assert.doesNotMatch(card.textContent,/Save decision/);
 });
@@ -299,7 +303,7 @@ test("409 refreshes context and latest decision before explicit exact-request re
     descriptionExcerpt:"Old description",url:"https://example.test/old",applicationUrl:"https://example.test/old-apply"});
   context.item = original;
   const card = vm.runInContext('renderVacancy(item,"alex-de")',context);
-  const section = card.children.at(-1);
+  const section = card.children.find(n=>n.tag==="details" && n.children[0]?.textContent==="Decide").children[1];
   choose(section); await click(section);
   assert.equal(storage.length, 1); assert.equal(section.children[2].children[0].disabled, true);
   const buttons = section.children.filter(child => child.tag === "button");
@@ -318,20 +322,21 @@ test("409 refreshes context and latest decision before explicit exact-request re
   await refresh.listeners.click();
   assert.equal(storage.length,1); assert.equal(sent.length,1);
   assert.match(reads[0], /source=ALL&status=ALL/);
-  assert.match(section.textContent,/need more info.*salary unknown/);
+  assert.match(section.textContent,/Needs clarification.*Salary/);
   assert.match(section.textContent,/does not cancel any earlier in-flight request/);
   assert.equal(retire.hidden,false);
   retire.listeners.click(); assert.equal(storage.length,0);
-  const replacement = card.children.at(-1);
+  const replacement = card.children.find(n=>n.tag==="details" && n.children[0]?.textContent==="Decide").children[1];
   assert.match(card.textContent,/Refreshed title/);
   assert.match(card.textContent,/Vienna, Austria/);
   assert.match(card.textContent,/Refreshed description/);
   assert.doesNotMatch(card.textContent,/Old title|Old location|Old description/);
-  assert.equal(card.children[0].children[0].href,"https://example.test/new");
+  assert.equal(card.children.find(n=>n.tag==="h3").children[0].href,"https://example.test/new");
   assert.equal(card.children.find(child=>child.tag==="a").href,"https://example.test/new-apply");
+  assert.doesNotMatch(card.textContent,/old-apply/);
   assert.equal(reads.length,1);
   assert.equal(new URL(reads[0],"https://example.test").searchParams.get("vacancyId"),"1");
-  assert.match(replacement.textContent,/need more info.*salary unknown/);
+  assert.match(replacement.textContent,/Needs clarification.*Salary/);
   choose(replacement); await click(replacement);
   assert.equal(sent.length,2); assert.notEqual(sent[0].requestId,sent[1].requestId);
   assert.equal(sent[0].context.hash,"d".repeat(64));
@@ -394,7 +399,7 @@ test("two recoveries rerender the displayed card before saving the second refres
   };
   vm.runInContext("readRecovery.read = readRequest",context);
   for (const [title, hash] of [["First refreshed title","e"],["Second refreshed title","f"]]) {
-    const section = displayed.children[0].children.at(-1);
+    const section = cardForm(displayed.children[0]);
     choose(section); await click(section);
     assert.equal(storage.length,1);
     const buttons = section.children.filter(child=>child.tag==="button" && child.textContent!=="Cancel");
@@ -405,10 +410,10 @@ test("two recoveries rerender the displayed card before saving the second refres
     buttons[2].listeners.click();
     assert.equal(storage.length,0);
     assert.equal(displayed.children[0],card);
-    assert.equal(card.children[0].children[0].textContent,title);
-    assert.notEqual(card.children.at(-1),section);
+    assert.equal(card.children.find(n=>n.tag==="h3").children[0].textContent,title);
+    assert.notEqual(cardForm(card),section);
   }
-  const finalEditor = displayed.children[0].children.at(-1);
+  const finalEditor = cardForm(displayed.children[0]);
   choose(finalEditor,"NEED_MORE_INFO","SALARY_UNKNOWN"); await click(finalEditor);
   assert.deepEqual(sent.map(request=>request.context.hash),["d","e","f"].map(value=>value.repeat(64)));
   assert.equal(new Set(sent.map(request=>request.requestId)).size,3);
@@ -431,7 +436,7 @@ test("shared dates distinguish timestamp certainty, date-only, fixed relative ag
   assert.match(date,/28.11.2026 \(date only; no exact time\)/); assert.doesNotMatch(date,/2026-11-28T00/);
   const relative = render({kind:"RELATIVE",wording:"2 days ago",referenceTime:"2026-11-28T12:00:00Z"},
     {firstAlertReceivedAt:"2026-11-29T08:00:00Z",latestAlertReceivedAt:"2026-11-29T09:00:00Z"});
-  assert.match(relative,/2 days ago.*as observed at 2026-11-28T12:00:00Z/);
+  assert.match(relative,/2 days ago.*as observed at 28\.11\.2026/);
   assert.match(relative,/not today's age/); assert.match(relative,/Alert receipt is not publication/);
   assert.match(render({kind:"UNKNOWN"}),/Publication date unknown/);
   assert.match(render({kind:"UNKNOWN"}),/availability unverified/);
@@ -447,8 +452,8 @@ test("all source cards share evidence labels without changing owner reviewed sta
     const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
     assert.match(card.textContent,/Publication date unknown/);
     assert.match(card.textContent,/claims cannot be reconciled/);
-    assert.match(card.textContent,/Source-supported open as of 2026-11-29T12:00:00Z/);
-    assert.match(card.textContent,/Source synthetic, observation 7, field pubDate/);
+    assert.match(card.textContent,/Source-supported open as of 29\.11\.2026/);
+    assert.match(card.textContent,/Source synthetic, field pubDate/);
     assert.equal(context.item.reviewed,true);
   }
 });
@@ -466,7 +471,7 @@ test("paired provider publication fields explain compatibility, contradiction an
     const section=vm.runInContext("renderVacancyDates(facts)",context);
     assert.ok(section.textContent.includes(label));
     assert.match(section.textContent,/provider-derived, approximate/);
-    assert.match(section.textContent,/2 days ago.*2026-11-29T12:00:00Z/);
+    assert.match(section.textContent,/2 days ago.*29\.11\.2026/);
     assert.match(section.textContent,/Original absolute date wording: 2026-11-27T12:00:00Z/);
   }
 });
@@ -490,7 +495,7 @@ test("browse controls send independent profile/filter values and reset paginatio
   let params=new URL(urls[0],"https://example.test").searchParams;
   for(const [key,value] of Object.entries(values)) assert.equal(params.get(key),value);
   assert.equal(params.get("profile"),"alex-at");assert.equal(params.get("offset"),"40");
-  assert.match(context.document.querySelector("#state").textContent,/matching all selected filters/);
+  assert.match(context.document.querySelector("#state").textContent,/41–41 of 50/);
   context.document.querySelector("#vacancy-sort").value="NEWEST";
   await context.document.querySelector("#vacancy-sort").listeners.change();
   params=new URL(urls.at(-1),"https://example.test").searchParams;
@@ -516,13 +521,13 @@ test("unknown dates clear the range and reset filters preserves an unresolved ex
   await context.document.querySelector("#reset-vacancy-filters").listeners.click();
   assert.equal(storage.length,1);
   const params=new URL(urls.at(-1),"https://example.test").searchParams;
-  assert.equal(params.get("publication"),"ALL");assert.equal(params.get("status"),"CANDIDATES");
+  assert.equal(params.get("publication"),"ALL");assert.equal(params.get("status"),"ALL");
   assert.equal(params.get("sort"),"NEWEST");assert.equal(params.get("offset"),"0");
   assert.equal(context.document.querySelector("#vacancy-published-from").disabled,false);
   let submitted;
   context.crypto={randomUUID:()=>{throw Error("Must replay the pending request");}};
   context.fetch=async(_url,options)=>{submitted=JSON.parse(options.body);return success(submitted);};
-  await click(context.document.querySelector("#items").children[0].children.at(-1));
+  await click(cardForm(context.document.querySelector("#items").children[0]));
   assert.deepEqual(submitted,pending);assert.equal(storage.length,0);
 });
 
@@ -542,10 +547,10 @@ test("filter ABA and late read responses cannot replace the current result", asy
 test("empty and denied/invalid reads have distinct states and no automatic browser retry", async () => {
   const context=app();let calls=0;
   useReads(context,async()=>{calls++;return pageResponse();});await vm.runInContext("load()",context);
-  assert.match(context.document.querySelector("#state").textContent,/No stored vacancies match all selected filters.*Reset filters/);
+  assert.match(context.document.querySelector("#state").textContent,/No matching observations.*Reset filters/);
   assert.equal(context.document.querySelector("#more").hidden,true);
   for(const [status,text] of [[403,/Sign in again/],[400,/Check the selected filters/],
-    [413,/response limit.*oversized card may block later pages/],[503,/Please retry later/]]) {
+    [413,/response limit.*No vacancies were skipped/],[503,/[Rr]etry later/]]) {
     useReads(context,async()=>{calls++;return {ok:false,status};});const before=calls;
     await vm.runInContext("load()",context);assert.equal(calls,before+1);
     assert.match(context.document.querySelector("#state").textContent,text);
@@ -572,12 +577,12 @@ test("a filtered-out pending vacancy recovers by exact identity without sending 
   assert.match(card.textContent,/Pending Germany role/);
   assert.equal(storage.length,1);assert.equal(sent.length,0);
   context.fetch=async(_url,options)=>{sent.push(JSON.parse(options.body));return sent.length===1?{ok:false,status:409}:success(sent.at(-1));};
-  const section=card.children.at(-1);await click(section);
+  const section=cardForm(card);await click(section);
   assert.deepEqual(sent[0],pending);
   const buttons=section.children.filter(child=>child.tag==="button" && child.textContent!=="Cancel");await buttons[1].listeners.click();buttons[2].listeners.click();
   assert.equal(storage.length,0);assert.match(card.textContent,/Pending Germany role/);
   context.crypto={randomUUID:()=>uuid(2)};
-  const fresh=card.children.at(-1);choose(fresh);await click(fresh);
+  const fresh=cardForm(card);choose(fresh);await click(fresh);
   assert.equal(sent[1].context.hash,"e".repeat(64));assert.equal(sent[1].requestId,uuid(2));
   assert.equal(context.document.querySelector("#items").children.length,0);
 });
@@ -603,11 +608,11 @@ test("a confirmed decision reloads an active unreviewed filter without replaying
   useReads(context,async url=>{requests.push(url);return pageResponse(posted?[]:[item]);});
   context.fetch=async(_url,options)=>{posted++;return success(JSON.parse(options.body));};
   await vm.runInContext("load()",context);
-  const section=context.document.querySelector("#items").children[0].children.at(-1);
+  const section=cardForm(context.document.querySelector("#items").children[0]);
   choose(section);await click(section);
   assert.equal(posted,1);assert.equal(requests.length,2);
   assert.equal(context.document.querySelector("#items").children.length,0);
-  assert.match(context.document.querySelector("#state").textContent,/No stored vacancies match/);
+  assert.match(context.document.querySelector("#state").textContent,/No matching observations/);
 });
 
 
@@ -751,7 +756,7 @@ test('multiple clarification reasons retain a complete immutable retry across re
   const selected=restored.children.find(n=>n.tag==='fieldset').children.filter(n=>n.tag==='label'&&n.children[0].checked);
   assert.equal(selected.length,2);await click(restored);
   assert.equal(sent[0],sent[1]);assert.equal(storage.length,0);assert.equal(ids,1);
-  assert.match(restored.textContent,/salary unknown; other/);
+  assert.match(restored.textContent,/Salary · Other/);
   const draft=editor(second,decisionItem());choose(draft,'NEED_MORE_INFO','OTHER');
   draft.children.find(n=>n.tag==='button'&&n.textContent==='Cancel').listeners.click();
   assert.equal(sent.length,2);assert.equal(storage.length,0);assert.match(draft.textContent,/No decision was saved/);
@@ -763,9 +768,64 @@ test('reason-set validation rejects duplicates and mixed pending forms; history 
   context.request.reason='SALARY_UNKNOWN';assert.equal(vm.runInContext('validPendingDecision(request,"alex-de",1)',context),false);
   delete context.request.reason;context.request.reasons=['OTHER','OTHER'];assert.equal(vm.runInContext('validPendingDecision(request,"alex-de",1)',context),false);
   const form=editor(context,decisionItem({ownerDecision:'NEED_MORE_INFO',ownerReason:'SALARY_UNKNOWN',ownerReasons:['SALARY_UNKNOWN','OTHER']}));
-  assert.match(form.textContent,/salary unknown; other/);
+  assert.match(form.textContent,/Salary · Other/);
   context.readRequest=async url=>{assert.match(url,/history=decisions/);return {ok:true,json:async()=>({items:[{decision:'NEED_MORE_INFO',reasons:['SALARY_UNKNOWN','OTHER'],recordedAt:'2026-12-05T12:00:00Z'}],nextBefore:null})};};
   vm.runInContext('readRecovery.read=readRequest',context);
   await form.children.find(n=>n.tag==='button'&&n.textContent==='Decision history').listeners.click();
-  assert.match(form.children.at(-1).textContent,/salary unknown; other/);
+  assert.match(form.children.at(-1).textContent,/Salary · Other/);
+});
+
+
+test("current/archive/decisions remain separate from assessment and reset defaults", async()=>{
+  const context=app(),urls=[];useReads(context,async url=>{urls.push(url);return pageResponse([decisionItem()],1,null);});
+  vm.runInContext('cohort="HISTORICAL"; offset=70; visitedOffsets=[0,20];',context);
+  await vm.runInContext('reloadVacancies()',context);
+  let q=new URL(urls.at(-1),"https://example.test").searchParams;
+  assert.equal(q.get('cohort'),'HISTORICAL');assert.equal(q.get('status'),'ALL');assert.equal(q.get('offset'),'0');
+  context.document.querySelector('#vacancy-status').value='SHORTLIST';
+  context.document.querySelector('#vacancy-owner-decision').value='NONE';
+  await vm.runInContext('openCollection("DECISIONS")',context);
+  assert.equal(context.document.querySelector('#vacancy-status').value,'ALL');
+  assert.equal(context.document.querySelector('#vacancy-owner-decision').value,'ALL');
+  assert.equal(new URL(urls.at(-1),'https://example.test').searchParams.get('cohort'),'DECISIONS');
+  await vm.runInContext('resetVacancyFilters()',context);
+  q=new URL(urls.at(-1),'https://example.test').searchParams;
+  assert.equal(q.get('cohort'),'CURRENT');assert.equal(q.get('source'),'ALL');assert.equal(q.get('status'),'ALL');
+});
+
+test("previous/next uses returned offsets and replaces a variable-length page",async()=>{
+  const context=app(),urls=[];
+  useReads(context,async url=>{urls.push(url);const n=Number(new URL(url,'https://example.test').searchParams.get('offset'));
+    return pageResponse(n===0?[decisionItem({vacancyId:1}),decisionItem({vacancyId:2})]:[decisionItem({vacancyId:3})],3,n===0?2:null);});
+  await vm.runInContext('load()',context);
+  assert.match(context.document.querySelector('#state').textContent,/1–2 of 3/);
+  await context.document.querySelector('#more').listeners.click();
+  assert.equal(context.document.querySelector('#items').children.length,1);
+  assert.equal(new URL(urls.at(-1),'https://example.test').searchParams.get('offset'),'2');
+  assert.match(context.document.querySelector('#state').textContent,/3–3 of 3/);
+  await context.document.querySelector('#previous').listeners.click();
+  assert.equal(context.document.querySelector('#items').children.length,2);
+  assert.equal(new URL(urls.at(-1),'https://example.test').searchParams.get('offset'),'0');
+});
+
+test("collapsed summaries expose all saved reasons and no internal source number",()=>{
+  const context=app();context.item=decisionItem({ownerDecision:'NEED_MORE_INFO',ownerReasons:['SALARY_UNKNOWN','OTHER'],advertisedLocation:'source 987, location: Berlin, Germany'});
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
+  assert.match(card.children[0].textContent,/Needs clarification: Salary · Other/);
+  assert.doesNotMatch(card.textContent,/source 987/);
+  const summary=card.children.filter(n=>n.tag!=='details').map(n=>n.textContent).join(' ');
+  assert.match(summary,/Pay not established/);assert.match(summary,/Arrangement not established/);
+  assert.doesNotMatch(summary,/permission to work|Job Agent needs to reassess/);
+});
+
+
+test("collapsed cards expose only safe advertised application links", () => {
+  const context=app();
+  for (const applicationUrl of [null,undefined,"", "javascript:alert(1)", "data:text/html,test",
+      "http://example.test/apply", "//example.test/apply", "https://user:pass@example.test/apply",
+      "https://example.test/\napply", "https://", "https://example.test/"+"a".repeat(2048)]) {
+    context.item={...vacancy,applicationUrl};
+    const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
+    assert.equal(card.children.filter(n=>n.tag==="a").length,0, String(applicationUrl));
+  }
 });

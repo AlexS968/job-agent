@@ -5,79 +5,63 @@
 <title>Job Agent vacancies</title>
 <link rel="stylesheet" href="/style.css">
 <main>
-  <nav aria-label="Job Agent"><a id="show-vacancies" href="#vacancies">Vacancies</a>
+  <header><p class="brand">Job Agent AI <span>Vacancy review</span></p>
+  <nav id="site-navigation" aria-label="Job Agent" hidden><a id="show-vacancies" href="#vacancies">Vacancies</a>
     <a id="show-source-report" href="#source-report">Source Report</a>
     <a id="show-market-analysis" href="#market-analysis">Market Analysis</a></nav>
   <button id="signin">Sign in</button>
-  <button id="signout" hidden>Sign out</button>
+  <button id="signout" hidden>Sign out</button></header>
+  <section id="welcome"><h1>Your vacancy review, in one place</h1><p>Browse stored opportunities and keep your decisions across web and Telegram.</p></section>
   <div id="read-loading" role="status" aria-live="polite" hidden>
     <span class="loading-spinner" aria-hidden="true"></span><span id="read-loading-text">Loading data…</span>
   </div>
   <p id="auth-state" role="status"></p>
-  <div id="vacancy-view">
-    <h1>Job Agent vacancies</h1>
-    <p>Current stored evaluations. Eligibility and salary marked unknown still need verification.</p>
-    <p>Owner decisions are personal judgments, not verified vacancy facts or automatic changes to selection criteria.</p>
     <nav hidden id="profiles" aria-label="Evaluation profile"><button data-profile="alex-de" aria-pressed="true">Germany</button>
       <button data-profile="alex-at" aria-pressed="false">Austria</button></nav>
-    <section id="quality-section" aria-labelledby="quality-heading" hidden>
-      <h2 id="quality-heading">Verified board sample: why few recommendations?</h2>
-      <p id="quality-state" role="status"></p>
-      <button id="quality-retry" hidden>Retry explanation</button>
-      <details><summary>See counts, evidence and examples</summary><div id="quality-details"></div></details>
-    </section>
-    <h2 id="selected-country">Germany vacancy review</h2>
+  <p id="action-needed" class="warning" role="status" hidden></p>
+  <div id="vacancy-view" hidden>
+    <h1 id="collection-title">Current</h1>
+    <nav class="collections" aria-label="Vacancy collection">
+      <button type="button" data-cohort="CURRENT" aria-pressed="true">Current</button>
+      <button type="button" data-cohort="HISTORICAL" aria-pressed="false">Historical archive</button>
+      <button type="button" data-cohort="DECISIONS" aria-pressed="false">My decisions</button>
+    </nav>
+
+
+    <p id="selected-country" class="context">Germany evaluation profile</p>
     <div id="vacancy-filters" hidden>
-      <label for="vacancy-source">Source</label>
-      <select id="vacancy-source"><option value="ALL">All three source channels</option>
-        <option value="LINKEDIN">LinkedIn alerts</option><option value="HIMALAYAS">Himalayas</option>
-        <option value="CAREER_BOARDS">Verified company career boards</option></select>
-      <label for="vacancy-status">List scope</label>
-      <select id="vacancy-status"><option value="CANDIDATES">Role candidates and unclear roles</option>
-        <option value="SHORTLIST">Country-confirmed shortlist</option><option value="ALL">All current observations</option>
+      <details id="filter-panel" open><summary id="filter-panel-label" class="mobile-filter-summary">Filters (0)</summary>
+      <div class="primary-filters"><div class="filter"><label for="vacancy-owner-decision">Owner decision</label><select id="vacancy-owner-decision"><option value="ALL">All owner decisions</option>
+        <option value="INTERESTED">Interested</option><option value="NOT_INTERESTED">Not a fit</option>
+        <option value="NEED_MORE_INFO">Needs clarification</option><option value="NONE">No saved decision</option></select></div><div class="filter"><label for="vacancy-status">List scope</label><select id="vacancy-status"><option value="ALL">All current observations</option><option value="CANDIDATES">Role candidates and unclear roles</option>
+        <option value="SHORTLIST">Country-confirmed shortlist</option>
         <option value="EXCLUDED">Excluded by the current assessment</option>
-        <option value="UNASSESSED">Without a current assessment</option></select>
-      <label for="vacancy-publication">Publication evidence</label>
-      <select id="vacancy-publication"><option value="ALL">All publication dates</option>
-        <option value="KNOWN">Known source-reported dates</option><option value="UNKNOWN">Unknown or unresolved dates</option></select>
-      <label for="vacancy-published-from">Published from (inclusive UTC date)</label>
-      <input id="vacancy-published-from" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="publication-filter-help">
-      <label for="vacancy-published-to">Published to (inclusive UTC date)</label>
-      <input id="vacancy-published-to" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="publication-filter-help">
-      <label for="vacancy-reviewed">Owner review</label>
-      <select id="vacancy-reviewed"><option value="ALL">All review states</option>
-        <option value="UNREVIEWED">Unreviewed</option><option value="REVIEWED">Reviewed: a saved decision exists</option></select>
-      <label for="vacancy-availability">Source availability</label>
-      <select id="vacancy-availability"><option value="ALL">All availability evidence</option>
+        <option value="UNASSESSED">Without a current assessment</option></select></div><div class="filter"><label for="vacancy-source">Source</label><select id="vacancy-source"><option value="ALL">All sources</option>
+        <option value="LINKEDIN">LinkedIn alerts</option><option value="HIMALAYAS">Himalayas</option>
+        <option value="CAREER_BOARDS">Verified company career boards</option></select></div><div class="filter"><label for="vacancy-sort">Source date order</label><select id="vacancy-sort"><option value="NEWEST">Newest first</option><option value="OLDEST">Oldest first</option></select></div></div>
+      <details id="more-filters"><summary id="more-filters-label">More filters (0)</summary><div class="secondary-filters"><div class="filter"><label for="vacancy-publication">Source date evidence</label><select id="vacancy-publication"><option value="ALL">All source dates</option>
+        <option value="KNOWN">Known source dates</option><option value="UNKNOWN">Unknown or unresolved source dates</option></select></div><div class="filter"><label for="vacancy-published-from">Source date from (inclusive UTC date)</label><input id="vacancy-published-from" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="publication-filter-help"></div><div class="filter"><label for="vacancy-published-to">Source date to (inclusive UTC date)</label><input id="vacancy-published-to" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="publication-filter-help"></div><div class="filter"><label for="vacancy-reviewed">Owner review</label><select id="vacancy-reviewed"><option value="ALL">All review states</option>
+        <option value="UNREVIEWED">Unreviewed</option><option value="REVIEWED">Reviewed: a saved decision exists</option></select></div><div class="filter"><label for="vacancy-availability">Source availability</label><select id="vacancy-availability"><option value="ALL">All availability evidence</option>
         <option value="OPEN">Source-supported open</option><option value="CLOSED">Source-supported closed</option>
-        <option value="UNVERIFIED">Unverified</option></select>
-      <label for="vacancy-geography">Advertised geography (independent of evaluation profile)</label>
-      <select id="vacancy-geography"><option value="ALL">All advertised geographies</option>
+        <option value="UNVERIFIED">Unverified</option></select></div><div class="filter"><label for="vacancy-geography">Advertised geography (independent of evaluation profile)</label><select id="vacancy-geography"><option value="ALL">All advertised geographies</option>
         <optgroup label="Countries"><option value="GERMANY">Germany</option><option value="AUSTRIA">Austria</option></optgroup>
         <optgroup label="Remote scopes"><option value="REMOTE_EUROPE">Remote Europe</option><option value="REMOTE_WORLDWIDE">Remote Worldwide</option></optgroup>
-        <option value="UNKNOWN">Unknown or not classified by the current vocabulary</option></select>
-      <label for="vacancy-arrangement">Advertised working arrangement</label>
-      <select id="vacancy-arrangement"><option value="ALL">All arrangements</option>
+        <option value="UNKNOWN">Unknown or not classified by the current vocabulary</option></select></div><div class="filter"><label for="vacancy-arrangement">Advertised working arrangement</label><select id="vacancy-arrangement"><option value="ALL">All arrangements</option>
         <option value="REMOTE">Remote</option><option value="HYBRID">Hybrid</option><option value="ONSITE">On-site</option>
-        <option value="UNKNOWN">Unknown or conflicting</option></select>
-      <label for="vacancy-owner-decision">Owner decision</label>
-      <select id="vacancy-owner-decision"><option value="ALL">All owner decisions</option>
-        <option value="INTERESTED">Interested</option><option value="NOT_INTERESTED">Not a fit</option>
-        <option value="NEED_MORE_INFO">Needs clarification</option><option value="NONE">No saved decision</option></select>
-      <label for="vacancy-sort">Publication date order</label>
-      <select id="vacancy-sort"><option value="NEWEST">Newest first</option><option value="OLDEST">Oldest first</option></select>
+        <option value="UNKNOWN">Unknown or conflicting</option></select></div></div></details>
+      <div id="active-filters" aria-label="Active filters"></div>
       <button id="reset-vacancy-filters" type="button">Reset filters</button>
-      <p id="publication-filter-help">Filters combine with AND. A date range selects known publication dates only; timestamp dates use UTC.
-        Date-only claims have no assumed time. Within a day, timed claims precede date-only claims.
-        Unknown or unresolved dates always come last, ordered by first storage newest first. Relative wording is not converted into a publication instant.</p>
-      <p>Browse filters apply to the vacancy list below; diagnostic sections retain their labeled samples.</p>
-      <p>Counts use distinct vacancy identities matching all selected filters and list scope, not all listings on a platform.
-        Unknown salary or eligibility is not a confirmed exclusion. Check the posting or ask the employer about salary and work-country permission; the owner must check personal authorization separately. Job Agent needs further source evidence for unclear roles. Individual cards identify the applicable gaps. Role candidates are not country recommendations.
-        Per-vacancy failure history is unavailable: missing assessments do not establish failed or queued work.</p>
+      <details><summary>How filters and counts work</summary>
+        <p id="publication-filter-help">Filters combine with AND. Date ranges select known publication/update dates, using UTC for timestamps. Date-only claims have no assumed time. Relative wording is not converted into an instant. Unknown dates sort last; a page is a bounded response, not a frozen collection.</p>
+        <p>Counts are distinct stored vacancies for this selection, not the whole job market. Current shows newly observed vacancies since the agreed intake cutover; re-fetching an old vacancy does not make it new. Historical archive does not refresh old assessments. My decisions spans both cohorts. Assessment scope is independent of collection.</p>
+        <p>Unknown pay or work-country eligibility is not a confirmed exclusion. Owner decisions do not change selection criteria. Missing assessments do not prove failed or queued processing.</p>
+      </details>
+      </details>
     </div>
-    <p id="state" role="status">Sign in to view vacancies.</p>
+    <p class="caveat">Facts are source claims and may be unverified. Advertised location is not permission to work; personal authorization must be checked separately. Details retains evidence and uncertainty.</p>
+    <p id="state" role="status" tabindex="-1">Sign in to view vacancies.</p>
     <button id="retry" hidden>Retry this read</button>
-    <section id="enrichment-status" aria-live="polite" hidden></section>
+
     <section id="pending-decisions" hidden aria-labelledby="pending-decisions-heading">
       <h2 id="pending-decisions-heading">Saved request recovery</h2>
       <p>These saved requests belong to this owner and evaluation profile. Recovery cards are outside the filtered list and its count.
@@ -86,7 +70,17 @@
       <div id="pending-decision-controls"></div><div id="pending-decision-card"></div>
     </section>
     <div id="items"></div>
-    <button id="more" hidden>More</button>
+    <nav class="pagination" aria-label="Vacancy pages"><button id="previous" type="button" hidden>Previous</button><button id="more" type="button" hidden>Next</button></nav>
+
+  </div>
+  <section id="source-report-view" aria-labelledby="source-report-heading" hidden>
+    <h1 id="source-report-heading">Source report</h1>
+    <section id="quality-section" aria-labelledby="quality-heading" hidden>
+      <h2 id="quality-heading">Verified board sample: why few recommendations?</h2>
+      <p id="quality-state" role="status"></p>
+      <button id="quality-retry" hidden>Retry explanation</button>
+      <details><summary>See counts, evidence and examples</summary><div id="quality-details"></div></details>
+    </section>
     <section id="yield-section" aria-labelledby="yield-heading" hidden>
       <h2 id="yield-heading">Source and profile diagnostic</h2>
       <p>Selected country only. All stored observations from currently active sources; source counts can overlap. Unknown conditions are separate from exclusions.</p>
@@ -95,9 +89,7 @@
       <div id="yield-items"></div>
       <button id="yield-more" hidden>More sources</button>
     </section>
-  </div>
-  <section id="source-report-view" aria-labelledby="source-report-heading" hidden>
-    <h1 id="source-report-heading">Source Report</h1>
+    <section id="enrichment-status" aria-live="polite" hidden></section>
     <p><a href="#market-analysis">Compare completed months in Market Analysis</a></p>
     <p>Vacancies enter the period on their first stored observation in each channel. A vacancy can
       appear in multiple rows. The overall total counts confirmed shared identities once.</p>
@@ -116,7 +108,8 @@
     </div>
     <p id="source-report-state" role="status">Sign in to view the source report.</p>
     <button id="source-report-retry" type="button" hidden>Retry source report</button>
-    <div class="report-table" id="source-report-results" hidden>
+    <p class="scroll-hint">Scroll within wide tables to see every column.</p>
+    <div class="report-table" id="source-report-results" role="region" aria-label="Source report table" tabindex="0" hidden>
       <table>
         <caption>Stored vacancies by source. Shortlist columns show current status and may overlap.</caption>
         <thead><tr><th scope="col">Source</th><th scope="col">Unique vacancies</th>
@@ -137,7 +130,7 @@
     <button id="market-analysis-retry" type="button" hidden>Retry market analysis</button>
     <div id="market-analysis-results" hidden>
       <p id="market-analysis-limits"></p>
-      <div class="report-table">
+      <div class="report-table" role="region" aria-label="Market analysis table" tabindex="0">
         <table>
           <caption>Distinct observed vacancy IDs by month</caption>
           <thead><tr><th scope="col">Measure</th><th id="market-older" scope="col"></th>

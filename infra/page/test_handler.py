@@ -20,11 +20,11 @@ page = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(page)
 
 
-def event(profile="alex-de", limit="20", offset="0", owner=True):
+def event(profile="alex-de", limit="20", offset="0", owner=True, **query):
     claims = {"authVersion":"cookie-v1", "sub":"synthetic-owner", "issuer":"https://synthetic-issuer.test",
               "owner":"true", "sessionExpires":int(time.time())+600, "accessExpires":int(time.time())+300} if owner else {}
     return {"rawPath": "/vacancies", "queryStringParameters":
-            {"profile": profile, "limit": limit, "offset": offset},
+            {"profile": profile, "limit": limit, "offset": offset, **query},
             "requestContext": {"authorizer": {"lambda": claims}}}
 
 
@@ -37,6 +37,19 @@ def row(url="https://jobs.example.test/posting/1", reasons=None, unknowns=None):
             else {"stringValue": v} for v in values]
 
 
+def projected_records(records, sql):
+    if "public.website_vacancy_cohort(NULL)" not in sql: return records
+    result=[]
+    for original in records or [[]]:
+        cells=list(original)
+        while len(cells)<45: cells.append({"isNull":True})
+        if len(original)<=24: cells[24]={"longValue":len(records)}
+        if len(original)<=36: cells[36]={"stringValue":"{}"}
+        if len(original)<=44: cells[44]={"stringValue":"AVAILABLE"}
+        result.append(cells)
+    return result
+
+
 class FakeDataApi:
     def __init__(self, records=None, fail=False):
         self.records = records if records is not None else []
@@ -47,7 +60,7 @@ class FakeDataApi:
         self.calls.append(kwargs)
         if self.fail:
             raise RuntimeError("synthetic secret value must not leak")
-        return {"records": self.records}
+        return {"records": projected_records(self.records,kwargs["sql"])}
 
 
 class PageTest(unittest.TestCase):
@@ -58,6 +71,43 @@ class PageTest(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
 
+    def test_website_current_archive_missing_boundary_and_decisions_scope(self):
+        cells=projected_records([row()],page.SQL)[0]
+        cells[44]={"stringValue":"UNAVAILABLE"}
+        db=FakeDataApi([cells])
+        self.assertEqual("COHORT_UNAVAILABLE",json.loads(page.read_page(event(),db)["body"])["code"])
+        self.assertEqual(503,page.read_page(event(cohort="HISTORICAL"),db)["statusCode"])
+        self.assertEqual(200,page.read_page(event(cohort="DECISIONS"),db)["statusCode"])
+        self.assertIn("feedback_id IS NOT NULL",db.calls[-1]["sql"])
+        self.assertNotIn("\n    AND (expires_at IS NULL OR expires_at > now())",db.calls[-1]["sql"])
+        for value in ("ALL","INVALID","CURRENT' OR true"):
+            bad=FakeDataApi();self.assertEqual(400,page.read_page(event(cohort=value),bad)["statusCode"]);self.assertEqual([],bad.calls)
+        db=FakeDataApi([row()]);body=json.loads(page.read_page(event(),db)["body"])
+        params={x["name"]:x["value"] for x in db.calls[0]["parameters"]}
+        self.assertEqual("CURRENT",body["cohort"]);self.assertEqual("ALL",body["status"])
+        self.assertEqual({"stringValue":"CURRENT"},params["cohort"])
+        self.assertNotIn("telegram_selection_admission",db.calls[0]["sql"])
+
+    def test_diagnostic_pages_bound_utf8_without_silent_skips(self):
+        def cell(v):
+            return {"longValue":v} if isinstance(v,int) else {"stringValue":v}
+        record=[cell(v) for v in [1,"工程"*3000,"Employer","123456",None,None,"[]","[]",None,None,None] if v is not None]
+        # Explicit layout preserves null diagnostic fields.
+        values=[1,"工程"*3000,"Employer","123456",None,None,"[]","[]",None,None,None]
+        record=[{"isNull":True} if v is None else cell(v) for v in values]
+        response=page.read_linkedin(event(limit="20"),FakeDataApi([record]*21))
+        body=json.loads(response["body"]);self.assertEqual(200,response["statusCode"])
+        self.assertLessEqual(len(response["body"].encode()),page.MAX_BODY)
+        self.assertEqual(len(body["items"]),body["nextOffset"]);self.assertGreater(len(body["items"]),0)
+        huge=list(record);huge[1]=cell("工程"*page.MAX_BODY)
+        self.assertEqual(413,page.read_linkedin(event(),FakeDataApi([huge]))["statusCode"])
+        values=["source","alex-de","v1",1,1,1,0,1,0,0,"{}",json.dumps({"工程"*3000:1}),0,"2026-12-07T10:00:00Z"]
+        record=[cell(v) for v in values]
+        response=page.read_yield(event(),FakeDataApi([record]*21));body=json.loads(response["body"])
+        self.assertEqual(200,response["statusCode"]);self.assertLessEqual(len(response["body"].encode()),page.MAX_BODY)
+        self.assertEqual(len(body["rows"]),body["nextOffset"])
+        self.assertEqual(413,page.bounded_report({"counts":{"工程"*page.MAX_BODY:1}},"QUALITY_TOO_LARGE")["statusCode"])
+
     def test_account_activation_preserves_owner_namespace_and_rejects_other_actor(self):
         class AccountDataApi(FakeDataApi):
             actor_result = "synthetic-owner"
@@ -66,7 +116,7 @@ class PageTest(unittest.TestCase):
                 self.calls.append(kwargs)
                 if kwargs["sql"] == page.ACCOUNT_ACTOR_SQL:
                     return {"records": [[{"stringValue": self.actor_result}]]}
-                return {"records": self.records}
+                return {"records": projected_records(self.records,kwargs["sql"])}
 
         with patch.dict(os.environ, {"ACCOUNT_FOUNDATION_ENABLED": "true"}):
             db = AccountDataApi([row()])
@@ -104,7 +154,7 @@ class PageTest(unittest.TestCase):
                     return {"records": [[{"stringValue": "synthetic-owner"}]]}
                 if kwargs["sql"] == page.INSERT_FEEDBACK_ACCOUNT_SQL:
                     return {"numberOfRecordsUpdated": 1 if len(self.calls) == 2 else 0}
-                return {"records": [record]}
+                return {"records": projected_records([record],kwargs["sql"])}
 
         db = AccountFeedbackDb()
         with patch.dict(os.environ, {"ACCOUNT_FOUNDATION_ENABLED": "true",
@@ -188,7 +238,7 @@ class PageTest(unittest.TestCase):
             def execute_statement(self, **kwargs):
                 self.calls.append(kwargs)
                 params = {p["name"]: next(iter(p["value"].values())) for p in kwargs["parameters"]}
-                return {"records": records[params["offset"]:params["offset"] + params["limit"]]}
+                return {"records": projected_records(records[params["offset"]:params["offset"] + params["limit"]],kwargs["sql"])}
 
         db = PagedDataApi()
         seen, offset, page_sizes = [], 0, []
@@ -217,8 +267,8 @@ class PageTest(unittest.TestCase):
         huge_card = row()
         huge_card[2] = {"stringValue": "Ω" * page.MAX_BODY}
         oversized = page.read_page(event(limit="1"), FakeDataApi([huge_card]))
-        self.assertEqual(413, oversized["statusCode"])
-        self.assertEqual("VACANCY_CARD_TOO_LARGE", json.loads(oversized["body"])["code"])
+        self.assertEqual(200, oversized["statusCode"])
+        self.assertTrue(json.loads(oversized["body"])["items"][0]["summaryTruncated"])
         self.assertLessEqual(len(oversized["body"].encode()), page.MAX_BODY)
 
         metadata = row()
@@ -264,9 +314,10 @@ class PageTest(unittest.TestCase):
         db = FakeDataApi(records)
         first = json.loads(page.read_page(event(limit="3"), db)["body"])
         self.assertEqual(3, len(records))  # Exactly the requested rows; no SQL look-ahead row.
-        self.assertEqual(2, len(first["items"]))
-        self.assertEqual(2, first["nextOffset"])
-        self.assertEqual([1, 2], [item["vacancyId"] for item in first["items"]])
+        self.assertEqual(3, len(first["items"]))
+        self.assertIsNone(first["nextOffset"])
+        self.assertEqual([1, 2, 3], [item["vacancyId"] for item in first["items"]])
+        self.assertTrue(all(item["summaryTruncated"] for item in first["items"]))
         db.records = records[2:]
         last = json.loads(page.read_page(event(limit="3", offset="2"), db)["body"])
         self.assertEqual([3], [item["vacancyId"] for item in last["items"]])
@@ -274,17 +325,18 @@ class PageTest(unittest.TestCase):
 
     def test_shrunk_page_respects_max_offset(self):
         cells = []
-        for number in (1001, 1002):
+        for number in (1001, 1002, 1003):
             item = row(url=f"https://jobs.example.test/posting/{number}")
             item[1] = {"longValue": number}
             item[2] = {"stringValue": "T" * 32000}
             cells.append(item)
         db = FakeDataApi(cells)
         at_boundary = json.loads(page.read_page(event(limit="2", offset="999"), db)["body"])
-        self.assertEqual([1001], [item["vacancyId"] for item in at_boundary["items"]])
-        self.assertEqual(1000, at_boundary["nextOffset"])
+        self.assertEqual([1001,1002], [item["vacancyId"] for item in at_boundary["items"]])
+        self.assertIsNone(at_boundary["nextOffset"])
+        self.assertTrue(at_boundary["pageLimitReached"])
         beyond_boundary = json.loads(page.read_page(event(limit="2", offset="1000"), db)["body"])
-        self.assertEqual([1001], [item["vacancyId"] for item in beyond_boundary["items"]])
+        self.assertEqual([1001,1002], [item["vacancyId"] for item in beyond_boundary["items"]])
         self.assertIsNone(beyond_boundary["nextOffset"])
         self.assertTrue(beyond_boundary["pageLimitReached"])
 
@@ -434,7 +486,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(3, parameters["limit"]["longValue"])
         self.assertEqual(4, parameters["offset"]["longValue"])
         db.records = []
-        self.assertEqual({"profile": "alex-de", "source": "ALL", "status": "CANDIDATES",
+        self.assertEqual({"profile": "alex-de", "source": "ALL", "status": "ALL", "cohort":"CURRENT", "offset":0,
                           "total": 0, "items": [], "nextOffset": None, "enrichment": {}},
                          json.loads(page.read_page(event(), db)["body"]))
         for bad in ("0", "21", "-1", "1e2"):
@@ -543,10 +595,11 @@ class PageTest(unittest.TestCase):
         self.assertEqual(["ROLE_PREFERRED"], result["items"][0]["reasons"])
         self.assertEqual(["WORK_ELIGIBILITY_UNCONFIRMED", "SALARY_UNKNOWN"],
                          result["items"][0]["unknowns"])
-        self.assertEqual(1, len(result["items"]))
+        self.assertEqual(2, len(result["items"]))
+        self.assertIsNone(result["items"][1]["url"])
         parameters = {p["name"]: p["value"] for p in db.calls[0]["parameters"]}
         self.assertEqual({"stringValue": "ALL"}, parameters["source"])
-        self.assertEqual({"stringValue": "CANDIDATES"}, parameters["status"])
+        self.assertEqual({"stringValue": "ALL"}, parameters["status"])
 
     def test_explicit_country_restriction_keeps_provenance_instead_of_missing_evidence_label(self):
         item = {"evaluationState": "CURRENT", "countryEligibility": "UNKNOWN", "decision": "NEEDS_REVIEW",
@@ -751,7 +804,7 @@ class PageTest(unittest.TestCase):
                 self.calls.append(kwargs)
                 if len(self.calls) % 2:
                     return {"numberOfRecordsUpdated": 1 if len(self.calls) == 1 else 0}
-                return {"records": [record]}
+                return {"records": projected_records([record],kwargs["sql"])}
         db = FeedbackDb()
         with patch.dict(os.environ, {"DB_FEEDBACK_SECRET_ARN": "writer-secret-test"}):
             first = page.write_feedback(request, db)

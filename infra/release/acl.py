@@ -29,6 +29,7 @@ def contracts():
     for role in (reader.ROLE,writer.ROLE,'job_agent_app'):
         for f in reason:function(role,f)
     function(reader.ROLE,'public.source_facts_projection(jsonb,boolean)')
+    function(reader.ROLE,'public.website_vacancy_cohort(bigint)')
     for table,names in reader.TABLE_COLUMNS.items():columns(reader.ROLE,table,names,'SELECT')
     columns(reader.ROLE,'review_feedback',writer.READ_COLUMNS,'SELECT')
     for table,names in writer.WRITER_SELECT.items():columns(writer.ROLE,table,names,'SELECT')

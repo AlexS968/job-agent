@@ -36,7 +36,8 @@ const card=title=>({vacancyId:1,title,source:'HIMALAYAS',url:'https://example.te
   explanation:{decisionLabel:'No current assessment',assessment:'Assessment unavailable.',
     relevance:'Stored role evidence.',questions:[],exclusions:[],nextAction:'Inspect the posting.'}});
 
-async function page() {
+async function page({realReads=false}={}) {
+  const events=new Map();
   const nodes=new Map();
   const node=key=>{ if(!nodes.has(key)) nodes.set(key,new Element()); return nodes.get(key); };
   const storage=new Storage();
@@ -52,18 +53,26 @@ async function page() {
       return transport.writeReply?transport.writeReply(options):reply({},503);
     }
     if(url.startsWith('/vacancies')) {
-      if(transport.vacancyReply) return transport.vacancyReply();
+      if(transport.vacancyReply) return transport.vacancyReply(url,options);
       return reply({profile:'alex-de',items:[card('Visible '+transport.session.subject)],total:1,nextOffset:null});
     }
     // Ancillary diagnostic data is irrelevant to these authority tests.
     return reply({},503);
   };
   const context=vm.createContext({document:{querySelector:node,querySelectorAll:()=>[],createElement:tag=>new Element(tag)},
-    URL,URLSearchParams,AbortController,setTimeout,clearTimeout,queueMicrotask,
+    URL,URLSearchParams,Response,AbortController,setTimeout,clearTimeout,queueMicrotask,
     sessionStorage:storage,crypto:{randomUUID},fetch,location:{href:'https://page.example.test/',hash:''},
-    history:{replaceState(){}},window:{addEventListener(){}},
+    history:{replaceState(){}},window:{addEventListener:(name,handler)=>events.set(name,handler)},
     createReadRecovery:()=>({cancel(){},read:(url,options)=>fetch(url,options)})});
   const run=source=>vm.runInContext(source,context);
+  if(realReads) {
+    context.recoveryFetch=async(url,options)=>{
+      const response=await fetch(url,options);
+      return new Response(JSON.stringify(await response.json()),{status:response.status});
+    };
+    run(fs.readFileSync(path.join(__dirname,'../lambda/read-recovery.js'),'utf8'));
+    run('const realRecovery=createReadRecovery; createReadRecovery=options=>realRecovery({...options,fetcher:recoveryFetch});');
+  }
   run(fs.readFileSync(path.join(__dirname,'../lambda/browser-session.js'),'utf8'));
   // Preserve the real client/state machine; remove only wall-clock polling waits.
   run('const realSessionClient=createBrowserSession; createBrowserSession=options=>realSessionClient({...options,delay:async()=>{}});');
@@ -71,7 +80,7 @@ async function page() {
   run('for (const control of Object.values(vacancyControls)) document.querySelector("#"+control.id).value=control.initial;');
   await settle();
   assert.match(node('#items').textContent,/Visible owner-a/);
-  return {context,run,node,storage,transport};
+  return {context,run,node,storage,transport,events};
 }
 function retain(p) {
   p.run('retainPendingDecision(feedbackOwner,{requestId:"00000000-0000-4000-8000-000000000001",profile:"alex-de",vacancyId:1,context:{version:"review-v1",hash:"'+'a'.repeat(64)+'"},decision:"INTERESTED",reason:null})');
@@ -212,4 +221,74 @@ test('a terminal-looking reply followed by unavailable authority is not claimed 
   assert.equal(p.run('feedbackOwner'),namespace('owner-a'));
   assert.match(p.node('#quality-state').textContent,/temporarily unavailable/);
   assert.equal(p.node('#signin').hidden,true);
+});
+
+
+test('same-authority focus preserves the actual draft, reasons and open Details',async()=>{
+  const p=await page();
+  const original=p.node('#items').children[0];
+  const details=original.children.find(n=>n.tag==='details' && n.children[0].textContent==='Details');
+  const decide=original.children.find(n=>n.tag==='details' && n.children[0].textContent==='Decide');
+  const form=decide.children[1], choice=form.children.find(n=>n.tag==='label').children[0];
+  choice.value='NEED_MORE_INFO';choice.listeners.change();decide.open=true;
+  const checks=form.children.find(n=>n.tag==='fieldset').children.filter(n=>n.tag==='label').map(n=>n.children[0]);
+  checks[1].checked=true;checks[2].checked=true;
+  details.open=true;await details.listeners.toggle();
+  p.transport.vacancyReply=()=>{throw Error('Focus must not reload the list');};
+  await p.events.get('focus')();await settle();
+  assert.equal(p.node('#items').children[0],original);
+  assert.equal(choice.value,'NEED_MORE_INFO');
+  assert.deepEqual(checks.filter(n=>n.checked).map(n=>n.value),['SALARY_UNKNOWN','REMOTE_POLICY_UNKNOWN']);
+  assert.equal(details.open,true);assert.equal(decide.open,true);
+  assert.equal(p.storage.length,0);assert.equal(p.transport.posts.length,0);
+});
+
+test('same-authority focus preserves an opened saved-request recovery card',async()=>{
+  const p=await page();retain(p);p.run('renderPendingDecisions()');
+  await p.node('#pending-decision-controls').children[0].listeners.click();
+  const recovery=p.node('#pending-decision-card').children[0];assert.ok(recovery);
+  p.transport.vacancyReply=()=>{throw Error('Focus must not reload recovery');};
+  await p.events.get('focus')();await settle();
+  assert.equal(p.node('#pending-decision-card').children[0],recovery);
+  assert.equal(p.storage.length,1);assert.equal(p.transport.posts.length,0);
+});
+
+test('focus still clears private views on ended or replaced authority',async t=>{
+  for(const kind of ['ended','other-owner','same-owner-replacement']) await t.test(kind,async()=>{
+    const p=await page();retain(p);p.run('renderPendingDecisions()');
+    await p.node('#pending-decision-controls').children[0].listeners.click();
+    const old=p.node('#items').children[0], oldRecovery=p.node('#pending-decision-card').children[0];
+    const oldEpoch=p.run('sessionEpoch');
+    p.transport.session=kind==='ended'?{state:'ENDED'}:
+      metadata(kind==='other-owner'?'owner-b':'owner-a','replacement-session');
+    await p.events.get('focus')();await settle();
+    assert.notEqual(p.node('#items').children[0],old);
+    assert.notEqual(p.node('#pending-decision-card').children[0],oldRecovery);
+    assert.equal(p.storage.length,1);assert.equal(p.transport.posts.length,0);
+    if(kind==='ended') {assert.equal(p.run('sessionEpoch'),undefined);assert.equal(p.node('#items').children.length,0);}
+    else {assert.notEqual(p.run('sessionEpoch'),oldEpoch);assert.match(p.node('#items').textContent,kind==='other-owner'?/Visible owner-b/:/Visible owner-a/);}
+  });
+});
+
+test('real app Details reads complete independently of another card and pending Next',async()=>{
+  const p=await page({realReads:true});
+  const first=card('First card'),second={...card('Second card'),vacancyId:2};
+  first.detailsAvailable=true;second.detailsAvailable=true;
+  p.context.testCards=[first,second];
+  p.run('items.replaceChildren(...testCards.map(item=>renderVacancy(item,"alex-de"))); nextOffset=2;');
+  const disclosures=p.node('#items').children.map(c=>c.children.find(n=>n.tag==='details' && n.children[0].textContent==='Details'));
+  let releaseNext;const calls=[];
+  p.transport.vacancyReply=(url)=>{
+    calls.push(url);const query=new URL(url,'https://example.test').searchParams;
+    if(!query.has('vacancyId'))return new Promise(resolve=>{releaseNext=()=>resolve(reply({profile:'alex-de',items:[{...card('Next page'),vacancyId:3}],total:3,nextOffset:null}));});
+    const id=Number(query.get('vacancyId'));
+    return reply({profile:'alex-de',items:[{...(id===1?first:second),descriptionExcerpt:'Stored details '+id}],nextOffset:null});
+  };
+  const next=p.node('#more').listeners.click();await settle();assert.equal(typeof releaseNext,'function');
+  const reads=disclosures.map(d=>{d.open=true;return d.listeners.toggle();});
+  await settle();releaseNext();await Promise.all([next,...reads]);await settle();
+  assert.match(p.node('#items').textContent,/Next page/);
+  assert.doesNotMatch(p.node('#state').textContent,/could not be loaded|Loading/);
+  for(let i=0;i<2;i++)assert.match(disclosures[i].textContent,new RegExp('Stored details '+(i+1)));
+  assert.equal(calls.length,3);assert.equal(p.transport.posts.length,0);
 });

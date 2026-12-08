@@ -1718,6 +1718,10 @@ ROLLBACK;
         for key,value in {'legacy_owner':"''",'owner':"'c1-owner'",'profile':"'alex-de'",'source':"'ALL'",
                           'status':"'ALL'",'limit':'20','offset':'0'}.items():
             query=query.replace(':'+key,value)
+        lookup = page.VACANCY_LOOKUP_SQL
+        for key,value in {'legacy_owner':"''",'owner':"'c1-owner'",'profile':"'alex-de'",'source':"'ALL'",
+                          'status':"'ALL'",'limit':'1','offset':'0','vacancy_id':'88020'}.items():
+            lookup=lookup.replace(':'+key,value)
         fixture = self.c1_sent_menu(isolate_vacancies=True)+self.c1_vacancies()+"""
 INSERT INTO public.vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
  OVERRIDING SYSTEM VALUE SELECT id,88001,'himalayas',id::text,'Java Engineer 技術 '||id,'Germany',repeat('a',64)
@@ -1734,7 +1738,7 @@ INSERT INTO public.source_item_facts(source_item_id,facts) SELECT id,/*facts*/ F
 DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN CREATE ROLE job_agent_page_reader; END IF; END $$;
 """.replace('/*facts*/',literal)
         grants=';'.join(reader.GRANTS)+';GRANT SELECT ('+','.join(feedback.READ_COLUMNS)+') ON public.review_feedback TO job_agent_page_reader;'
-        rows=self.sql(fixture+grants+"SET LOCAL ROLE job_agent_page_reader; SELECT row_to_json(projected)::text FROM ("+query+") projected; RESET ROLE;"+"""
+        rows=self.sql(fixture+grants+"SET LOCAL ROLE job_agent_page_reader; SELECT row_to_json(projected)::text FROM ("+query+") projected; SELECT row_to_json(projected)::text FROM ("+lookup+") projected; RESET ROLE;"+"""
 UPDATE public.telegram_browse_navigation SET view='CARD',vacancy_id=88020,expanded=false,
  context_hash=(public.telegram_review_card('alex-de','c1-owner',88020,NULL,88020,'ALL')->>'contextHash');
 SELECT public.telegram_review_screen(account_id,public.telegram_review_card('alex-de','c1-owner',88020,NULL,88020,'ALL'))::text FROM public.telegram_browse_navigation;
@@ -1742,15 +1746,18 @@ UPDATE public.telegram_browse_navigation SET expanded=true;
 SELECT public.telegram_review_screen(account_id,public.telegram_review_card('alex-de','c1-owner',88020,NULL,88020,'ALL'))::text FROM public.telegram_browse_navigation;
 ROLLBACK;
 """)
-        self.assertEqual(22,len(rows))
+        self.assertEqual(23,len(rows))
         cells=[]
-        for line in rows[:20]:
+        for line in rows[:21]:
             values=json.loads(line,object_pairs_hook=lambda pairs:[value for _,value in pairs])
             cells.append([{'isNull':True} if value is None else {'booleanValue':value} if isinstance(value,bool)
                           else {'longValue':value} if isinstance(value,int) else {'stringValue':value} for value in values])
         request=test_handler.event();request['queryStringParameters']['status']='ALL'
         with patch.dict(os.environ,{'DB_CLUSTER_ARN':'synthetic','DB_READER_SECRET_ARN':'synthetic','ACCOUNT_FOUNDATION_ENABLED':'false','COGNITO_ISSUER':'https://synthetic-issuer.test'}):
-            response=page.read_page(request,test_handler.FakeDataApi(cells))
+            response=page.read_page(request,test_handler.FakeDataApi(cells[:20]))
+            exact_request=test_handler.event()
+            exact_request['queryStringParameters'].update({'status':'ALL','vacancyId':'88020'})
+            exact_response=page.read_page(exact_request,test_handler.FakeDataApi(cells[20:]))
         self.assertEqual(200,response['statusCode'])
         body=json.loads(response['body'])
         print('FACTS_PAGE_BYTES',len(response['body'].encode('utf-8')))
@@ -1766,11 +1773,26 @@ ROLLBACK;
             self.assertNotIn('salaryEvidence',compact)
             self.assertNotIn('skillCandidates',compact)
             self.assertNotIn('unparsedRequirements',compact)
-            self.assertIn('skillGroups',compact)
+            self.assertNotIn('skillGroups',compact)
+            self.assertTrue(item['detailsAvailable'])
             self.assertLessEqual(len(json.dumps(compact,ensure_ascii=False).encode()),1800)
+        # The website list is intentionally smaller than Telegram's compact facts.
+        # Its exact lookup must still expose the complete evidence under reader ACLs.
+        self.assertEqual(200,exact_response['statusCode'])
+        exact_body=json.loads(exact_response['body'])
+        self.assertLessEqual(len(exact_response['body'].encode('utf-8')),page.MAX_BODY)
+        self.assertEqual(1,len(exact_body['items']))
+        exact=exact_body['items'][0]
+        self.assertEqual(88020,exact['vacancyId'])
+        for key in ('skills','skillGroups','conditions','description','skillCandidates','unparsedRequirements'):
+            self.assertIn(key,exact['sourceFacts'])
+        self.assertEqual(16,len(exact['sourceFacts']['skillCandidates']))
+        self.assertTrue(exact['sourceFacts']['skillCandidatesTruncated'])
+        self.assertIn('alle paar Wochen',json.dumps(exact['sourceFacts']))
         compact,details=map(json.loads,rows[-2:])
         self.assertEqual('CARD',compact['view']);self.assertEqual('CARD',details['view'])
         self.assertNotIn('skills',compact['card']['sourceFacts'])
+        self.assertIn('skillGroups',compact['card']['sourceFacts'])
         self.assertIn('skills',details['card']['sourceFacts'])
         self.assertEqual(16,len(details['card']['sourceFacts']['skillCandidates']))
         self.assertTrue(details['card']['sourceFacts']['skillCandidatesTruncated'])
@@ -1783,8 +1805,19 @@ ROLLBACK;
                 screen['locale']=locale
                 rendered=ui.render_screen(screen,None)
                 self.assertLessEqual(ui.units(__import__('html').unescape(re.sub('<[^>]*>','',rendered['text']))),3500)
-        # Compact projection remains idempotent when review_screen projects a card again.
-        self.assertEqual(body['items'][0]['sourceFacts'],compact['card']['sourceFacts'])
+        # Website headline facts agree with Telegram without requiring identical
+        # list projections. Compare the shared detailed facts explicitly: Telegram
+        # reprojects its transport payload, while website Details projects raw facts.
+        self.assertEqual(body['items'][0]['sourceFacts'],{key:value for key,value in
+            compact['card']['sourceFacts'].items() if key in body['items'][0]['sourceFacts']})
+        self.assertIn('salaryEvidence',exact['sourceFacts'])
+        self.assertTrue(exact['sourceFacts']['salaryEvidence'].startswith('Evidence '))
+        self.assertLessEqual(len(exact['sourceFacts']['salaryEvidence'].encode('utf-8')),320)
+        for key in ('salary','skills','skillGroups','conditions','description','skillCandidates',
+                    'unparsedRequirements','skillCandidatesTruncated','unparsedRequirementsTruncated'):
+            with self.subTest(shared_detail=key):
+                self.assertEqual(exact['sourceFacts'][key],details['card']['sourceFacts'][key])
+        self.assertEqual(exact['reviewContext']['hash'],details['card']['contextHash'])
 
 
         # The same public examples pass Java extraction, real SQL transport projection,
@@ -1884,6 +1917,82 @@ INSERT INTO public.vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fin
  SELECT id,id,repeat('a',64),'https://example.test/'||CASE id WHEN 88001 THEN '1' ELSE '2' END
  FROM public.vacancies WHERE id IN (88001,88002);
 """
+
+    def website_query(self, cohort, owner="synthetic-owner", legacy="synthetic-owner", profile="alex-de"):
+        query, parameters=page.filtered_vacancy_sql(page.BROWSE_DEFAULTS,cohort)
+        bindings={"cohort":cohort,"profile":profile,"source":"ALL","status":"ALL","owner":owner,"legacy_owner":legacy,"limit":21,"offset":0}
+        for key in sorted(bindings,key=len,reverse=True):
+            v=bindings[key];query=query.replace(":"+key,str(v) if isinstance(v,int) else "'"+v.replace("'","''")+"'")
+        return query
+
+    def website_grants(self):
+        return """
+DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN
+ CREATE ROLE job_agent_page_reader; END IF; END $$;
+"""+";".join(reader.GRANTS)+";GRANT SELECT ("+",".join(feedback.READ_COLUMNS)+") ON public.review_feedback TO job_agent_page_reader;"
+
+    def test_website_archive_cohort_and_reader(self):
+        current=self.website_query("CURRENT");historical=self.website_query("HISTORICAL")
+        rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+"""
+UPDATE public.source_items SET created_at=(SELECT started_at-interval '1 second' FROM telegram_intake_boundary) WHERE id=88001;
+-- Refetching the old listing later does not change its first observation.
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,
+ raw_payload,input_version,normalization_version,input_digest,content_digest)
+OVERRIDING SYSTEM VALUE VALUES(88003,'himalayas','refetched-old','himalayas','c1-1','https://example.test/1',now(),'{}','himalayas-search-v1','v1',repeat('b',64),repeat('a',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(88001,88003);
+"""+"""
+UPDATE vacancy_evaluation_inputs SET expires_at=now()-interval '1 day' WHERE vacancy_id=88002;
+UPDATE source_items SET raw_payload=raw_payload||'{"pubDate":"2000-01-01T00:00:00Z"}' WHERE id=88002;
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+OVERRIDING SYSTEM VALUE VALUES (88004,88001,'greenhouse:website','web-4','Unassessed board role','Berlin',repeat('a',64)),
+ (88005,88001,'linkedin','12345678','Unassessed alert role','Vienna',repeat('a',64));
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,
+ raw_payload,input_version,normalization_version,input_digest,content_digest)
+OVERRIDING SYSTEM VALUE VALUES(88004,'greenhouse:website','web-4','greenhouse:website','web-4','https://example.test/4',now(),'{}','greenhouse-board-v1','v1',repeat('a',64),repeat('a',64)),
+ (88005,'linkedin:gmail','web-5','linkedin','12345678','https://www.linkedin.com/jobs/view/12345678/',now(),'{}','linkedin-alert-v1','v1',repeat('a',64),repeat('a',64));
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(88004,88004),(88005,88005);
+"""+self.website_grants()+"SET LOCAL ROLE job_agent_page_reader;"+
+          "SELECT public.website_vacancy_cohort(88001),public.website_vacancy_cohort(88002);"+
+          "SELECT array_agg(vacancy_id ORDER BY vacancy_id) FROM ("+current+") q WHERE vacancy_id IS NOT NULL;"+
+          "SELECT array_agg(vacancy_id ORDER BY vacancy_id) FROM ("+historical+") q WHERE vacancy_id IS NOT NULL;"+
+          "SELECT has_table_privilege(current_user,'public.telegram_intake_boundary','SELECT'),has_table_privilege(current_user,'public.agent_accounts','SELECT'),has_function_privilege('public','public.website_vacancy_cohort(bigint)','EXECUTE');ROLLBACK;")
+        self.assertEqual(['HISTORICAL|CURRENT','{88002,88004,88005}','{88001}','f|f|f'],rows)
+        rows=self.sql("BEGIN;TRUNCATE telegram_intake_boundary;"+self.website_grants()+
+          "SET LOCAL ROLE job_agent_page_reader;SELECT public.website_vacancy_cohort(NULL),public.website_vacancy_cohort(88001);ROLLBACK;")
+        self.assertEqual(['UNAVAILABLE|UNAVAILABLE'],rows)
+
+        rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+"""
+UPDATE source_items SET created_at=(SELECT started_at FROM telegram_intake_boundary) WHERE id=88001;
+SELECT public.website_vacancy_cohort(88001),public.website_vacancy_cohort(88002);ROLLBACK;
+""")
+        self.assertEqual(['HISTORICAL|CURRENT'],rows)
+
+    def test_website_archive_decisions_and_namespaces(self):
+        decisions=self.website_query("DECISIONS");denied=self.website_query("DECISIONS",legacy="")
+        other=self.website_query("DECISIONS",owner="another-owner",legacy="")
+        at=self.website_query("DECISIONS",profile="alex-at",legacy="")
+        inserts="""
+UPDATE source_items SET created_at=(SELECT started_at-interval '1 second' FROM telegram_intake_boundary) WHERE id IN (88001,88002);
+INSERT INTO review_feedback(request_id,vacancy_id,evaluation_id,profile_id,profile_version,vacancy_revision,owner_decision)
+SELECT gen_random_uuid(),88002,e.id,'alex-de',e.profile_version,e.vacancy_revision,'INTERESTED'
+ FROM vacancy_evaluations e WHERE vacancy_id=88002 AND profile_id='alex-de';
+"""
+        ctx=page.review_context_sql("88001").replace(":profile","'alex-de'")
+        save=page.INSERT_FEEDBACK_SET_SQL
+        values={"request":str(uuid.uuid4()),"profile":"alex-de","vacancy":88001,"decision":"NEED_MORE_INFO",
+                "reason":"SALARY_UNKNOWN","selected_reasons":'["SALARY_UNKNOWN","OTHER"]',"owner":"synthetic-owner"}
+        save=save.replace(":context_hash","(SELECT context_hash FROM ("+ctx+") current_context)")
+        for key in sorted(values,key=len,reverse=True):
+            value=values[key];save=save.replace(":"+key,str(value) if isinstance(value,int) else "'"+value.replace("'","''")+"'")
+        rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+inserts+save+";"+self.website_grants()+
+            "SET LOCAL ROLE job_agent_page_reader;"+
+            "SELECT array_agg(vacancy_id ORDER BY vacancy_id) FROM ("+decisions+") q WHERE vacancy_id IS NOT NULL;"+
+            "SELECT owner_reasons::jsonb FROM ("+decisions+") q WHERE vacancy_id=88001;"+
+            "SELECT array_agg(vacancy_id ORDER BY vacancy_id) FROM ("+denied+") q WHERE vacancy_id IS NOT NULL;"+
+            "SELECT count(vacancy_id) FROM ("+other+") q;"+
+            "SELECT count(vacancy_id) FROM ("+at+") q;"+
+            "SELECT count(vacancy_id) FROM ("+self.website_query("CURRENT")+") q;ROLLBACK;")
+        self.assertEqual(['{88001,88002}','["SALARY_UNKNOWN", "OTHER"]','{88001}','0','0','0'],rows)
 
     def test_telegram_c1_navigation_and_context(self):
         # Isolate all four scenarios, including EMPTY, inside their own rollback transaction.
@@ -3818,6 +3927,7 @@ CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         self.sql("ALTER TABLE public.review_feedback OWNER TO job_agent_migrator;")
         # Match V41 executed by the migrator, including the projection's private helper.
         self.sql("ALTER FUNCTION public.source_fact_text(text,integer) OWNER TO job_agent_migrator;")
+        self.sql("ALTER TABLE public.telegram_intake_boundary OWNER TO job_agent_migrator; ALTER FUNCTION public.website_vacancy_cohort(bigint) OWNER TO job_agent_migrator; ALTER FUNCTION public.telegram_new_arrival(bigint) OWNER TO job_agent_migrator;")
         self.sql("ALTER FUNCTION public.review_reason_set(text,jsonb) OWNER TO job_agent_migrator; ALTER FUNCTION public.review_reasons_valid(text,text,jsonb) OWNER TO job_agent_migrator;")
         self.sql("ALTER FUNCTION public.source_facts_projection(jsonb,boolean) OWNER TO job_agent_migrator;")
         for grant in reader.GRANTS[:2]:
