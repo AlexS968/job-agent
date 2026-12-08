@@ -155,3 +155,74 @@ class ContractTest(unittest.TestCase):
         self.assertGreater(len(parts),1)
         self.assertTrue(all(len(encoded(part))<=6144 for part in parts))
         self.assertEqual(policy['Statement'],[s for part in parts for s in part['Statement']])
+
+
+class TerraformRefreshReadTest(unittest.TestCase):
+    def setUp(self):
+        def resource(kind, name, arn):
+            return {'mode': 'managed', 'type': kind, 'name': name,
+                    'instances': [{'attributes': {'arn': arn}}]}
+        self.targets = {
+            'ec2:DescribeVpcAttribute': f'arn:aws:ec2:{REGION}:{ACCOUNT}:vpc/vpc-0123456789abcdef0',
+            'rds:DescribeDBClusterParameterGroups': f'arn:aws:rds:{REGION}:{ACCOUNT}:cluster-pg:job-agent-p5a-pg17',
+            'dynamodb:DescribeContinuousBackups': f'arn:aws:dynamodb:{REGION}:{ACCOUNT}:table/job-agent-p5a-page-sessions',
+            'events:DescribeRule': f'arn:aws:events:{REGION}:{ACCOUNT}:rule/job-agent-p5a-batch-task-failed',
+        }
+        kinds = ('aws_vpc', 'aws_rds_cluster_parameter_group', 'aws_dynamodb_table', 'aws_cloudwatch_event_rule')
+        self.state = {'resources': [resource(kind, 'fixture', arn)
+                       for kind, arn in zip(kinds, self.targets.values())]}
+
+    def test_exact_six_read_actions_and_resource_scopes(self):
+        from infra.release.bootstrap import terraform_refresh_reads
+        rules = terraform_refresh_reads(self.state)
+        actions = {a for rule in rules for a in rule['Action']}
+        self.assertEqual(set(self.targets) | {'rds:DescribeOrderableDBInstanceOptions',
+                                            'logs:DescribeResourcePolicies'}, actions)
+        self.assertEqual(5, len(rules))
+        for rule in rules:
+            self.assertEqual('Allow', rule['Effect'])
+            self.assertEqual({'StringEquals': {'aws:RequestedRegion': REGION}}, rule['Condition'])
+            for action in rule['Action']:
+                self.assertEqual([self.targets[action]] if action in self.targets else ['*'], rule['Resource'])
+
+    def test_both_release_roles_receive_the_same_read_delta(self):
+        from infra.release.bootstrap import terraform_refresh_reads
+        from unittest.mock import patch
+        state = json.loads(json.dumps(self.state))
+        state['resources'].append({'mode': 'managed', 'type': 'aws_iam_role', 'name': 'execution',
+            'instances': [{'attributes': {'arn': f'arn:aws:iam::{ACCOUNT}:role/job-agent-p5a-execution'}}]})
+        config = {'bucket': 'private', 'backend': {'bucket': 'backend', 'key': 'state'},
+                  'mapping': 'uuid', 'schedules': [], 'ecs_cluster': 'cluster', 'cluster': 'aurora',
+                  'api_id': 'api', 'cognito_pool_arn': 'pool', 'migrator_secret': 'secret'}
+        expected = terraform_refresh_reads(state)
+        actual = policies(config, state)
+        with patch('infra.release.bootstrap.terraform_refresh_reads', return_value=[]):
+            previous = policies(config, state)
+        for role in ('prepare', 'deploy'):
+            delta = [rule for rule in actual[role]['Statement'] if rule not in previous[role]['Statement']]
+            self.assertEqual(expected, delta)
+            self.assertTrue(all(rule in actual[role]['Statement'] for rule in previous[role]['Statement']))
+
+    def test_unrelated_or_wildcard_resource_is_rejected(self):
+        from infra.release.bootstrap import terraform_refresh_reads
+        for index in range(4):
+            original = self.state['resources'][index]['instances'][0]['attributes']['arn']
+            for replacement in (original.replace(ACCOUNT, '000000000000'),
+                                original.replace(REGION, 'eu-west-1'), original + '*', ''):
+                with self.subTest(index=index, arn=replacement):
+                    state = json.loads(json.dumps(self.state))
+                    state['resources'][index]['instances'][0]['attributes']['arn'] = replacement
+                    with self.assertRaisesRegex(ReleaseError, 'TERRAFORM_REFRESH_RESOURCE_SCOPE'):
+                        terraform_refresh_reads(state)
+
+    def test_absent_resources_do_not_gain_wildcard_fallback(self):
+        from infra.release.bootstrap import terraform_refresh_reads
+        rules = terraform_refresh_reads({'resources': []})
+        self.assertEqual(1, len(rules))
+        self.assertEqual(['rds:DescribeOrderableDBInstanceOptions', 'logs:DescribeResourcePolicies'], rules[0]['Action'])
+
+    def test_data_sources_are_not_used_as_managed_resource_authority(self):
+        from infra.release.bootstrap import terraform_refresh_reads
+        for resource in self.state['resources']:
+            resource['mode'] = 'data'
+        self.assertEqual(terraform_refresh_reads({'resources': []}), terraform_refresh_reads(self.state))

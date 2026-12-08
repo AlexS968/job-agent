@@ -22,6 +22,38 @@ def statement(actions, resources, condition=None, effect='Allow'):
     return value
 
 
+
+def terraform_refresh_reads(state):
+    """Six missing Terraform refresh reads; no runtime or authority mutations.
+
+    AWS does not support resource-level scope for the two regional list APIs.
+    Other reads use exact existing resource ARNs from reviewed Terraform state.
+    """
+    region = {'StringEquals': {'aws:RequestedRegion': REGION}}
+    result = [statement(['rds:DescribeOrderableDBInstanceOptions',
+                         'logs:DescribeResourcePolicies'], ['*'], region)]
+    scopes = (
+        ('aws_vpc', 'ec2:DescribeVpcAttribute',
+         rf'arn:aws:ec2:{REGION}:{ACCOUNT}:vpc/vpc-[0-9a-f]+'),
+        ('aws_rds_cluster_parameter_group', 'rds:DescribeDBClusterParameterGroups',
+         rf'arn:aws:rds:{REGION}:{ACCOUNT}:cluster-pg:job-agent-p5a-[A-Za-z0-9-]+'),
+        ('aws_dynamodb_table', 'dynamodb:DescribeContinuousBackups',
+         rf'arn:aws:dynamodb:{REGION}:{ACCOUNT}:table/job-agent-p5a-[A-Za-z0-9_.-]+'),
+        ('aws_cloudwatch_event_rule', 'events:DescribeRule',
+         rf'arn:aws:events:{REGION}:{ACCOUNT}:rule/job-agent-p5a-[A-Za-z0-9_.-]+'),
+    )
+    for kind, action, pattern in scopes:
+        targets = sorted({i['attributes'].get('arn', '')
+                          for resource in state['resources']
+                          if resource.get('mode') == 'managed' and resource['type'] == kind
+                          for i in resource['instances']})
+        require(all(re.fullmatch(pattern, arn) for arn in targets),
+                'TERRAFORM_REFRESH_RESOURCE_SCOPE')
+        if targets:
+            result.append(statement([action], targets, region))
+    return result
+
+
 def policies(config, state):
     """Existing resource scope is derived from reviewed Terraform state, never '*'."""
     resources={}
@@ -72,6 +104,7 @@ def policies(config, state):
             rule['Resource']=groups+[g+':*' for g in groups]
     common.append(statement(['scheduler:ListTagsForResource'],[f'arn:aws:scheduler:{REGION}:{ACCOUNT}:schedule/default/{n}' for n in config['schedules']]))
     common.append(statement(['cognito-idp:ListTagsForResource'],[config['cognito_pool_arn']]))
+    common.extend(terraform_refresh_reads(state))
     task_families=sorted({v['arn_without_revision']+':*' for (kind,name),v in resources.items() if kind=='aws_ecs_task_definition'})
     ecs_roles=sorted({v[k] for (kind,name),v in resources.items() if kind=='aws_ecs_task_definition' for k in ('execution_role_arn','task_role_arn') if v.get(k)})
     scheduler_roles=[v['arn'] for (kind,name),v in resources.items() if kind=='aws_iam_role' and name in ('batch_scheduler','gmail_scheduler')]
