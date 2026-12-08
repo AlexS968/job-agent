@@ -729,3 +729,96 @@ its intent is deliberately retained; the controller does not infer that it cause
 the exit. Runner loss between durable intent and the API call is also ambiguous and
 remains conservative. This does not provide an atomic check-and-stop or exactly-once
 external operation. No IAM/setup change is needed for C4-1.
+
+
+### OCI image identity and publication-only recovery
+
+CI Docker image IDs can identify an OCI index/manifest (containerd store) or an
+image config (classic store). `published_image` verifies the exact immutable tag's
+registry manifest bytes and SHA256, then resolves exactly one Linux/amd64 image
+when the tag points to an OCI index or Docker manifest list. Unknown/unknown
+attestation descriptors are not runtime images. Missing or ambiguous platforms,
+missing child manifests, digest mismatch and genuine ID conflict fail closed.
+No attestation descriptor is treated as the application image.
+
+The returned deployment digest is the Linux/amd64 image-manifest digest, so ECS
+RunTask/task imageDigest verification uses the same identity. The registry/index
+digest, config digest and original CI image ID remain in the publication journal
+result. Ordinary single-image manifests remain supported. An already published
+matching tag is reused without Docker load, build, tag or push.
+
+The first release exposed the previously unhandled OCI-index case:
+`161fd33aa13951340a52b98f3059237ef2c11e59`, original successful main CI run
+`48128705600`, failed release workflow run `48131493701`. Read-only evidence showed
+only `publish:intent` in phase `preparing`; no pause, migration or apply operation.
+The candidate ID equals the registry index digest; this was a false conflict.
+
+The original workflow resumes by checking out its original candidate/controller.
+It cannot load a later fix automatically. The committed owner-operated command
+`python -m infra.release.recover_publication` is therefore a narrow bridge:
+
+1. Merge/review this correction and require successful main CI for that exact
+   controller commit. Update the local checkout to that commit, with clean
+   `infra/release` files. Obtain owner authorization for the exact recovery command
+   before any production journal write. No activation or recovery is performed by
+   merely preparing or reviewing this patch.
+2. Use existing protected operator credentials and GH_TOKEN. Supply the original
+   `--revision` / `--ci-run`, plus the reviewed `--controller-revision` and its
+   `--controller-ci-run`. The command validates both exact-main CI identities,
+   local committed recovery code and original-to-controller ancestry before AWS.
+3. The command accepts only the existing owned lock, phase `preparing` and the sole
+   `publish` operation. The original publishing runner must be completed. It binds
+   the stored candidate to its revision/CI, reads and verifies the existing ECR
+   graph and conditionally records `publish:done` using the journal ETag. It records
+   recovery-controller and candidate hashes. Missing/changed evidence stops it.
+4. It does not publish, delete a tag, release the lock, prepare a plan, pause,
+   migrate or deploy. A lost checkpoint response is reconciled from the persisted
+   result; it is not blindly rewritten.
+5. After successful publication reconciliation, resume **prepare for the original
+   release and original CI run** through workflow_dispatch. Its unchanged
+   operation() path reuses the recorded platform digest, and its normal artifact,
+   migration-intent, saved-plan and production-approval checks still apply.
+
+A newer automatic release can stop at UNRESOLVED_PRIOR_RELEASE while this original
+release owns the lock. Do not retry publication, delete the immutable tag or
+hand-edit the lock/journal to get past it. Resolve the original release first.
+The recovery tool uses existing S3/ECR/GitHub reads and one conditional journal
+update; it adds no IAM permissions or setup-file changes. No schema change,
+application-image rebuild or image push is needed for publication reconciliation.
+Mandatory CI on the fix may still build candidate artifacts under normal rules.
+Live execution of this new recovery command remains separately unverified until
+owner-authorized use; synthetic tests do not establish live IAM or ECS behaviour.
+
+
+#### Recovery command environment and checkout guard (B1)
+
+Run from the reviewed committed repository root in the existing Python 3.12 SDK
+environment. Set `RECOVERY_CONTROLLER_CI_RUN` to the verified successful main CI run
+for the checked-out recovery-controller commit. Obtain owner approval for the
+fully resolved command before running it: it conditionally updates the production
+release journal. The following template retains the original application/CI and
+loads the existing release bucket from the repository variable, without printing
+the bucket or token. It is not an instruction to run recovery during review.
+
+```sh
+: "${RECOVERY_CONTROLLER_CI_RUN:?Set the verified successful main CI run for this controller commit}"
+PYTHONDONTWRITEBYTECODE=1 AWS_PROFILE=job-agent \
+RELEASE_BUCKET="$(gh variable get RELEASE_BUCKET --repo AlexS968/job-agent)" \
+GH_TOKEN="$(gh auth token)" \
+python3 -m infra.release.recover_publication \
+  --revision 161fd33aa13951340a52b98f3059237ef2c11e59 \
+  --ci-run 48128705600 \
+  --controller-revision "$(git rev-parse HEAD)" \
+  --controller-ci-run "$RECOVERY_CONTROLLER_CI_RUN"
+```
+
+The clean-checkout guard also tolerates already existing **untracked** `.pyc`
+files directly inside `infra/release/**/__pycache__/`. It still rejects modified
+tracked files (including tracked bytecode), untracked Python source inside or
+outside cache directories, bytecode outside cache directories and other untracked
+files. No root ignore rule or release-component classification is changed.
+
+Before authorizing execution, confirm the recorded publishing runner's actual
+`head_sha` equals the original release revision. A workflow_run trigger need not
+use its candidate as the workflow head in general. A mismatch remains a safe stop
+at PUBLICATION_RUNNER_OUTCOME_UNRESOLVED; do not bypass the identity check.

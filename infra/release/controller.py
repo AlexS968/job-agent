@@ -117,16 +117,88 @@ class Controller:
         require(comparison['status'] in ('ahead', 'identical'), 'NOT_MAIN_HISTORY')
 
     def published_image(self, image_id):
+        require(re.fullmatch(r'sha256:[0-9a-f]{64}', image_id or ''), 'IMAGE_ID_INVALID')
         ecr = self.client('ecr'); tag = 'release-'+self.revision
         try:
             value = ecr.describe_images(repositoryName='job-agent-p5a', imageIds=[{'imageTag': tag}])['imageDetails'][0]
         except ecr.exceptions.ImageNotFoundException:
             return None
-        response = ecr.batch_get_image(repositoryName='job-agent-p5a', imageIds=[{'imageDigest': value['imageDigest']}])
-        require(not response.get('failures') and len(response['images']) == 1, 'REGISTRY_RESULT_UNKNOWN')
-        manifest = json.loads(response['images'][0]['imageManifest'])
-        require(manifest.get('config', {}).get('digest') == image_id, 'IMMUTABLE_TAG_CONFLICT')
-        return {'digest': value['imageDigest'], 'image_id': image_id}
+
+        def manifest_at(expected):
+            require(re.fullmatch(r'sha256:[0-9a-f]{64}', expected or ''), 'REGISTRY_RESULT_UNKNOWN')
+            response = ecr.batch_get_image(repositoryName='job-agent-p5a', imageIds=[{'imageDigest': expected}])
+            images = response.get('images', [])
+            require(not response.get('failures') and len(images) == 1, 'REGISTRY_RESULT_UNKNOWN')
+            raw = images[0].get('imageManifest', '')
+            require(images[0].get('imageId', {}).get('imageDigest') == expected and
+                    'sha256:'+digest(raw.encode()) == expected, 'REGISTRY_MANIFEST_DIGEST_MISMATCH')
+            manifest = json.loads(raw)
+            require(isinstance(manifest, dict) and manifest.get('schemaVersion') == 2, 'REGISTRY_MANIFEST_UNSUPPORTED')
+            return manifest
+
+        registry_digest = value['imageDigest']
+        manifest = manifest_at(registry_digest)
+        indexes = {'application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json'}
+        images = {'application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json'}
+        platform_digest = registry_digest
+        if manifest.get('mediaType') in indexes:
+            entries = manifest.get('manifests')
+            require(isinstance(entries, list), 'REGISTRY_MANIFEST_UNSUPPORTED')
+            platforms = [entry for entry in entries if isinstance(entry, dict) and
+                entry.get('platform', {}).get('os') == 'linux' and
+                entry.get('platform', {}).get('architecture') == 'amd64' and
+                entry.get('platform', {}).get('variant') in (None, '')]
+            require(len(platforms) == 1, 'REGISTRY_PLATFORM_AMBIGUOUS_OR_MISSING')
+            require(platforms[0].get('mediaType') in images, 'REGISTRY_MANIFEST_UNSUPPORTED')
+            platform_digest = platforms[0].get('digest')
+            manifest = manifest_at(platform_digest)
+        require(manifest.get('mediaType') in images, 'REGISTRY_MANIFEST_UNSUPPORTED')
+        config_digest = manifest.get('config', {}).get('digest')
+        require(re.fullmatch(r'sha256:[0-9a-f]{64}', config_digest or ''), 'REGISTRY_RESULT_UNKNOWN')
+        # Classic Docker IDs identify configs; containerd IDs can identify manifests
+        # or indexes. Each accepted ID is bound to the exact immutable tag graph.
+        require(image_id in (registry_digest, platform_digest, config_digest), 'IMMUTABLE_TAG_CONFLICT')
+        # ECS receives the exact linux/amd64 image, matching task imageDigest checks.
+        return {'digest': platform_digest, 'image_id': image_id,
+                'registry_digest': registry_digest, 'config_digest': config_digest}
+
+    def reconcile_publication(self, controller_revision, controller_ci_run):
+        """Owner-operated repair of publication only, before any production step.
+
+        The CLI validates the committed recovery controller and both successful
+        main CI identities before constructing this controller or reaching AWS.
+        """
+        active, _ = self.store.json('active.json')
+        require(active and active.get('release') == self.revision, 'LOCK_OWNER_MISMATCH')
+        require(self.state and self.state.get('revision') == self.revision and
+                self.state.get('phase') == 'preparing' and
+                set(self.state.get('operations', {})) == {'publish'}, 'PUBLICATION_RECONCILIATION_NOT_ALLOWED')
+        op = self.state['operations']['publish']
+        require(op.get('status') in ('intent', 'done'), 'PUBLICATION_RECONCILIATION_NOT_ALLOWED')
+        data, _ = self.store.get(self.remote('candidate.json'))
+        require(data is not None, 'CI_ARTIFACT_UNAVAILABLE_FOR_RECOVERY')
+        candidate = json.loads(data)
+        require(candidate.get('revision') == self.revision and candidate.get('ci_run') == self.ci_run and
+                re.fullmatch('[0-9a-f]{64}', candidate.get('files', {}).get('java-image.tar', '')),
+                'CI_ARTIFACT_IDENTITY')
+        runner = op.get('runner_run')
+        require(runner and str(runner).isdigit(), 'PUBLICATION_RUNNER_OUTCOME_UNRESOLVED')
+        run = github('/repos/'+REPOSITORY+f'/actions/runs/{runner}', self.token)
+        require(run.get('status') == 'completed' and run.get('head_sha') == self.revision,
+                'PUBLICATION_RUNNER_OUTCOME_UNRESOLVED')
+        result = self.published_image(candidate.get('image_id'))
+        require(result is not None, 'PUBLICATION_OUTCOME_UNRESOLVED')
+        if op['status'] == 'done':
+            evidence = self.state.get('publication_reconciliation', {})
+            require(op.get('result') == result and evidence.get('candidate_sha256') == digest(data),
+                    'PUBLICATION_RECONCILIATION_MISMATCH')
+            return result
+        self.state['operations']['publish'] = {'status': 'done', 'result': result,
+            'runner_run': runner, 'resolution': 'verified_existing_publication'}
+        self.state['publication_reconciliation'] = {'controller_revision': sha(controller_revision),
+            'controller_ci_run': int(controller_ci_run), 'candidate_sha256': digest(data)}
+        self.checkpoint()  # Conditional ETag write; uncertainty is never auto-retried.
+        return result
 
     def publish(self, candidate):
         image_id = candidate['image_id']; require(re.fullmatch(r'sha256:[0-9a-f]{64}', image_id or ''), 'IMAGE_ID_INVALID')
