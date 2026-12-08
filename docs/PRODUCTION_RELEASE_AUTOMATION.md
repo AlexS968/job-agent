@@ -822,3 +822,96 @@ Before authorizing execution, confirm the recorded publishing runner's actual
 `head_sha` equals the original release revision. A workflow_run trigger need not
 use its candidate as the workflow head in general. A mismatch remains a safe stop
 at PUBLICATION_RUNNER_OUTCOME_UNRESOLVED; do not bypass the identity check.
+
+
+### Cross-platform provider lock and first-release completion
+
+The original application's first resumed prepare (workflow run 48145512684) passed
+publication reconciliation, then failed at Terraform plan. Backend initialization
+and signed provider downloads succeeded, but readonly init could not record Linux
+package content checksums. The following plan rejected both cached providers.
+The prior CI init omitted `-lockfile=readonly`, so it could repair its temporary
+checkout and validate even though the committed lock was not sufficient for the
+production runner. This did not establish production plan readiness.
+
+Maintain the committed lock for both `linux_amd64` (Actions) and `darwin_arm64`
+(owner workstation), generated with `terraform providers lock` against the origin
+registry. Keep selected provider versions and existing signed checksums. Do not
+upgrade providers, remove checksum verification, enable
+TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE or make production init writable.
+CI now initializes without a backend using `-lockfile=readonly`, validates the
+installed providers and checks that the committed lock is unchanged. This catches
+the actual production dependency-installation failure before release preparation.
+
+Manual lock maintenance, in an isolated source copy without AWS credentials:
+
+```sh
+terraform -chdir=infra/terraform providers lock \
+  -platform=linux_amd64 -platform=darwin_arm64
+terraform -chdir=infra/terraform init \
+  -backend=false -input=false -lockfile=readonly
+terraform -chdir=infra/terraform validate
+```
+
+The first command downloads the pinned provider packages/checksums; obtain the
+owner's scoped approval for those downloads and checks. Review and commit the
+lock changes. CI's Ubuntu run is the actual Linux readonly-init/validation gate;
+a successful Mac-only check does not itself prove Linux execution.
+
+#### Finish automation before further product work
+
+Owner disposition: pause further Phase 10.2 increments until the automated
+pipeline completes this real website release and owner acceptance is recorded.
+This correction adds no application feature, service, IAM permission or migration.
+It does not authorize deployment or silently close the first-release validation.
+
+The existing release 161fd33 has publish:done and plan:intent, with no operational
+pause, migration or apply. Its workflow always checks out that old commit, so
+merging a corrected lock cannot repair a repeat of that old checkout. Use the
+existing supported pre-production abandon path, rather than introducing another
+journal repair command or bypassing verification:
+
+1. Review/merge the lock + CI correction and obtain green main CI. Do not repeat
+   an old failing prepare or hand-edit state. A newer prepare can safely stop at
+   UNRESOLVED_PRIOR_RELEASE while the old lock is held.
+2. Before any mutation, read the old journal and require preparing phase with only
+   publish/plan operations; publication must remain done and no production step may
+   have started. Obtain owner approval for the exact old-release abandon and
+   subsequent new-release prepare sequence.
+3. Dispatch the existing abandon action for the original revision/CI. It skips the
+   old OCI check because publish is already done, marks preparation abandoned,
+   retains evidence/image and conditionally releases its own lock. It does not
+   roll back a schema or alter processing. Read back the terminal journal/lock.
+4. After the old abandon and lock release have been read back, open the failed
+   **automatic Production release run** for the new reviewed main revision and
+   select **Re-run failed jobs**. Verify that its event is `workflow_run` and its
+   candidate revision/CI are the intended ones. This preserves the automatic
+   event, so both CI artifact download steps run before controller preparation.
+   **Do not use workflow_dispatch prepare for a revision without stored candidate
+   and session artifacts.** Manual dispatch skips downloads; it is a resume path
+   for an already stored release, not initial preparation of an artifact-less
+   revision. Otherwise the controller can acquire a lock and create a preparing
+   journal before failing CI_ARTIFACT_UNAVAILABLE_FOR_RECOVERY.
+
+   If the required CI artifacts have expired (retention is seven days), rerun CI
+   for that exact revision first. After successful CI, use its automatic Production
+   release run with the refreshed artifacts; do not dispatch prepare without them.
+   Normal preparation classifies against last.json, uses only CI-bound artifacts
+   and produces the saved plan and production approval. The per-revision artifact
+   contract may require a new CI image and one new immutable publication; do not
+   promise reuse of the old revision's image or delete it to avoid that cost.
+5. Review the actual plan, then obtain the owner's normal production approval for
+   one coordinated migration/apply and verification. Record the first real
+   pipeline result and website acceptance separately.
+
+Expected remaining cloud execution after review: one terminal pre-production
+abandon, one new prepare, at most one required image publication, one migration
+task if V48 remains pending, one reviewed saved-plan apply and bounded verification.
+No additional manual deployment or synthetic release, always-on service or scan
+cycle is proposed. Builds/publication, Fargate, Aurora and storage retain their
+ordinary usage costs; the failed attempts already incurred preparation usage.
+If another concrete authority or compatibility failure appears, stop at its
+recorded stage and address it; do not replay uncertain mutations or claim success.
+
+After successful deployment and owner acceptance, remind the owner to upgrade the
+local GitHub CLI. That workstation maintenance is not a release prerequisite.
