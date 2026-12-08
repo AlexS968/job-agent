@@ -151,12 +151,12 @@
         {
           "name": "Initialize without backend",
           "working-directory": "infra/terraform",
-          "run": "terraform init -backend=false -input=false"
+          "run": "terraform init -backend=false -input=false -lockfile=readonly"
         },
         {
           "name": "Validate without AWS credentials",
           "working-directory": "infra/terraform",
-          "run": "terraform validate"
+          "run": "terraform validate\ngit diff --exit-code -- .terraform.lock.hcl"
         }
       ]
     },

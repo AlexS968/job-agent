@@ -56,6 +56,21 @@ class ContractTest(unittest.TestCase):
             self.assertIn(command,text)
         self.assertIn('infra/page/session/package.py','\n'.join(s.get('run','') for s in ci['jobs']['terraform']['steps']))
 
+    def test_terraform_ci_checks_the_committed_lock_readonly_before_validation(self):
+        steps=workflow('ci.yml')['jobs']['terraform']['steps']
+        initialized=next(i for i,s in enumerate(steps) if s.get('name')=='Initialize without backend')
+        validated=next(i for i,s in enumerate(steps) if s.get('name')=='Validate without AWS credentials')
+        self.assertIn('-backend=false',steps[initialized]['run'])
+        self.assertIn('-input=false',steps[initialized]['run'])
+        self.assertIn('-lockfile=readonly',steps[initialized]['run'])
+        self.assertNotIn('-upgrade',steps[initialized]['run'])
+        self.assertLess(initialized,validated)
+        self.assertIn('terraform validate',steps[validated]['run'])
+        self.assertIn('git diff --exit-code -- .terraform.lock.hcl',steps[validated]['run'])
+        for stage in workflow('production-release.yml')['jobs'].values():
+            for step in stage['steps']:
+                self.assertNotIn('TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE',step.get('run',''))
+
     def test_ci_deployment_read_is_scoped_to_build(self):
         ci=workflow('ci.yml')
         self.assertEqual({'contents':'read'},ci['permissions'])

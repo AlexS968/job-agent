@@ -80,6 +80,24 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual('abandoned',self.c.state['phase']);self.assertIsNone(self.c.store.json('active.json')[0])
         self.assertIsNotNone(self.c.store.journal(self.c.revision)[0])
 
+    def test_abandon_done_publication_and_failed_plan_preserves_processing_and_evidence(self):
+        c=self.c;c.store.acquire(c.revision)
+        publication={'digest':'sha256:'+'1'*64,'image_id':'sha256:'+'2'*64}
+        c.state={'revision':c.revision,'phase':'preparing','operations':{
+            'publish':{'status':'done','result':publication},'plan':{'status':'intent'}}}
+        c.checkpoint();before=copy.deepcopy(self.runtime)
+        c.published_image=Mock(side_effect=AssertionError('Completed publication must not be rechecked by old code'))
+        c.abandon()
+        self.assertEqual('abandoned',c.state['phase'])
+        self.assertEqual(publication,c.state['operations']['publish']['result'])
+        self.assertIsNone(c.store.json('active.json')[0])
+        self.assertIsNotNone(c.store.journal(c.revision)[0])
+        self.assertEqual(before,self.runtime)
+        c.published_image.assert_not_called();c.publish.assert_not_called();c.tf.assert_not_called()
+        self.assertEqual(0,c.apply_count)
+        c.clients['lambda'].put_function_concurrency.assert_not_called()
+        c.clients['lambda'].update_event_source_mapping.assert_not_called()
+
     def test_abandon_uncertain_publication_requires_stopped_runner_and_exact_registry_read(self):
         self.c.store.acquire(self.c.revision)
         self.c.upload('candidate.json');self.c.state={'phase':'preparing','operations':{'publish':{'status':'intent','runner_run':'17'}}};self.c.checkpoint()
