@@ -915,3 +915,58 @@ recorded stage and address it; do not replay uncertain mutations or claim succes
 
 After successful deployment and owner acceptance, remind the owner to upgrade the
 local GitHub CLI. That workstation maintenance is not a release prerequisite.
+
+#### Terraform refresh read-permissions correction (2026-12-08)
+
+Automatic preparation of `d72bc336dc0b2cb10914d12af5bcc98dfb2800b6`
+(run `48163145241`, attempt 2) passed readonly provider initialization but failed
+Terraform refresh on six missing read permissions. Its journal has `publish:done`
+and `plan:intent`; no operational pause, migration or apply has started. The old
+`161fd33` preparation was abandoned and its lock release read back before this run.
+
+`terraform_refresh_reads()` adds exactly these actions to both release roles,
+using existing managed resource ARNs from reviewed Terraform state:
+
+| Action | Resource scope |
+| --- | --- |
+| `rds:DescribeOrderableDBInstanceOptions` | `*` (no resource-level support) |
+| `logs:DescribeResourcePolicies` | `*` (no resource-level support) |
+| `ec2:DescribeVpcAttribute` | Exact existing VPC ARN |
+| `rds:DescribeDBClusterParameterGroups` | Exact existing cluster parameter-group ARN |
+| `dynamodb:DescribeContinuousBackups` | Exact existing session-table ARN |
+| `events:DescribeRule` | Exact existing task-failure rule ARN |
+
+Every new statement requires `aws:RequestedRegion=us-east-1`. The two wildcard
+reads expose regional metadata, not secret values or database contents. There
+are no new write actions, PassRole targets, trust changes or boundary changes.
+Deploy needs the same reads for Terraform refresh during apply and recovery.
+
+AWS authorization references (checked 2026-12-08):
+- [RDS](https://docs.aws.amazon.com/service-authorization/latest/reference/list_rds.html)
+- [EC2](https://docs.aws.amazon.com/service-authorization/latest/reference/list_ec2.html)
+- [DynamoDB](https://docs.aws.amazon.com/service-authorization/latest/reference/list_dynamodb.html)
+- [EventBridge](https://docs.aws.amazon.com/service-authorization/latest/reference/list_eventbridge.html)
+- [CloudWatch Logs](https://docs.aws.amazon.com/service-authorization/latest/reference/list_logs.html)
+
+For this installed setup, prepare a separate hash-bound additive policy using the
+same helper and the retained state. After independent review and explicit owner
+approval, an owner session may install that exact policy as inline policy
+`job-agent-release-terraform-refresh-read` on `job-agent-release-prepare` and
+`job-agent-release-deploy`, then read both policies back. Refuse an existing policy
+of that name with different content. This is two narrowly scoped IAM writes; the
+release roles cannot grant themselves these permissions. Do not rerun full
+bootstrap: it also installs configuration and baseline objects unrelated to this
+correction. Keep the original setup seal as historical evidence and seal this
+additive correction separately. Future bootstrap renders include the same reads.
+
+After IAM read-back, resume the *same* recorded `d72bc33` release with CI
+`48160541069`. Its candidate/session artifacts are already stored, so manual
+`workflow_dispatch` action `prepare` is now the supported resume route. Confirm
+`publish:done` and only `plan:intent` before dispatch. The existing publication is
+reused, a fresh saved plan is prepared, and production approval is still required.
+Do not abandon the release, republish its image or waive plan checks to recover.
+No automatic retry, migration or deployment is authorized by this document.
+
+The first failed refresh establishes these six gaps only. Further provider reads
+may fail after them; IAM sufficiency is not claimed before the real plan succeeds.
+Local policy-contract tests do not prove live IAM evaluation.
