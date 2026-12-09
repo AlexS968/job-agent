@@ -577,14 +577,26 @@ function cardDate(item) {
   }
   return facts.firstStoredAt ? `First stored: ${readableSourceDate(facts.firstStoredAt)}` : "Publication date not established";
 }
-function payText(item) {
-  const salary=item.sourceFacts?.salary;
-  if (!salary) return "Pay not established";
+const SALARY_COPY = {"en": {"SALARY_NOT_COMPARABLE": "Pay is stated but cannot be compared with the profile currency or period; no conversion is assumed.", "SALARY_EVIDENCE_UNRESOLVED": "Source pay evidence is incomplete or conflicting; inspect Details.", "SALARY_FACTS_UNAVAILABLE": "Stored pay facts are unavailable; this does not mean the source omitted pay.", "BASE": "base salary"}, "de": {"SALARY_NOT_COMPARABLE": "Die Vergütung ist angegeben, aber Währung oder Zeitraum sind nicht mit dem Profil vergleichbar; keine Umrechnung wird angenommen.", "SALARY_EVIDENCE_UNRESOLVED": "Die Vergütungsbelege sind unvollständig oder widersprüchlich; Details prüfen.", "SALARY_FACTS_UNAVAILABLE": "Gespeicherte Vergütungsfakten sind nicht verfügbar; das bedeutet nicht, dass die Quelle keine Vergütung nennt.", "BASE": "Grundgehalt"}, "ru": {"SALARY_NOT_COMPARABLE": "Оплата указана, но её валюта или период несопоставимы с профилем; пересчёт не предполагается.", "SALARY_EVIDENCE_UNRESOLVED": "Данные об оплате неполны или противоречивы; проверьте Подробнее.", "SALARY_FACTS_UNAVAILABLE": "Сохранённые факты об оплате недоступны; это не означает, что источник не указал оплату.", "BASE": "базовая оплата"}};
+function salaryExplanation(code, locale=document.documentElement?.lang || "en") {
+  return (SALARY_COPY[locale] || SALARY_COPY.en)[code] || "";
+}
+function localizeSalaryQuestion(text) {
+  const code=Object.keys(SALARY_COPY.en).find(key=>SALARY_COPY.en[key]===text);
+  return code ? salaryExplanation(code) : text;
+}
+function payText(item,locale=document.documentElement?.lang || "en") {
+  const facts=item.sourceFacts || {}, salary=facts.salary || {};
   const number=v=>typeof v==="number" ? new Intl.NumberFormat("en-GB",{maximumFractionDigits:2}).format(v) : "";
   const range=[...new Set([salary.minSalary,salary.maxSalary].filter(v=>v!=null))].map(number).join("–");
-  return `${salary.qualifier==="AT_LEAST" ? "from " : ""}${range} ${salary.currency || "currency unconfirmed"} / ${salary.period || "period unconfirmed"}` +
-    ((item.unknowns || []).includes("SALARY_NOT_COMPARABLE") ? " · not comparable" : "");
+  const stated=range ? `${salary.qualifier==="AT_LEAST" ? "from " : ""}${range} ${salary.currency || "currency unconfirmed"} / ${salary.period || "period unconfirmed"}`+
+    (salary.basis==="BASE" ? " · "+salaryExplanation("BASE",locale) : "") : "";
+  const code=facts.salaryStatus==="UNAVAILABLE" ? "SALARY_FACTS_UNAVAILABLE" :
+    ["AMBIGUOUS","CONFLICTING"].includes(facts.salaryStatus) ? "SALARY_EVIDENCE_UNRESOLVED" :
+    (item.unknowns || []).find(code=>SALARY_COPY.en[code]);
+  return [stated,code ? salaryExplanation(code,locale) : ""].filter(Boolean).join(" · ") || "Pay not established";
 }
+
 function renderVacancy(item, selectedProfile, card = document.createElement("article")) {
   card.replaceChildren(); card.className="vacancy-card";
   const badge=paragraph(savedDecisionText(item,selectedProfile));badge.className="decision-badge";card.append(badge);
@@ -604,7 +616,7 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
   const conditions={SALARY_UNKNOWN:"Salary",SALARY_NOT_COMPARABLE:"Pay comparison",WORK_ELIGIBILITY_UNCONFIRMED:"Work country",
     SOURCE_COUNTRY_UNRESOLVED:"Work country",CONFLICTING_COUNTRY_ELIGIBILITY:"Conflicting work-country terms",REMOTE_POLICY_UNKNOWN:"Remote terms",
     ROLE_NOT_ESTABLISHED:"Role details",ROLE_CANDIDATE_UNCERTAIN:"Role details",CONTRACT_UNKNOWN:"Contract"};
-  const labels=[...new Set((item.unknowns || []).map(code=>conditions[code] || "Other condition"))];
+  const labels=[...new Set((item.unknowns || []).map(code=>salaryExplanation(code) || conditions[code] || "Other condition"))];
   const assessment=paragraph(item.decision==="EXCLUDED" ? "Outside criteria: "+(explanation.exclusions || []).join(" ") :
     (explanation.decisionLabel || "No current assessment")+(labels.length ? " · To check: "+labels.join(" · ") : ""));
   assessment.className="assessment";card.append(assessment);
@@ -620,7 +632,7 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
   function displayDetails(full) {
     content.replaceChildren();
     const e=full.explanation || {};
-    for (const text of [e.assessment,e.relevance,e.countryEvidence,...(e.exclusions || []),...(e.questions || []),e.nextAction].filter(Boolean)) content.append(paragraph(cleanEvidence(text)));
+    for (const text of [e.assessment,e.relevance,e.countryEvidence,...(e.exclusions || []),...(e.questions || []).map(localizeSalaryQuestion),e.nextAction].filter(Boolean)) content.append(paragraph(cleanEvidence(text)));
     content.append(paragraph("Facts are source claims and may be unverified. Advertised location and worldwide remote scope do not establish personal work authorization."));
     if (full.descriptionExcerpt) content.append(paragraph(full.descriptionExcerpt),paragraph(full.descriptionSource==="SUMMARY_FALLBACK" ? "Source summary; full description unavailable." : "Stored excerpt; inspect the original posting for the full text."));
     appendSourceFactDetails(content,full.sourceFacts || {});
@@ -663,6 +675,7 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
 }
 
 function appendSourceFactDetails(content, facts) {
+  if (facts.salaryEvidence) content.append(paragraph("Source pay evidence: "+facts.salaryEvidence));
   for (const [key,label] of [["REQUIRED","Required"],["PREFERRED","Preferred"],["MENTIONED","Mentioned"]]) {
     if (facts.skillGroups?.[key]?.length) content.append(paragraph(label+": "+[...new Set(facts.skillGroups[key])].join(", ")));
   }

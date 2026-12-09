@@ -26,7 +26,7 @@ public class SourceDateNormalizer {
         publication.put("kind", UNKNOWN);
         publication.put(PRECISION, UNKNOWN);
         publication.put(EXPLANATION, "Publication date unknown");
-        if ("linkedin-posting-content-v1".equals(version)) {
+        if ("linkedin-posting-content-v1".equals(version) || "linkedin-posting-content-v2".equals(version)) {
             publication = linkedInPublication(row, observedAt);
         } else if ("himalayas-search-v1".equals(version)) {
             JsonNode value = row.path("pubDate");

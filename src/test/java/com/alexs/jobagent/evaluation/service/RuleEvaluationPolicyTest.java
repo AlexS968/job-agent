@@ -18,6 +18,54 @@ class RuleEvaluationPolicyTest {
             new SearchProfileDTO.SalaryPreferenceDTO(60000, "EUR", "YEAR")), "a".repeat(64));
 
     @Test
+    void persistedFactsAreAuthoritativeAndMissingFactsDoNotTriggerExtraction() {
+        var vacancy=new VacancyReadDTO(1,"linkedin","Senior Java Engineer","Berlin (Remote)","Employer", "a".repeat(64));
+        String raw="{\"description\":\"Salary: EUR 80000 annually\"}";
+        String facts="{\"version\":\"linkedin-salary-facts-v2\",\"salaryStatus\":\"STATED\",\"salary\":{\"minSalary\":210000,\"maxSalary\":300000,\"currency\":\"USD\",\"period\":\"year\"}}";
+        var source=new SourceEvidenceDTO(1,"https://www.linkedin.com/jobs/view/123456/",raw,"linkedin-posting-content-v2","v1",null,null,facts);
+        var result=policy.evaluate(vacancy,source,profile,"a".repeat(64));
+        assertTrue(result.unknowns().contains("SALARY_NOT_COMPARABLE"));
+        assertFalse(result.reasons().contains("SALARY_MEETS_SOFT_PREFERENCE"));
+        var missing=new SourceEvidenceDTO(1,source.originalUrl(),raw,source.inputVersion(),"v1");
+        var unavailable=policy.evaluate(vacancy,missing,profile,"a".repeat(64));
+        assertTrue(unavailable.unknowns().contains("SALARY_FACTS_UNAVAILABLE"));
+        assertFalse(unavailable.unknowns().contains("SALARY_UNKNOWN"));
+        assertEquals(com.alexs.jobagent.source.service.LinkedInSalaryFactsExtractor.VERSION.replace("-facts-","-"),
+                RuleEvaluationPolicy.LINKEDIN_SALARY_VERSION.substring("rules-".length()));
+    }
+
+    @Test
+    void legacyAcquiredDescriptionsAreNotReextractedByTheNewContract() {
+        var vacancy=new VacancyReadDTO(1,"linkedin","Senior Java Engineer","Berlin (Remote)","Employer", "a".repeat(64));
+        var source=new SourceEvidenceDTO(1,"https://www.linkedin.com/jobs/view/123456/",
+                "{\"description\":\"Salary: USD 210000–300000 annually\"}","linkedin-posting-content-v1","linkedin-content-normalization-v1");
+        assertEquals("rules-linkedin-location-v1",RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.VERSION,"linkedin",source.inputVersion()));
+        assertEquals("rules-linkedin-salary-v2",RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.VERSION,"linkedin","linkedin-posting-content-v2"));
+        assertThrows(IllegalArgumentException.class, () -> RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.LINKEDIN_SALARY_VERSION,"linkedin",source.inputVersion()));
+        assertThrows(IllegalArgumentException.class, () -> RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.LINKEDIN_SALARY_VERSION,"himalayas","linkedin-posting-content-v2"));
+        var result=policy.evaluate(vacancy,source,profile,"a".repeat(64));
+        assertTrue(result.unknowns().contains("SALARY_UNKNOWN"));
+        assertFalse(result.unknowns().contains("SALARY_NOT_COMPARABLE"));
+    }
+
+    @Test
+    void acquiredSalaryComparisonIsNotMistakenForMissingEvidence() {
+        var vacancy=new VacancyReadDTO(1,"linkedin","Senior Java Engineer","Berlin (Remote)","Employer", "a".repeat(64));
+        for (String text:List.of("Salary: USD 210,000–300,000 annually", "Salary: EUR 80000 annually", "Competitive salary", "Java development")) {
+            String raw=new JsonMapper().writeValueAsString(java.util.Map.of("description",text));
+            var source=new SourceEvidenceDTO(1,"https://www.linkedin.com/jobs/view/123456/",raw,"linkedin-posting-content-v2","linkedin-content-normalization-v1",null,null,
+                    new com.alexs.jobagent.source.service.LinkedInSalaryFactsExtractor(new JsonMapper()).extract(raw).toString());
+            var result=policy.evaluate(vacancy,source,profile,"a".repeat(64));
+            if (text.contains("USD")) {
+                assertTrue(result.unknowns().contains("SALARY_NOT_COMPARABLE"));
+                assertFalse(result.unknowns().contains("SALARY_UNKNOWN"));
+            } else if (text.contains("EUR")) assertTrue(result.reasons().contains("SALARY_MEETS_SOFT_PREFERENCE"));
+            else if (text.contains("Competitive")) assertTrue(result.unknowns().contains("SALARY_EVIDENCE_UNRESOLVED"));
+            else assertTrue(result.unknowns().contains("SALARY_UNKNOWN"));
+        }
+    }
+
+    @Test
     void preferredCountryRemoteIsSuitableEvenWithMissingOrLowSalary() {
         var missing = evaluate("Senior Java Engineer", "{\"evaluationEvidence\":{\"arrangement\":\"REMOTE\","
                 + "\"remoteScope\":\"COUNTRY\",\"eligibleCountries\":[\"DE\"]}}");

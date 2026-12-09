@@ -1662,6 +1662,71 @@ ROLLBACK;
 """)
         self.assertEqual(['OK','1','0'],rows)
 
+    def test_linkedin_salary_migration_rewrite_guards(self):
+        def prior(file, name, delimiter):
+            text=(ROOT/'src/main/resources/db/migration'/file).read_text()
+            start=text.index('CREATE ',text.index('CREATE '))
+            import re
+            found=re.search(r'CREATE (?:OR REPLACE )?FUNCTION public\.'+name+r'\(',text)
+            self.assertIsNotNone(found)
+            start=found.start()
+            body=text[start:text.index(delimiter+';',start)+len(delimiter)+1]
+            return body.replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION',1)
+        selection=prior('V43__telegram_browsing_counters.sql','telegram_selection','$selection$')
+        card=prior('V45__shared_clarification_reasons.sql','telegram_review_card','$card$')
+        projection=prior('V41__himalayas_source_facts.sql','source_facts_projection','$facts$')
+        migration=(ROOT/'src/main/resources/db/migration/V49__linkedin_salary_facts.sql').read_text()
+        rewrite=migration[migration.index('DO $migration$'):]
+        corruptions=[
+            ('selection',"'rules-linkedin-location-v1'","'rules-linkedin-location-v0'"),
+            ('selection',"IN ('linkedin-alert-v1','linkedin-posting-content-v1')","IN ( 'linkedin-alert-v1','linkedin-posting-content-v1')"),
+            ('card',"'rules-linkedin-location-v1'","'rules-linkedin-location-v0'"),
+            ('card',"si.input_version = 'linkedin-posting-content-v1'","si.input_version /* changed */ = 'linkedin-posting-content-v1'"),
+            ('card',"si.input_version='linkedin-posting-content-v1'","si.input_version/* changed */='linkedin-posting-content-v1'"),
+            ('card',"IN ('linkedin-alert-v1','linkedin-posting-content-v1')","IN ( 'linkedin-alert-v1','linkedin-posting-content-v1')"),
+            ('card','facts.facts AS source_facts','facts.facts /* changed */ AS source_facts')]
+        sql="BEGIN;\n"+projection+"\nCREATE TEMP TABLE acl_before AS SELECT oid,proacl,proowner,prosecdef,proconfig FROM pg_proc WHERE oid IN ('public.telegram_selection'::regproc,'public.telegram_review_card'::regproc,'public.source_facts_projection'::regproc);\n"
+        for target,old,new in corruptions:
+            self.assertIn(old,selection if target=='selection' else card)
+            sql+=(selection.replace(old,new,1) if target=='selection' else selection)+"\n"
+            sql+=(card.replace(old,new,1) if target=='card' else card)+"\n"
+            sql+="CREATE TEMP TABLE guard_before AS SELECT oid,pg_get_functiondef(oid) body FROM pg_proc WHERE oid IN ('public.telegram_selection'::regproc,'public.telegram_review_card'::regproc);\n"
+            sql+="DO $guard$ BEGIN BEGIN EXECUTE $attempt$"+rewrite+"$attempt$; RAISE EXCEPTION 'rewrite incorrectly accepted'; EXCEPTION WHEN OTHERS THEN IF SQLERRM NOT LIKE 'V49 unexpected%' THEN RAISE; END IF; END; END $guard$;\n"
+            sql+="SELECT bool_and(pg_get_functiondef(oid)=body) FROM guard_before; DROP TABLE guard_before;\n"
+        sql+=selection+"\n"+card+"\n"+rewrite+"\n"
+        sql+="SELECT bool_and(p.proacl IS NOT DISTINCT FROM b.proacl AND p.proowner=b.proowner AND p.prosecdef=b.prosecdef AND p.proconfig IS NOT DISTINCT FROM b.proconfig) FROM pg_proc p JOIN acl_before b USING(oid);\n"
+        sql+="SELECT position('rules-linkedin-salary-v2' IN pg_get_functiondef('public.telegram_selection'::regproc))>0,position('UNAVAILABLE' IN pg_get_functiondef('public.telegram_review_card'::regproc))>0; ROLLBACK;"
+        self.assertEqual(['t']*8+['t|t'],self.sql(sql))
+
+    def test_linkedin_salary_facts_projection_and_context(self):
+        query = page.SQL
+        for key, value in {'legacy_owner':"''", 'owner':"'c1-owner'", 'profile':"'alex-de'",
+                           'source':"'ALL'", 'status':"'ALL'", 'limit':'1', 'offset':'0'}.items():
+            query = query.replace(':'+key, value)
+        projection = "SELECT (row_to_json(projected)->>'source_facts')::jsonb->'salary'->>'currency',row_to_json(projected)->>'evaluation_state' FROM ("+query+") projected;"
+        rows=self.sql(self.c1_fixture(isolate_vacancies=True)+self.c1_vacancies()+"""
+UPDATE public.vacancies SET source_namespace='linkedin' WHERE id IN (88001,88002);
+UPDATE public.source_items SET source_namespace='linkedin:brightdata',listing_namespace='linkedin',
+ input_version=CASE id WHEN 88002 THEN 'linkedin-posting-content-v2' ELSE 'linkedin-posting-content-v1' END WHERE id IN (88001,88002);
+UPDATE public.vacancy_evaluations SET country_evidence_policy='country-linkedin-v1',
+ policy_version=CASE source_item_id WHEN 88002 THEN 'rules-linkedin-salary-v2' ELSE 'rules-linkedin-location-v1' END WHERE vacancy_id IN (88001,88002);
+CREATE TEMP TABLE original AS SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ALL') c;
+SELECT c->'sourceFacts'->>'salaryStatus' FROM original;
+INSERT INTO public.source_item_facts(source_item_id,facts) VALUES (88002,
+ '{"version":"linkedin-salary-facts-v2","salaryStatus":"STATED","sourceField":"description","salary":{"minSalary":210000,"maxSalary":300000,"currency":"USD","period":"year","evidence":"Salary: USD 210,000–300,000 annually"}}'::jsonb);
+CREATE TEMP TABLE updated AS SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88002,'ALL') c;
+SELECT c->'sourceFacts'->'salary'->>'currency',c->'sourceFacts'->>'salaryStatus',c->'sourceFacts'->>'salaryEvidence' FROM updated;
+SELECT c->>'assessment' FROM updated;
+SELECT public.telegram_review_card('alex-de','c1-owner',88002,NULL,88001,'ALL')->>'assessment';
+SELECT (SELECT c->>'contextHash' FROM original)=(SELECT c->>'contextHash' FROM updated);
+SELECT public.source_facts_projection(facts,true)->>'salaryEvidence' FROM public.source_item_facts WHERE source_item_id=88002;
+/* website_projection */
+SELECT NOT (public.source_facts_projection(facts,false) ? 'salaryEvidence') FROM public.source_item_facts WHERE source_item_id=88002;
+ROLLBACK;
+""".replace("/* website_projection */", self.website_grants()+"SET LOCAL ROLE job_agent_page_reader;"+projection+"RESET ROLE;"))
+        self.assertEqual(['UNAVAILABLE','USD|STATED|Salary: USD 210,000–300,000 annually','NEEDS_REVIEW','NEEDS_REVIEW','t',
+                          'Salary: USD 210,000–300,000 annually','USD|CURRENT','t'],rows)
+
     def test_himalayas_facts_projection_and_context(self):
         query = page.SQL
         for key, value in {'legacy_owner':"''", 'owner':"'c1-owner'", 'profile':"'alex-de'",

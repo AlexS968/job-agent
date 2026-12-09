@@ -1,7 +1,14 @@
 # Phase 10.2 increment 1 — website and historical archive
 
-Status: implemented and locally verified; independent review, deployment and owner
-acceptance remain separate. Base: `589050a90937d5cba5ba2416295bb18fd1838181`.
+Status update, 2026-12-09: independently reviewed, V48 deployed by automated release
+run 48283052944 and owner-accepted; see the [release record](PRODUCTION_RELEASE_AUTOMATION.md#first-real-automated-release-completed-and-accepted--2026-12-09).
+The implementation/test record below is historical local evidence, not a new run.
+A separate physical-phone website check was not independently evidenced; the phone
+screenshot showed Telegram. BUG-007 current authenticated browsing passed without
+establishing the old 502 root cause. On 2026-12-09 the owner completed the specific
+BUG-008 `/linkedin?profile=alex-de&limit=1&offset=0` check and reported
+`{"status":200,"structureOK":true}`; this is bounded route acceptance, not
+all-profile/full-volume coverage. See BUGS.md. This acceptance does not close every remaining Phase 10.2 item. Base: `589050a90937d5cba5ba2416295bb18fd1838181`.
 Branch: `codex/phase10-2-website-archive`. Design basis:
 [reviewed UX proposal](PHASE_10_2_REDESIGN.md), copied alone from the older worktree
 with the owner-approved V42 archive disposition recorded.
@@ -195,3 +202,14 @@ The first targeted run passed 63/64; its sole failure was a missing existing
 fixture was copied from the worktree before the successful full local page run.
 No handler, SQL, migration, ACL or observations N2–N6 were changed by this correction.
 No external, production or physical-device verification was performed.
+
+
+## Owner scheduling disposition — 2026-12-09
+
+Phase 9 closeout conditions are satisfied after the independent narrow review and
+owner-operated `/linkedin` check. BUG-001/003 remain before Phase 10.3.
+BUG-005/006, portfolio README and the custom domain are explicitly scheduled
+between 10.4 and 10.5. Domain spelling, registrar and budget still need selection;
+no purchase, DNS or origin change is authorized. The sign-in handoff remains last
+in the entire project backlog. This is documentation only; do not create a
+standalone PR or repeat deployment for these disposition records.

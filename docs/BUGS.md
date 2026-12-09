@@ -5,14 +5,24 @@ Keep one entry per problem, update its evidence and status, and add the fixing P
 and verification when resolved. Do not remove historical evidence or label an
 unimplemented requirement as working.
 
-Owner decision, 2026-12-01: fix the following bugs in **Phase 10.2**, after Telegram.
+Current disposition, 2026-12-09: BUG-002/004's V48 website/current/archive increment
+was deployed in automated run 48283052944 and owner-accepted. BUG-001/003 remain
+the next retained Phase 10.2 increment before 10.3. BUG-005/006 and portfolio README
+and the custom domain are deferred until between 10.4 and 10.5. The domain name,
+registrar and annual budget are not selected; placement was explicitly agreed.
+Outbound-link/new-tab and existing-avatar UI improvements belong to suitable later
+UI work. Secure Telegram-to-website sign-in handoff is last in the entire backlog.
+No historical acquisition, enrichment, backfill or reevaluation is authorized.
+
+Historical owner decision, 2026-12-01: fix the following bugs in **Phase 10.2**, after Telegram.
 They are explicitly deferred rather than silently expanding Phase 9C. A separate
 audit may identify release-blocking security or data-integrity findings; report
 those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-001 — Salary in acquired text is reported as unknown/not stated
 
-- Status: open; target Phase 10.2.
+- Status: local implementation and focused Java/PostgreSQL checks completed; independent
+  review and deployment pending. Not closed. See [salary/link handoff](PHASE_10_2_LINKEDIN_FACTS_LINKS.md).
 - Evidence: the real Bright Data trial saved a description containing an annual
   USD 210,000–300,000 range, while current DE/AT evaluations retain SALARY_UNKNOWN.
   The page can consequently say that salary was not stated.
@@ -22,10 +32,19 @@ those to the owner rather than assuming this deferral accepts them.
 - Verify: explicit/missing/ambiguous ranges, different currencies and periods,
   retained source wording and truthful card explanations.
 
+- F1–F6 review corrections, 2026-12-09: enrollment-only future eligibility;
+  authoritative persisted salary-facts-v2 / evaluation-v2; truthful unavailable
+  facts after isolated failure, without another acquisition submit. Focused Java,
+  runtime-role SQL and EN/DE/RU presentation checks passed across documented runs.
+  Narrow independent re-review and genuine new-content acceptance remain pending;
+  synthetic fixtures and historical display do not close BUG-001.
+
 ## BUG-002 — Vacancy page is difficult to read and opens on a misleading scope
 
-- Status: increment 1 implemented locally; independent review, deployment and owner
-  desktop/mobile acceptance pending. Portfolio screenshots/README polish remain later.
+- Status: increment 1 reviewed, deployed with V48 and owner-accepted on 2026-12-09
+  (run 48283052944). Separate physical-phone website acceptance is not independently
+  evidenced; the phone screenshot showed Telegram. Portfolio README is deferred
+  until between 10.4 and 10.5; domain selection remains an owner decision.
 - Evidence: inline filters wrap without a usable layout; cards repeat uncertainty
   and publication text, expose internal source IDs and display raw timestamps. The
   initial candidate scope previously displayed zero despite stored observations.
@@ -42,7 +61,7 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-003 — Some LinkedIn alert links are not recognized
 
-- Status: open; target Phase 10.2.
+- Status: open; next retained Phase 10.2 increment, before 10.3.
 - Evidence: the 2026-12-01 intake read one fresh alert, recognized nine cards and
   created seven vacancies, but exited 1 with review_required=1 because the alert
   included unsupported links. Valid cards remained durable.
@@ -52,13 +71,23 @@ those to the owner rather than assuming this deferral accepts them.
   falsely mark a message complete or replay external actions.
 - Verify using anonymized/synthetic examples; preserve original failure evidence.
 
+- Local evidence inspection, 2026-12-09: the incident summary remains, but original
+  MIME/HTML and rejected href values are unavailable. No new accepted URL form is
+  guessed. A narrow conflicting-identity rejection is prepared; it does not prove
+  the incident fixed. BUG-003 remains open pending anonymized actual link evidence.
+
+- F1 compatibility hardening retains valid decoded paths and ignores empty/non-numeric
+  query identity noise with a valid path ID. Conflicting valid numeric IDs stay
+  rejected. These corrections do not establish which forms failed in the incident.
+
 ## BUG-004 — Historical inventory returns in the normal daily list
 
-- Status: increment 1 implemented locally; review/deployment/owner acceptance pending.
+- Status: increment 1 reviewed, deployed and owner-accepted (V48, run 48283052944).
   The existing V42 boundary is the approved cohort; no new cutoff is introduced.
 - Prepared behaviour: Current delegates to V42; Historical archive is its complement.
   My decisions spans cohorts within owner/profile namespaces. No historical records
-  are updated and opening alone saves no decision. Production behaviour is unverified.
+  are updated and opening alone saves no decision. Current/archive behaviour belongs
+  to the accepted website release; no boundary was created or moved by this closeout.
 - Expected: retain the historical cohort in storage and make it accessible through
   an explicit archive/history view or filter, while opening the normal daily view
   on the new active inventory. Define the cutover cohort explicitly during design;
@@ -70,7 +99,7 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-005 — Monthly free-credit operation requires manual accounting renewal
 
-- Status: open; target Phase 10.2.
+- Status: open; owner-deferred until between 10.4 and 10.5.
 - Current: durable reservations, owner-confirmed checkpoints, no automatic paid
   overage and exhaustion gating work. Renewal is manual; the runtime does not
   discover provider period resets or unreported external account use. The current
@@ -87,8 +116,8 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-006 — Exhaustion warning is visible on the page but not delivered
 
-- Status: open; target Phase 10.2, reusing the Telegram identity/delivery boundary
-  after Phase 10.1 exists.
+- Status: open; owner-deferred until between 10.4 and 10.5, reusing the existing
+  Telegram identity/delivery boundary.
 - Current: unresolved budget conditions create durable deduplicated notices shown
   on the protected page. There is no delivered push warning.
 - Expected: send the owner a deduplicated warning when the actual available free
@@ -100,10 +129,10 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-007 — Authenticated vacancy-list requests return repeated HTTP 502
 
-- Status: open for production verification. F1 identifies and locally corrects a
-  deterministic response-size defect, but its connection to the observed production
-  HTTP 502 is unproven. Independent review, deployment and authenticated acceptance
-  remain separate gates.
+- Status: current authenticated browsing passed in the owner-accepted V48 release
+  (run 48283052944). The historical 502 root cause remains unproved; do not describe
+  the response-size correction as a conclusively established cause. Preserve this
+  incident record; investigate narrowly if the failure recurs.
 - Evidence: the owner-provided 2026-12-01 19:58:01 Chrome screenshot shows Signed in
   and repeated GET /vacancies failures with HTTP 502, including read-recovery
   attempts. The in-app check also observed a vacancy-list loading timeout while
@@ -123,17 +152,30 @@ those to the owner rather than assuming this deferral accepts them.
 - Increment 1 adds concise list/date projections, bounded display text and on-demand
   Details so oversized display fields do not silently skip a vacancy or block later
   list entries. Full Details/global metadata can still return explicit terminal 413;
-  original links and list navigation remain available. No production closure claimed.
+  original links and list navigation remain available. This implementation was
+  deployed and authenticated browsing accepted; this does not prove 502 causation.
 - Fixing scope/phase is for Architect/owner triage during the agreed audit cycle.
 
 ## BUG-008 — Other protected reads can still return size-related HTTP 502
 
-- Status: Phase 10.2 increment 1 locally corrects the deterministic size paths;
-  independent review/deployment/acceptance remain pending.
-- The known `/linkedin`, `/yield` and `/quality` size-related 502 branches are
-  replaced locally by bounded diagnostic pages or truthful terminal 413 errors.
-  Actual returned offsets and aggregate evidence semantics are preserved. No production
-  occurrence on these routes is established by the vacancy-list screenshot.
+- Status: deterministic size-path corrections reviewed and deployed with V48;
+  the outstanding bounded authenticated route check passed on 2026-12-09.
+- The owner executed one same-origin
+  `GET /linkedin?profile=alex-de&limit=1&offset=0` in the already signed-in browser
+  and reported `{"status":200,"structureOK":true}`. The supplied check validated
+  profile `alex-de`, an items array and at most one returned item. No response
+  body, cookie or token was exported; the assistant did not independently repeat it.
+- The accepted Source Report UI uses `/yield` and `/quality`; that earlier UI
+  acceptance is reused, without inventing separate status captures.
+- The old deterministic size-related 502 branches were replaced by bounded pages
+  or truthful terminal 413 errors. A pathological terminal 413 remains an explicit
+  limit, not a successful page. The owner read does not prove all-profile,
+  maximum-volume or every pathological response case; retained offline tests
+  support those code paths. No historical 502 cause is declared proven.
+- This resolves the specific route-evidence item for Phase 9 closure. Reopen a
+  narrow defect if an actual unexpected failure recurs; no repeated broad suite,
+  collection or new deployment was performed to close it.
+
 
 ## Related accepted security follow-up
 

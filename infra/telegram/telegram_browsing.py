@@ -102,6 +102,10 @@ for _locale, _labels in COPY.items():
 LANGUAGES = {"LANG_EN": "English", "LANG_DE": "Deutsch", "LANG_RU": "Русский"}
 
 
+SALARY_COPY = {'en': {'SALARY_NOT_COMPARABLE': 'Pay is stated but cannot be compared with the profile currency or period; no conversion is assumed.', 'SALARY_EVIDENCE_UNRESOLVED': 'Source pay evidence is incomplete or conflicting; inspect Details.', 'SALARY_FACTS_UNAVAILABLE': 'Stored pay facts are unavailable; this does not mean the source omitted pay.', 'BASE': 'base salary'}, 'de': {'SALARY_NOT_COMPARABLE': 'Die Vergütung ist angegeben, aber Währung oder Zeitraum sind nicht mit dem Profil vergleichbar; keine Umrechnung wird angenommen.', 'SALARY_EVIDENCE_UNRESOLVED': 'Die Vergütungsbelege sind unvollständig oder widersprüchlich; Details prüfen.', 'SALARY_FACTS_UNAVAILABLE': 'Gespeicherte Vergütungsfakten sind nicht verfügbar; das bedeutet nicht, dass die Quelle keine Vergütung nennt.', 'BASE': 'Grundgehalt'}, 'ru': {'SALARY_NOT_COMPARABLE': 'Оплата указана, но её валюта или период несопоставимы с профилем; пересчёт не предполагается.', 'SALARY_EVIDENCE_UNRESOLVED': 'Данные об оплате неполны или противоречивы; проверьте Подробнее.', 'SALARY_FACTS_UNAVAILABLE': 'Сохранённые факты об оплате недоступны; это не означает, что источник не указал оплату.', 'BASE': 'базовая оплата'}}
+for _locale, _salary in SALARY_COPY.items():
+    EVIDENCE_COPY[_locale].update(_salary)
+
 def units(text):
     return len(text.encode("utf-16-le")) // 2
 
@@ -149,6 +153,11 @@ FACT_COPY = {
         "updated":"Updated", "stored":"Stored", "sourceClaim":"source claim",
         "conditions":"Conditions from description", "evidence":"Skill evidence", "Berlin":"Berlin"},
 }
+
+# Source facts share canonical period keys across channels; render localized labels.
+for _labels in FACT_COPY.values():
+    for _canonical, _source_key in {"year":"annual", "month":"monthly", "hour":"hourly", "week":"weekly"}.items():
+        _labels[_canonical]=_labels[_source_key]
 
 for _locale, _values in {
     "ru": {"REQUIRED":"Требуется", "PREFERRED":"Желательно", "MENTIONED":"Упоминается",
@@ -243,6 +252,13 @@ def card_body(card, expanded, locale, header):
                   for k in ("minSalary", "maxSalary") if pay.get(k) is not None]
         text += "\n" + f["salary"] + ": " + f.get(pay.get("qualifier"), "") + esc("–".join(dict.fromkeys(bounds)) + " " +
             str(pay.get("currency") or "") + (" / " + f.get(pay["period"], pay["period"]) if pay.get("period") else ""), 120)
+    if pay.get("basis") == "BASE":
+        text += " · " + SALARY_COPY[locale]["BASE"]
+    salary_code = ("SALARY_FACTS_UNAVAILABLE" if source.get("salaryStatus") == "UNAVAILABLE" else
+                   "SALARY_EVIDENCE_UNRESOLVED" if source.get("salaryStatus") in ("AMBIGUOUS", "CONFLICTING") else
+                   next((code for code in card.get("unknowns", []) if code in SALARY_COPY[locale]), None))
+    if salary_code:
+        text += "\n" + SALARY_COPY[locale][salary_code]
     summary = source.get("summary") or card.get("description")
     if summary:
         text += "\n\n" + esc(summary, 350)
@@ -306,6 +322,8 @@ def card_body(card, expanded, locale, header):
             available = 3150 - max(0, reason_budget-70) - units(visible) - units(prefix) - 1
             if available >= 40:
                 text += "\n" + prefix + esc(clip_words(value, min(limit, available)), min(limit, available))
+        if source.get("salaryEvidence"):
+            extra_line(f["salary"], source["salaryEvidence"], 320)
         shown_source = set(evidence_identities[:6])
         candidate_preview = (source.get("skillCandidates") or [])[:3]
         if candidate_preview:

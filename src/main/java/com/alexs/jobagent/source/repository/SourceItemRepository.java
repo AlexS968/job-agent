@@ -96,7 +96,8 @@ public class SourceItemRepository {
 
     public SourceEvidenceDTO latestForVacancy(long vacancyId) {
         return jdbc.query("SELECT si.id, si.original_url, si.raw_payload::text, si.input_version, "
-                        + "si.normalization_version, card.source_item_id, card.location FROM source_items si "
+                        + "si.normalization_version, card.source_item_id, card.location, facts.facts::text FROM source_items si "
+                        + "LEFT JOIN source_item_facts facts ON facts.source_item_id=si.id "
                         + "JOIN vacancy_sources vs ON vs.source_item_id = si.id "
                         + "JOIN vacancies v ON v.id = vs.vacancy_id "
                         + "LEFT JOIN LATERAL (SELECT c.source_item_id, coalesce(c.advertised_location, c.direction_evidence) AS location "
@@ -104,12 +105,12 @@ public class SourceItemRepository {
                         + "WHERE c.vacancy_id = v.id AND observation.listing_namespace = 'linkedin' "
                         + "AND observation.listing_id = si.listing_id AND c.linkedin_job_id = si.listing_id "
                         + "AND ((si.input_version = 'linkedin-alert-v1' AND c.source_item_id = si.id) "
-                        + "OR (si.input_version = 'linkedin-posting-content-v1' AND observation.fetched_at <= si.fetched_at)) "
+                        + "OR (si.input_version IN ('linkedin-posting-content-v1','linkedin-posting-content-v2') AND observation.fetched_at <= si.fetched_at)) "
                         + "ORDER BY observation.fetched_at DESC, observation.id DESC LIMIT 1) card ON TRUE "
                         + "WHERE vs.vacancy_id = ? AND si.content_digest IS NOT DISTINCT FROM v.content_digest "
                         + "ORDER BY si.id DESC LIMIT 1",
                 rs -> rs.next() ? new SourceEvidenceDTO(rs.getLong(1), rs.getString(2), rs.getString(3),
-                        rs.getString(4), rs.getString(5), rs.getObject(6, Long.class), rs.getString(7)) : null, vacancyId);
+                        rs.getString(4), rs.getString(5), rs.getObject(6, Long.class), rs.getString(7), rs.getString(8)) : null, vacancyId);
     }
     public String acquiredApplicationUrl(long sourceId) {
         return jdbc.query("SELECT application_url FROM linkedin_enrichment_evidence WHERE source_item_id = ?",

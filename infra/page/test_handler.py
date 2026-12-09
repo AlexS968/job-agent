@@ -611,6 +611,14 @@ class PageTest(unittest.TestCase):
         self.assertFalse(any("Permission to work from the selected country is unconfirmed" in q for q in explanation["questions"]))
         self.assertTrue(any("personal immigration" in q for q in explanation["questions"]))
 
+    def test_salary_explanations_distinguish_comparison_ambiguity_and_missing_facts(self):
+        fragments={'SALARY_NOT_COMPARABLE':'no conversion is assumed',
+                   'SALARY_EVIDENCE_UNRESOLVED':'incomplete or conflicting',
+                   'SALARY_FACTS_UNAVAILABLE':'does not mean the source omitted pay'}
+        for code,fragment in fragments.items():
+            explanation=page.explain_vacancy({'evaluationState':'CURRENT','unknowns':[code]})
+            self.assertTrue(any(fragment in text for text in explanation['questions']),code)
+
     def test_filters_and_explanations_do_not_relabel_unknowns_or_history_as_current(self):
         request = event()
         request["queryStringParameters"].update(source="LINKEDIN", status="UNASSESSED")

@@ -202,7 +202,27 @@ public class LinkedInAlertParser {
 
     private static String jobId(URI uri) {
         Matcher path = JOB_PATH.matcher(uri.getPath());
-        return path.find() ? path.group(1) : queryJobId(uri.getRawQuery());
+        String pathId = path.find() ? path.group(1) : null;
+        var ids = new java.util.LinkedHashSet<String>();
+        if (pathId != null) ids.add(pathId);
+        if (uri.getRawQuery() != null) {
+            for (String parameter : uri.getRawQuery().split("&")) {
+                String[] pair = parameter.split("=", 2);
+                if (pair.length == 2 && ("currentJobId".equals(pair[0]) || "jobId".equals(pair[0]))) {
+                    try {
+                        String id = URLDecoder.decode(pair[1], StandardCharsets.UTF_8);
+                        if (!id.matches("\\d{4,32}")) {
+                            if (pathId != null) continue;
+                            return null;
+                        }
+                        ids.add(id);
+                    } catch (IllegalArgumentException malformed) {
+                        if (pathId == null) return null;
+                    }
+                }
+            }
+        }
+        return ids.size() == 1 ? ids.iterator().next() : null;
     }
 
     private static CardFields fields(Element link, String jobId) {
@@ -307,26 +327,6 @@ public class LinkedInAlertParser {
             return "AUSTRIA";
         }
         return "UNKNOWN";
-    }
-
-    private static String queryJobId(String rawQuery) {
-        if (rawQuery == null) {
-            return null;
-        }
-        for (String parameter : rawQuery.split("&")) {
-            String[] pair = parameter.split("=", 2);
-            if (pair.length == 2 && ("currentJobId".equals(pair[0]) || "jobId".equals(pair[0]))) {
-                try {
-                    String id = URLDecoder.decode(pair[1], StandardCharsets.UTF_8);
-                    if (id.matches("\\d{4,32}")) {
-                        return id;
-                    }
-                } catch (IllegalArgumentException malformed) {
-                    return null;
-                }
-            }
-        }
-        return null;
     }
 
     private static void unsupported(int[] counts) {

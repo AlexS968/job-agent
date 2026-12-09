@@ -165,7 +165,7 @@ public class EvaluationService {
         evaluateLocked(vacancy, source, profile, RuleEvaluationPolicy.VERSION, revision);
         return new EventEvaluationDTO(false,
                 evaluations.idFor(vacancyId, revision, profile,
-                        RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.VERSION, vacancy.sourceNamespace())));
+                        RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.VERSION, vacancy.sourceNamespace(), source.inputVersion())));
     }
 
     public String eventPolicyVersion(long vacancyId) {
@@ -174,7 +174,8 @@ public class EvaluationService {
         // Existing receipt identities remain readable; old events cannot enter the new evaluator.
         if ("himalayas".equals(vacancy.sourceNamespace()) && evaluations.skipHistorical(vacancyId, vacancy.sourceNamespace()))
             return RuleEvaluationPolicy.VERSION;
-        return RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.VERSION, vacancy.sourceNamespace());
+        SourceEvidenceDTO source=sources.latestForVacancy(vacancyId);
+        return RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.VERSION, vacancy.sourceNamespace(), source == null ? null : source.inputVersion());
     }
 
     public record EventEvaluationDTO(boolean stale, Long evaluationId) { }
@@ -276,7 +277,7 @@ public class EvaluationService {
     private boolean evaluateLocked(VacancyReadDTO vacancy, SourceEvidenceDTO source, LoadedProfileDTO profile,
                                    String policyVersion, String revision) {
         if (evaluations.skipHistorical(vacancy.id(), vacancy.sourceNamespace())) return false;
-        policyVersion = RuleEvaluationPolicy.versionFor(policyVersion, vacancy.sourceNamespace());
+        policyVersion = RuleEvaluationPolicy.versionFor(policyVersion, vacancy.sourceNamespace(), source.inputVersion());
         long id = vacancy.id();
         recordInput(vacancy, source, revision);
         SelectedExtractionDTO selected = select(policyVersion, id, source.sourceItemId(), revision);
@@ -289,7 +290,7 @@ public class EvaluationService {
                 result = extractionPolicy.evaluate(vacancy, source, profile, revision, selected);
             } else if ((RuleEvaluationPolicy.VERSION.equals(policyVersion)
                     || RuleEvaluationPolicy.HIMALAYAS_VERSION.equals(policyVersion)
-                    || RuleEvaluationPolicy.LINKEDIN_VERSION.equals(policyVersion)) && (trustedLiveSource(vacancy.sourceNamespace())
+                    || RuleEvaluationPolicy.LINKEDIN_VERSION.equals(policyVersion) || RuleEvaluationPolicy.LINKEDIN_SALARY_VERSION.equals(policyVersion)) && (trustedLiveSource(vacancy.sourceNamespace())
                     || isHimalayas(vacancy, source))) {
                 result = policy.evaluateCandidate(vacancy, source, profile, revision,
                         candidates.forEvaluation(source.sourceItemId(), vacancy));
@@ -299,7 +300,8 @@ public class EvaluationService {
             created = evaluations.insert(result, profile, policyVersion, selected);
         }
         boolean legacyLinkedIn = LINKEDIN_NAMESPACE.equals(vacancy.sourceNamespace())
-                && !RuleEvaluationPolicy.LINKEDIN_VERSION.equals(policyVersion);
+                && !RuleEvaluationPolicy.LINKEDIN_VERSION.equals(policyVersion)
+                && !RuleEvaluationPolicy.LINKEDIN_SALARY_VERSION.equals(policyVersion);
         var country = legacyLinkedIn ? new CountryEvidencePolicy.CountryEvidence("UNKNOWN", null)
                 : countryEvidence.assess(vacancy, source, profile.profile().workCountry());
         evaluations.recordCountryEvidence(id, revision, profile, policyVersion, workId, basis,
@@ -329,7 +331,7 @@ public class EvaluationService {
             return null;
         }
         if (!(isHimalayas(vacancy, source) && evaluations.skipHistorical(id, vacancy.sourceNamespace()))) {
-            policyVersion = RuleEvaluationPolicy.versionFor(policyVersion, vacancy.sourceNamespace());
+            policyVersion = RuleEvaluationPolicy.versionFor(policyVersion, vacancy.sourceNamespace(), source.inputVersion());
         }
         String revision = policy.revision(vacancy, source);
         SelectedExtractionDTO selected = select(policyVersion, id, source.sourceItemId(), revision);
@@ -343,7 +345,7 @@ public class EvaluationService {
         var metadata = isHimalayas(vacancy, source)
                 ? himalayasEvidence.reviewMetadata(source.rawPayload(), clock.instant()) : null;
         String applicationUrl = metadata == null ? null : metadata.applicationLink();
-        if ("linkedin-posting-content-v1".equals(source.inputVersion())) {
+        if ("linkedin-posting-content-v1".equals(source.inputVersion()) || "linkedin-posting-content-v2".equals(source.inputVersion())) {
             applicationUrl = sources.acquiredApplicationUrl(source.sourceItemId());
         }
         evaluations.recordInput(vacancy.id(), source.sourceItemId(), revision, source.originalUrl(), applicationUrl,
@@ -395,7 +397,7 @@ public class EvaluationService {
         return namespace.startsWith("greenhouse:") && "greenhouse-board-v1".equals(version)
                 || namespace.startsWith("lever:") && "lever-postings-v1".equals(version)
                 || namespace.equals(LINKEDIN_NAMESPACE) && ("linkedin-alert-v1".equals(version)
-                    || "linkedin-posting-content-v1".equals(version));
+                    || "linkedin-posting-content-v1".equals(version) || "linkedin-posting-content-v2".equals(version));
     }
 
     private SelectedExtractionDTO select(String version, long vacancyId, long sourceId, String revision) {

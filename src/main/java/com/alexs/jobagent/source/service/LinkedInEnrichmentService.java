@@ -43,6 +43,7 @@ public class LinkedInEnrichmentService {
     private final SourceContentDigest digests;
     private final AgentRunService runs;
     private final OutboxService outbox;
+    private final LinkedInSalaryFactsService salaryFacts;
     private final Clock clock;
     private final JsonMapper json;
     private final TransactionTemplate transaction;
@@ -50,10 +51,10 @@ public class LinkedInEnrichmentService {
     public LinkedInEnrichmentService(LinkedInEnrichmentConfig config, LinkedInPostingGateway gateway,
             LinkedInEnrichmentRepository work, SourceItemRepository sources, SourceObservationService observations, VacancyPersistenceService vacancies,
             CandidateAssessmentService candidates, SourceContentDigest digests, AgentRunService runs,
-            OutboxService outbox, Clock clock, JsonMapper json, PlatformTransactionManager manager) {
+            OutboxService outbox, Clock clock, JsonMapper json, PlatformTransactionManager manager, LinkedInSalaryFactsService salaryFacts) {
         this.config=config; this.gateway=gateway; this.work=work; this.sources=sources; this.observations=observations; this.vacancies=vacancies;
         this.candidates=candidates; this.digests=digests; this.runs=runs; this.outbox=outbox;
-        this.clock=clock; this.json=json; this.transaction=new TransactionTemplate(manager);
+        this.salaryFacts=salaryFacts; this.clock=clock; this.json=json; this.transaction=new TransactionTemplate(manager);
     }
 
     /** Joins the new-vacancy intake transaction; never scans or enrolls historical vacancies. */
@@ -238,6 +239,7 @@ public class LinkedInEnrichmentService {
             return Boolean.TRUE.equals(transaction.execute(s->{
                 work.requireOwner(token,clock.instant());
                 if (!work.lockWork(batch.id(),item.vacancyId())) { runs.succeedLive(runId,RunResultDTO.UNCHANGED); return false; }
+                boolean salaryEligible=work.salaryFactsEligible(item.vacancyId());
                 var p=result.posting();
                 var raw=new LinkedHashMap<String,Object>();
                 raw.put("jobId",p.jobId());raw.put("title",p.title());raw.put("description",p.description());
@@ -251,10 +253,11 @@ public class LinkedInEnrichmentService {
                 String digest=digests.digest(node,Set.of());
                 Instant acquiredAt=clock.instant();
                 var snapshot=new SourceItemEntity("linkedin:brightdata",batch.snapshotId()+":"+p.jobId(),"linkedin",p.jobId(),
-                        item.url(),acquiredAt,node.toString(),BrightDataLinkedInAdapter.INPUT_VERSION,"linkedin-content-normalization-v1",digest);
+                        item.url(),acquiredAt,node.toString(),(salaryEligible ? LinkedInSalaryFactsExtractor.INPUT_VERSION : BrightDataLinkedInAdapter.INPUT_VERSION),"linkedin-content-normalization-v1",digest);
                 long sourceId=sources.insertOrFindObservedSnapshot(snapshot,p.applicationUrl(),digest);
                 observations.recordObservation(snapshot);
                 vacancies.enrichLinkedIn(item.vacancyId(),p.jobId(),sourceId,p.title(),p.location(),p.description(),digest);
+                if (salaryEligible) salaryFacts.storeNew(sourceId,node.toString());
                 candidates.assessObservation(sourceId,item.vacancyId(),p.title(),p.description());
                 work.evidence(batch.id(),item.vacancyId(),sourceId,p,acquiredAt);
                 work.outcome(batch.id(),item.vacancyId(),"ACQUIRED",null,acquiredAt);

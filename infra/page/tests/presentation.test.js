@@ -829,3 +829,32 @@ test("collapsed cards expose only safe advertised application links", () => {
     assert.equal(card.children.filter(n=>n.tag==="a").length,0, String(applicationUrl));
   }
 });
+
+
+test("LinkedIn pay facts retain USD and separate unresolved evidence from comparison", () => {
+  const context=app();
+  const item={sourceFacts:{salaryStatus:"STATED",salary:{minSalary:210000,maxSalary:300000,currency:"USD",period:"year"}},unknowns:["SALARY_NOT_COMPARABLE"]};
+  context.item=item;
+  const text=vm.runInContext("payText(item)",context);
+  assert.match(text,/210,000–300,000 USD \/ year/);
+  assert.match(text,/cannot be compared/);
+  item.sourceFacts.salaryStatus="AMBIGUOUS";
+  assert.match(vm.runInContext("payText(item)",context),/incomplete or conflicting/);
+});
+
+
+test("salary explanations are specific in EN DE RU and never hide established base pay", () => {
+  const context=app();
+  context.item={sourceFacts:{salaryStatus:"AMBIGUOUS",salary:{minSalary:80000,maxSalary:80000,currency:"USD",period:"year",basis:"BASE"}},unknowns:["SALARY_EVIDENCE_UNRESOLVED"]};
+  for (const locale of ["en","de","ru"]) {
+    context.locale=locale;
+    const text=vm.runInContext("payText(item,locale)",context);
+    assert.match(text,/80,000 USD/);
+    assert.ok(text.includes(vm.runInContext('salaryExplanation("SALARY_EVIDENCE_UNRESOLVED",locale)',context)));
+    for (const code of ["SALARY_NOT_COMPARABLE","SALARY_EVIDENCE_UNRESOLVED","SALARY_FACTS_UNAVAILABLE"]) {
+      context.code=code;assert.ok(vm.runInContext("salaryExplanation(code,locale)",context).length>20);
+    }
+  }
+  context.item={sourceFacts:{salaryStatus:"UNAVAILABLE"},unknowns:["SALARY_FACTS_UNAVAILABLE"]};
+  assert.match(vm.runInContext("payText(item)",context),/does not mean the source omitted pay/);
+});

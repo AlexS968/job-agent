@@ -1,5 +1,45 @@
 # Job Agent — Project Handover Summary
 
+## Current closeout index — 2026-12-09
+
+Local inspection: branch `codex/fix-release-s3-refresh`, HEAD
+`198db9e68c31f5aba552d0c0fd820f67ab8db4ec`; local `main` points to
+`f6ad604926e35c24fbc476fb9dd8d980443d12b9`. The worktree was clean before this
+documentation task; no branch switch/fetch or source change was performed. The
+owner's latest MASTER_PLAN edit was retained separately outside this worktree;
+its base hash matched the current file, so that exact update was preserved here
+before adding the closeout note. This task's documentation remains uncommitted.
+
+The [Phase 9 reconciliation](PHASE_9A_SOURCE_COVERAGE.md#phase-9-closeout-reconciliation--2026-12-09)
+is the current evidence index. Approved read-only production records now establish
+search lead 757 -> BVNK official careers/board verification 499 -> active registry
+34 -> later attributed import 1899 / vacancy 1549. No new collection or provider
+request was made. 9B's first release and 9C's planned session checks were already
+accepted/completed; they were not repeated. The V48 website release succeeded in
+[run 48283052944](https://github.com/AlexS968/job-agent/actions/runs/48283052944)
+and the owner accepted it. Current authenticated browsing passed, without proving
+the historical HTTP 502 cause. No independent physical-phone website acceptance
+is claimed; the submitted phone screenshot showed Telegram.
+
+**Phase 9 closed within the owner's agreed scope, 2026-12-09.** Independent narrow
+review found no blockers. The owner completed its final D1 check and reported
+`{"status":200,"structureOK":true}` for one authenticated same-origin
+`GET /linkedin?profile=alex-de&limit=1&offset=0`. This is a bounded route check,
+not all-profile/full-volume acceptance; no cookies, body or tokens were exported.
+The closeout documents remain uncommitted for the next working PR.
+BUG-001/003 remain the next retained Phase 10.2 increment before 10.3.
+BUG-005/006, portfolio README and the custom domain are deferred until between 10.4 and 10.5.
+No historical acquisition, enrichment, backfill, reassessment or reevaluation;
+D1, budget reservations and paid-overage denial remain unchanged. Domain placement
+is settled; its exact name, registrar and budget remain unselected.
+Link/new-tab/avatar UI work belongs to a suitable later
+increment. Telegram-to-website sign-in handoff is last in the entire backlog.
+
+Everything below is the **historical 2026-12-01 transfer snapshot**, including its
+old pending/audit/route/deployment instructions. It is not a request to repeat
+completed work or a current production inventory. Use the dated update above and
+MASTER_PLAN for current status; no new comprehensive audit was commissioned.
+
 Snapshot: **2026-12-01**, prepared for the owner-agreed transition to Architect,
 Implementation and independent Reviewer environments. Source baseline: merged
 `main` at `1091a611c7ab8d96c2efcad01719d284cdd60b35` (PR #87).

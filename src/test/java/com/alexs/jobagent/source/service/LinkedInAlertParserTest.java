@@ -17,6 +17,40 @@ class LinkedInAlertParserTest {
     private final LinkedInAlertParser parser = new LinkedInAlertParser();
 
     @Test
+    void validDecodedPostingPathSurvivesNonIdentityQueryNoise() {
+        for (String url:List.of("https://www.linkedin.com/jobs/view/123456/?jobId=",
+                "https://www.linkedin.com/jobs/view/123456/?currentJobId=broken",
+                "https://www.linkedin.com/jobs/view/123456/?jobId=%GG",
+                "https://www.linkedin.com/jobs%2Fview%2F123456/",
+                "https://www.linkedin.com/comm/jobs/view/%31%32%33%34%35%36/?jobId=x")) {
+            var parsed=parser.parse(message("jobalerts-noreply@linkedin.com","<a href='"+url+"'>Java</a>",""));
+            // A malformed percent escape is not a valid URI and remains unsupported.
+            if (url.contains("%GG")) { assertEquals(0,parsed.cards().size()); continue; }
+            assertEquals(1,parsed.cards().size(),url);
+            assertEquals("123456",parsed.cards().getFirst().jobId());
+            assertEquals(0,parsed.unsupportedLinks(),url);
+        }
+        var ambiguous=parser.parse(message("jobalerts-noreply@linkedin.com",
+                "<a href='https://www.linkedin.com/jobs/view/123456/?jobId=x&currentJobId=654321'>Java</a>",""));
+        assertEquals(0,ambiguous.cards().size());assertEquals(1,ambiguous.unsupportedLinks());
+    }
+
+    @Test
+    void conflictingAndMalformedJobIdentitiesRemainUnsupported() {
+        for (String url:List.of("https://www.linkedin.com/jobs/view/123456/?jobId=654321",
+                "https://www.linkedin.com/jobs/search/?jobId=123456&currentJobId=654321",
+                "https://www.linkedin.com/jobs%2Fview%2F123456/?currentJobId=654321")) {
+            var parsed=parser.parse(message("jobalerts-noreply@linkedin.com", "<a href='"+url+"'>Java</a>",""));
+            assertEquals(0,parsed.cards().size(),url);
+            assertEquals(1,parsed.unsupportedLinks(),url);
+        }
+        var same=parser.parse(message("jobalerts-noreply@linkedin.com",
+                "<a href='https://www.linkedin.com/jobs/view/123456/?jobId=123456'>Java</a>",""));
+        assertEquals(1,same.cards().size());
+        assertEquals(0,same.unsupportedLinks());
+    }
+
+    @Test
     void advertisedGeographyRecognizesExplicitRemoteFormatsWithoutInferringEligibility() {
         assertEquals("GERMANY", LinkedInAlertParser.direction("Deutschland (Remote)"));
         assertEquals("AUSTRIA", LinkedInAlertParser.direction("Österreich (Remote)"));

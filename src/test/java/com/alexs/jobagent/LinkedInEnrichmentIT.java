@@ -52,6 +52,7 @@ class LinkedInEnrichmentIT {
         LinkedInEnrichmentException failure;
         LinkedInEnrichmentException retrievalFailure;
         boolean rejectInputs;
+        String description="Develop Java backend REST APIs.";
         List<WorkEntity> input = List.of();
         Runnable beforeDownload = () -> { };
         Runnable afterSubmit = () -> { };
@@ -70,7 +71,7 @@ class LinkedInEnrichmentIT {
             outside(); reads++; beforeDownload.run();
             var result=items.stream().map(i -> new EnrichmentItemDTO(i.jobId(),"ACQUIRED",null,
                     new LinkedInPostingDTO(i.jobId(),"Software Engineer","Synthetic Employer","Berlin (Hybrid)",
-                            "Develop Java backend REST APIs.","https://careers.example.org/apply",null,
+                            description,"https://careers.example.org/apply",null,
                             "2026-11-26","2 days ago","RELATIVE_DERIVED","HYBRID",false,"FORMATTED_DESCRIPTION"))).toList();
             return new EnrichmentDownloadDTO(result,result.size(),0);
         }
@@ -108,6 +109,8 @@ class LinkedInEnrichmentIT {
                 +"evaluation_profiles,linkedin_enrichment_budget_checkpoints,linkedin_enrichment_paid_approvals,linkedin_enrichment_owner_notices RESTART IDENTITY CASCADE");
         jdbc.update("INSERT INTO linkedin_enrichment_control(singleton) VALUES(true)");
         clock.value=Instant.parse("2026-11-28T12:00:00Z");
+        jdbc.execute("TRUNCATE public.telegram_intake_boundary");
+        provider.description="Develop Java backend REST APIs.";
         provider.submissions=0;provider.reads=0;provider.progress="ready";provider.failure=null;
         provider.retrievalFailure=null;provider.rejectInputs=false;
         provider.beforeDownload=()->{};provider.afterSubmit=()->{};
@@ -158,7 +161,7 @@ class LinkedInEnrichmentIT {
         assertEquals(1,count("linkedin_enrichment_evidence"));
         assertEquals(1,count("outbox_events"));
         long contentSource=evidence.latestForVacancy(id).sourceItemId();
-        assertEquals("linkedin-posting-content-v1",evidence.latestForVacancy(id).inputVersion());
+        assertEquals("linkedin-posting-content-v2",evidence.latestForVacancy(id).inputVersion());
         assertEquals("RELATIVE_DERIVED",jdbc.queryForObject("SELECT date_precision FROM linkedin_enrichment_evidence",String.class));
         assertEquals("UNVERIFIED",jdbc.queryForObject("SELECT availability_status FROM linkedin_enrichment_evidence",String.class));
         observation("10001","LinkedIn job 10001",clock.instant().plusSeconds(100));
@@ -241,6 +244,67 @@ class LinkedInEnrichmentIT {
         } finally { jdbc.execute("ALTER TABLE linkedin_enrichment_evidence DROP CONSTRAINT synthetic_reject"); }
         assertEquals(1,run().acquired());assertEquals(1,provider.submissions);
     }
+    @Test void enrollmentAloneAuthorizesFactsEvenWithoutTelegramBoundary() {
+        assertEquals(0,count("telegram_intake_boundary"));
+        long id=observation("10001","Software Engineer",clock.instant());
+        provider.description="Salary: USD 210000–300000 annually";
+        assertEquals(1,run().acquired());
+        assertEquals("STATED",json.readTree(evidence.latestForVacancy(id).sourceFacts()).path("salaryStatus").asText());
+    }
+
+    @Test void factsWriteFailureCommitsAcquisitionAndNeverPurchasesAgain() {
+        long id=observation("10001","Software Engineer",clock.instant());
+        provider.description="Salary: USD 210000–300000 annually";
+        jdbc.execute("CREATE FUNCTION synthetic_reject_salary() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic salary rejection'; END $$");
+        jdbc.execute("CREATE TRIGGER synthetic_reject_salary BEFORE INSERT ON source_item_facts FOR EACH ROW EXECUTE FUNCTION synthetic_reject_salary()");
+        try {
+            assertEquals(1,run().acquired());
+            assertEquals("ACQUIRED",jdbc.queryForObject("SELECT status FROM linkedin_enrichment_work WHERE vacancy_id=?",String.class,id));
+            assertEquals("APPLIED",jdbc.queryForObject("SELECT status FROM linkedin_enrichment_batches",String.class));
+            assertNull(evidence.latestForVacancy(id).sourceFacts());
+            assertTrue(evidence.latestForVacancy(id).rawPayload().contains("210000"));
+            assertEquals(0,run().acquired());
+            assertEquals(1,provider.submissions);
+            var profile=new com.alexs.jobagent.evaluation.dto.LoadedProfileDTO(
+                    new com.alexs.jobagent.evaluation.dto.SearchProfileDTO("synthetic-de","v1","DE",List.of("Java"),
+                    List.of("Software Engineer"),List.of(),List.of(),List.of(),false,
+                    new com.alexs.jobagent.evaluation.dto.SearchProfileDTO.SalaryPreferenceDTO(60000,"EUR","YEAR")),"a".repeat(64));
+            evaluation.evaluate(profile,0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+            String unknowns=jdbc.queryForObject("SELECT unknowns::text FROM vacancy_evaluations WHERE vacancy_id=?",String.class,id);
+            assertTrue(unknowns.contains("SALARY_FACTS_UNAVAILABLE"));assertFalse(unknowns.contains("SALARY_UNKNOWN"));
+        } finally {
+            jdbc.execute("DROP TRIGGER synthetic_reject_salary ON source_item_facts");
+            jdbc.execute("DROP FUNCTION synthetic_reject_salary()");
+        }
+    }
+
+    @Test void newAcquisitionPersistsSalaryEvaluatesAndReplayDoesNotRewriteHistory() {
+        long historical=observation("10000","Software Engineer",clock.instant());
+        jdbc.update("UPDATE linkedin_enrichment_work SET salary_facts_eligible=false WHERE vacancy_id=?",historical);
+        jdbc.execute("SELECT public.telegram_start_corrected_intake()");
+        long fresh=observation("10001","Software Engineer",clock.instant());
+        provider.description="Develop Java backend REST APIs.\nSalary: USD 210,000–300,000 annually";
+        assertEquals(2,run().acquired());
+        assertEquals("linkedin-posting-content-v1",evidence.latestForVacancy(historical).inputVersion());
+        assertEquals("linkedin-posting-content-v2",evidence.latestForVacancy(fresh).inputVersion());
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM source_item_facts f JOIN vacancy_sources s ON s.source_item_id=f.source_item_id WHERE s.vacancy_id=?",Integer.class,historical));
+        String facts=jdbc.queryForObject("SELECT f.facts::text FROM source_item_facts f JOIN vacancy_sources s ON s.source_item_id=f.source_item_id WHERE s.vacancy_id=?",String.class,fresh);
+        assertEquals(210000,json.readTree(facts).path("salary").path("minSalary").asInt());
+        var profile=new com.alexs.jobagent.evaluation.dto.LoadedProfileDTO(
+                new com.alexs.jobagent.evaluation.dto.SearchProfileDTO("synthetic-de","v1","DE",List.of("Java"),
+                        List.of("Software Engineer"),List.of(),List.of(),List.of(),false,
+                        new com.alexs.jobagent.evaluation.dto.SearchProfileDTO.SalaryPreferenceDTO(60000,"EUR","YEAR")),"a".repeat(64));
+        evaluation.evaluate(profile,0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        assertTrue(jdbc.queryForObject("SELECT unknowns::text FROM vacancy_evaluations WHERE vacancy_id=?",String.class,fresh).contains("SALARY_NOT_COMPARABLE"));
+        assertFalse(jdbc.queryForObject("SELECT unknowns::text FROM vacancy_evaluations WHERE vacancy_id=?",String.class,fresh).contains("SALARY_UNKNOWN"));
+        assertEquals("rules-linkedin-salary-v2",jdbc.queryForObject("SELECT policy_version FROM vacancy_evaluations WHERE vacancy_id=?",String.class,fresh));
+        int events=count("outbox_events");
+        assertEquals(0,run().acquired());
+        assertEquals(events,count("outbox_events"));
+        assertEquals(facts,jdbc.queryForObject("SELECT f.facts::text FROM source_item_facts f JOIN vacancy_sources s ON s.source_item_id=f.source_item_id WHERE s.vacancy_id=?",String.class,fresh));
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM vacancy_evaluations WHERE vacancy_id=?",Integer.class,historical));
+    }
+
     @Test void enrichmentCreatesANewInputAndKeepsHistoricalCountryEvidence() {
         long id=observation("10001","Software Engineer",clock.instant());
         var profile=new com.alexs.jobagent.evaluation.dto.LoadedProfileDTO(
@@ -253,6 +317,9 @@ class LinkedInEnrichmentIT {
         assertEquals(0,count("vacancy_evaluation_inputs"));
         evaluation.evaluate(profile,0,100,version);
         assertEquals(2,count("vacancy_evaluations"));
+        assertEquals(2,jdbc.queryForObject("SELECT count(DISTINCT id) FROM vacancy_evaluations WHERE vacancy_id=?",Integer.class,id));
+        assertEquals(List.of("rules-linkedin-location-v1","rules-linkedin-salary-v2"),jdbc.queryForList("SELECT policy_version FROM vacancy_evaluations WHERE vacancy_id=? ORDER BY id",String.class,id));
+        assertEquals(2,jdbc.queryForObject("SELECT count(DISTINCT vacancy_revision) FROM vacancy_evaluations WHERE vacancy_id=?",Integer.class,id));
         assertNotEquals(before,jdbc.queryForObject("SELECT input_fingerprint FROM vacancy_evaluation_inputs WHERE vacancy_id=?",String.class,id));
         assertEquals("UNKNOWN",jdbc.queryForObject("SELECT country_eligibility FROM vacancy_evaluations WHERE vacancy_revision=?",String.class,before));
         assertEquals("CONFIRMED",jdbc.queryForObject("SELECT country_eligibility FROM vacancy_evaluations ORDER BY id DESC LIMIT 1",String.class));
