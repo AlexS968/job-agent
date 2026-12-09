@@ -1,5 +1,146 @@
 # Phase 10.2: LinkedIn salary facts and alert-link evidence
 
+## Final website/incident-link increment — 2026-12-09
+
+This section supersedes earlier publication/deployment and missing-local-evidence
+statements below; those remain historical evidence. Verified starting point:
+`main`, `0d022587d2a1cd165327a10025f9854d4ea74d98` (merged PR #118).
+Working branch: `codex/phase10-2-links-brand`. The owner's modified MASTER_PLAN and
+accepted Phase 10.3/10.4 planning documents are preserved byte-for-byte and included
+in this working PR. No Phase 10.3 implementation is included.
+
+### Deployment versus salary acceptance
+
+The owner reports V49 deployed. This task did not inspect a deployment receipt or
+production Flyway history; it does not claim independent deployment verification.
+PR #118's merge and that deployment are distinct from BUG-001's still-pending
+**genuinely new-content salary acceptance**. Synthetic checks or historical display
+cannot close it. The existing BUG-001 reminder is unchanged.
+
+### BUG-003: actual evidence recovered, narrow correction prepared
+
+After explicit approval, one bounded Data API SELECT identified the incident by
+2026-12-01 observation, nine recognized cards and the already documented incident
+posting identity (LIMIT 2; exactly one match). The retained row has nine durable
+cards, eight historical unsupported links and NEEDS_REVIEW. One Gmail full-message
+read recovered the original message. No search of other mail, attachments, redirect
+following, intake, repair, replay or production write occurred.
+
+Only anonymized HTML anchor routes/order were retained in
+`src/test/resources/linkedin-alert-incident-2026-12-01-anonymized.html`.
+Posting/alert IDs, labels and every tracking value were replaced; no email text,
+headers, recipients or private identifiers were committed or printed. MIME was
+processed in memory, then discarded. Private metadata remains outside Git (0700
+parent, 0600 file).
+
+The retained HTML subset has 20 posting anchors for nine distinct, already supported
+numeric posting IDs; two alert-management anchors; and eight already supported
+search/alert-navigation anchors. The remaining management form is
+`https://www.linkedin.com/comm/jobs/jam/manage/<10-decimal-digit-alert-id>`.
+It is navigation, not a posting. The parser now ignores precisely this observed
+management shape on an already allowed HTTPS host, without credentials/ports, and
+only without jobId/currentJobId identity parameters. Unrecognized paths and numeric
+identity conflicts remain unresolved. No speculative posting-link form was added.
+The historical eight unsupported occurrences are not claimed to have all arisen
+from this HTML subset; no full-MIME replay or historical-row rewrite was performed.
+
+The regression imports the anonymized routes with two synthetic preexisting
+postings: nine cards/seven new vacancies, COMPLETE, durable deduplication on replay.
+Adding an unresolved posting link preserves all nine cards and NEEDS_REVIEW, also
+on replay. BUG-003 is **implemented and locally verified, pending independent
+review and release**, not yet a production closure. The old incident row remains
+historical; this increment does not repair it.
+
+### Website links and brand delivery
+
+All existing outbound anchors (posting title, conditional Apply, stored report
+examples) now share HTTPS/host/no-credentials/control-character/length validation
+(previously duplicated for Apply and not shared by all anchors), and use `target="_blank" rel="noopener noreferrer"`. Invalid/missing
+links remain absent, with plain title/report text. Internal navigation is unchanged.
+409 refresh and Details use the same renderer; pending payloads, complete reason
+sets, session recovery and decision handling are unchanged.
+
+The approved PNG is reused byte-for-byte. `brand-icon.png.base64` is a deterministic
+base64 representation of `docs/design/telegram-job-agent-ai-avatar.png`, necessary
+for Terraform's text-content archive sources. A focused test enforces equality.
+Both Terraform and release packager include it. GET `/?asset=brand-icon` uses the
+existing public root route, served as image/png with isBase64Encoded=true. Only the
+exact asset query dispatches the image; other root/session queries retain HTML.
+The CSP adds only `img-src 'self'`; script/style/connect rules remain unchanged,
+with no remote host or data: allowance. The decorative 40x40 img has empty alt next
+to the visible brand. No API route resource, IAM change, plan_scope exception,
+activation change, service or always-on resource is added. Cache-Control remains
+no-store (N2). The evidence limits above remain unchanged (N3). Local Chrome at 320/375/1280px loaded it without CSP/JS errors
+or document overflow; this is a local preview, not physical-phone acceptance.
+
+### Executed checks and history
+
+From `/private/tmp/job-agent-phase10-2-links-brand-work`:
+
+- `node --test infra/page/tests/presentation.test.js`: 43/43 passed, including real
+  renderer unsafe/missing links, report examples, Details and 409 refresh attributes.
+- `node --test infra/page/tests/session-app.test.js infra/page/tests/read-recovery.test.js infra/page/tests/browser-session.test.js`:
+  32/32 passed, covering pending requests, reason sets, focus/session and navigation.
+- `PYTHONDONTWRITEBYTECODE=1 /private/tmp/job-agent-working-message-evidence/sdk-venv/bin/python -m unittest infra.page.test_handler.PageTest.test_brand_asset_is_exact_approved_png_in_both_archives_and_handler`:
+  1/1 passed; the actual release zip was extracted and its handler executed. PNG
+  bytes, MIME/base64, CSP, markup and Terraform/release file parity were checked.
+- Same real-SDK Python, `-m unittest infra.release.tests.test_core infra.page.test_handler.PageTest.test_quality_is_owner_only_profile_scoped_and_bounds_examples infra.page.test_handler.PageTest.test_feedback_stale_or_failed_write_never_claims_success`:
+  10/10 passed. boto3 1.43.123 imported; no SDK/cloud operation was simulated as live
+  validation. Handler SDK calls were mocked/asserted absent where appropriate.
+- Approved `docker image inspect postgres:17.11-alpine testcontainers/ryuk:0.14.0 --format '{{.RepoTags}} {{.Id}}'`:
+  both local images available. Initial sandbox socket denial was corrected through
+  technical escalation; no image was downloaded.
+- Approved `TESTCONTAINERS_PULL_POLICY=com.alexs.jobagent.LocalImagesOnlyPullPolicy TESTCONTAINERS_RYUK_CONTAINER_IMAGE=testcontainers/ryuk:0.14.0 ./mvnw -o -B -Dtest=LinkedInAlertParserTest,LinkedInIntakeIT test`:
+  clean first test run, 43/43 passed (19 parser + 24 intake), zero skipped/failed.
+  The log confirms the actual LocalImagesOnlyPullPolicy and local PostgreSQL 17.11.
+  No dependency download, image build/push or broad suite was run.
+- Installed Chrome/CDP, loopback-only preview through the real static handler:
+  320/375/1280px, exact PNG loaded at 40px, no document overflow or CSP/JS errors.
+  Initial sandbox bind denial was corrected with technical escalation. Synthetic
+  navigation visibility was used; no owner authentication/API acceptance is claimed.
+- Final working-tree whitespace checks include untracked files. No migrations,
+  salary/evaluation/Telegram suites or scan were repeated: these contracts did not
+  change. Remote CI/Sonar and production acceptance were not run in this task.
+
+Read history: two initial CLI attempts failed (sandbox and then external); the
+wrapper had over-redacted stderr, so their precise AWS causes are not established.
+An explicitly approved corrected diagnostic repeat succeeded: one incident match,
+then one Gmail read. No successful query/message read was repeated. A memory-cleanup
+helper initially rejected an unserializable value; it was corrected to null without
+another external read or test rerun. No code/test failure occurred.
+
+### Narrow brand deployment correction — 2026-12-09
+
+The initially proposed `/brand-icon.png` route was incompatible with the existing
+release scope and bootstrap API permissions. It has been removed; only the
+preexisting root route is used. Neither IAM, plan_scope nor activation configuration
+was broadened. PNG bytes, binary encoding, same-origin CSP and archive parity are
+unchanged. Root requests with absent, unrelated or session queries still serve the
+page; a mixed asset/session query also serves HTML. N1 now describes newly shared
+validation accurately; N2 no-store and N3 evidence limits are retained.
+
+Focused verification: packaged PNG/handler and root-query regressions, existing
+session-context regression and release-core checks passed (11 tests). Tracked and
+untracked whitespace checked. Parser/Maven/Docker and browser layout checks were
+not repeated: this correction changes only dispatch, markup, route declaration
+and their tests/docs. Earlier browser measurements apply to the unchanged layout,
+not independent validation of the corrected query URL in a live deployment.
+
+### Review, release and acceptance
+
+Request **one narrow independent review** of the changed parser/navigation, real-case
+anonymization, outbound links and asset packaging/CSP. Preserve all agreed documents.
+Do not repeat the project audit or closed salary findings.
+
+After owner publication, use the existing automated pipeline for one real coordinated
+increment. The parser correction requires at most one immutable Java image build/push;
+UI-only work alone would reuse the deployed image. No migration is added. Expect one
+reviewed saved plan/apply and page archive update, with no new API route resource; preserve
+all settings, privileges, intake boundary and historical data. No provider collection
+or processing replay is needed for this UI acceptance. Verify outbound links after
+Details/409 refresh and draft retention, plus icon/header on desktop/narrow screens.
+BUG-001 new-content acceptance and its reminder remain independent and open.
+
 ## Scope and baseline
 
 Implementation base `198db9e68c31f5aba552d0c0fd820f67ab8db4ec`, branch

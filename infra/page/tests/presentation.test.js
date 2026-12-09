@@ -67,6 +67,8 @@ test("card preserves attribution, actionable uncertainty and distinct owner judg
   const apply=card.children.find(c => c.tag === "a");
   assert.equal(apply.href, vacancy.applicationUrl);
   assert.equal(apply.rel, "noopener noreferrer");
+  assert.equal(apply.target, "_blank");
+  assert.equal(card.children.find(n=>n.tag==="h3").children[0].target, "_blank");
   assert.equal(apply.textContent, "Apply on the advertised application site");
   assert.doesNotMatch(text, /Save decision/); // No write against a missing/stale assessment.
 });
@@ -333,6 +335,9 @@ test("409 refreshes context and latest decision before explicit exact-request re
   assert.doesNotMatch(card.textContent,/Old title|Old location|Old description/);
   assert.equal(card.children.find(n=>n.tag==="h3").children[0].href,"https://example.test/new");
   assert.equal(card.children.find(child=>child.tag==="a").href,"https://example.test/new-apply");
+  for (const link of [card.children.find(n=>n.tag==="h3").children[0],card.children.find(n=>n.tag==="a")]) {
+    assert.equal(link.target,"_blank"); assert.equal(link.rel,"noopener noreferrer");
+  }
   assert.doesNotMatch(card.textContent,/old-apply/);
   assert.equal(reads.length,1);
   assert.equal(new URL(reads[0],"https://example.test").searchParams.get("vacancyId"),"1");
@@ -721,6 +726,9 @@ test("compact card loads source evidence only on Details through exact lookup", 
   assert.match(card.textContent,/Java or Kotlin required|Long stored source text/);
   assert.match(card.textContent,/Visits Frankfurt/);
   await details.listeners.toggle();assert.equal(context.requests.length,1);
+  for (const link of [card.children.find(n=>n.tag==="h3").children[0],card.children.find(n=>n.tag==="a")]) {
+    assert.equal(link.target,"_blank"); assert.equal(link.rel,"noopener noreferrer");
+  }
 });
 
 
@@ -857,4 +865,35 @@ test("salary explanations are specific in EN DE RU and never hide established ba
   }
   context.item={sourceFacts:{salaryStatus:"UNAVAILABLE"},unknowns:["SALARY_FACTS_UNAVAILABLE"]};
   assert.match(vm.runInContext("payText(item)",context),/does not mean the source omitted pay/);
+});
+
+
+test("unsafe posting URLs remain plain titles and report links share the safe outbound contract", () => {
+  const context=app();
+  for (const url of [null,"","javascript:alert(1)","http://example.test/a","//example.test/a",
+    "https://user:pass@example.test/a","https://example.test/\npath","https://example.test/"+"a".repeat(2048)]) {
+    context.item={...vacancy,url};
+    const card=vm.runInContext('renderVacancy(item,"alex-de")',context);
+    assert.equal(card.children.find(n=>n.tag==="h3").children.length,0);
+    assert.match(card.textContent,/Posting link is unavailable/);
+  }
+  context.url="https://example.test/report-posting";
+  const link=vm.runInContext('outboundLink(url,"Report example")',context);
+  assert.equal(link.target,"_blank");assert.equal(link.rel,"noopener noreferrer");
+});
+
+test("quality report renders safe outbound examples and leaves unsafe examples as text", async () => {
+  const context=app();
+  const data={stored:2,roleRelevant:2,shortlisted:1,stages:[],exclusions:[],unknowns:[],feedback:[],
+    feedbackVacancies:0,crossSourceOverlap:0,sourceVersions:[],comparison:{},
+    examples:[{url:"https://example.test/posting",title:"Safe example",stage:"CANDIDATE"},
+      {url:"javascript:alert(1)",title:"Unsafe example",stage:"CANDIDATE"}]};
+  context.readRequest=async()=>({ok:true,json:async()=>data});
+  vm.runInContext('readRecovery.read=readRequest',context);
+  await vm.runInContext('loadQuality()',context);
+  const section=context.document.querySelector("#quality-details");
+  const nodes=[]; const walk=n=>{if(n?.children){nodes.push(n);n.children.forEach(walk);}};walk(section);
+  const links=nodes.filter(n=>n.tag==="a");
+  assert.equal(links.length,1);assert.equal(links[0].target,"_blank");assert.equal(links[0].rel,"noopener noreferrer");
+  assert.match(section.textContent,/Unsafe example/);
 });

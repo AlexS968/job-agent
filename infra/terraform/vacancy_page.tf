@@ -23,6 +23,10 @@ data "archive_file" "vacancy_page" {
     filename = "app.js"
   }
   source {
+    content  = file("${path.module}/../page/lambda/brand-icon.png.base64")
+    filename = "brand-icon.png.base64"
+  }
+  source {
     content  = file("${path.module}/../page/lambda/style.css")
     filename = "style.css"
   }

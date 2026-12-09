@@ -99,6 +99,40 @@ class LinkedInIntakeIT {
     }
 
     @Test
+    void incidentNavigationPreservesNineCardsSevenNewPostingsAndTruthfulReviewOnReplay() throws Exception {
+        String html;
+        try (var fixture = getClass().getResourceAsStream("/linkedin-alert-incident-2026-12-01-anonymized.html")) {
+            html = new String(java.util.Objects.requireNonNull(fixture).readAllBytes(), StandardCharsets.UTF_8);
+        }
+        mailbox.ids = List.of("seed");
+        mailbox.messages = Map.of("seed", message("seed", 1_795_000_000_000L,
+                "<a href='https://www.linkedin.com/comm/jobs/view/9100000001/'>Synthetic posting</a>"
+                + "<a href='https://www.linkedin.com/comm/jobs/view/9100000002/'>Synthetic posting</a>"));
+        assertEquals(2, intake.run(10).created());
+        mailbox.ids = List.of("incident");
+        mailbox.messages = Map.of("incident", message("incident", 1_795_000_001_000L, html));
+        var result = intake.run(10);
+        assertEquals(9, result.cards()); assertEquals(7, result.created()); assertEquals(0, result.reviewRequired());
+        assertEquals(9, count("vacancies"));
+        assertEquals(9, count("gmail_alert_cards WHERE message_id='incident'"));
+        assertEquals(1, count("gmail_alert_messages WHERE message_id='incident' AND status='COMPLETE' AND unsupported_links=0"));
+        int events = count("outbox_events"), sources = count("source_items");
+        assertEquals(1, intake.run(10).replayed());
+        assertEquals(events, count("outbox_events")); assertEquals(sources, count("source_items"));
+
+        mailbox.ids = List.of("mixed");
+        mailbox.messages = Map.of("mixed", message("mixed", 1_795_000_002_000L, html
+                + "<a href='https://www.linkedin.com/jobs/unresolved-posting/'>Unresolved posting</a>"));
+        assertEquals(1, intake.run(10).reviewRequired());
+        assertEquals(9, count("gmail_alert_cards WHERE message_id='mixed'"));
+        assertEquals(1, count("gmail_alert_messages WHERE message_id='mixed' AND status='NEEDS_REVIEW' AND unsupported_links=1"));
+        events = count("outbox_events"); sources = count("source_items");
+        assertEquals(1, intake.run(10).replayed());
+        assertEquals(9, count("vacancies"));
+        assertEquals(events, count("outbox_events")); assertEquals(sources, count("source_items"));
+    }
+
+    @Test
     void distinctMessagesShareVacancyAndReplayHasNoAdditionalEffect() {
         mailbox.ids = List.of("msg1", "msg2");
         mailbox.messages = Map.of("msg1", message("msg1", 1_795_000_000_000L,

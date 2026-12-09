@@ -64,6 +64,57 @@ class FakeDataApi:
 
 
 class PageTest(unittest.TestCase):
+    def test_brand_asset_is_exact_approved_png_in_both_archives_and_handler(self):
+        import base64
+        import re
+        import tempfile
+        import zipfile
+        from unittest.mock import patch
+        from infra.release.core import LAMBDAS, package
+        root = Path(__file__).resolve().parents[2]
+        approved = (root / "docs/design/telegram-job-agent-ai-avatar.png").read_bytes()
+        encoded = (root / "infra/page/lambda/brand-icon.png.base64").read_text().strip()
+        self.assertEqual(approved, base64.b64decode(encoded, validate=True))
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "page.zip"
+            package(root, "page", archive)
+            with zipfile.ZipFile(archive) as zipped:
+                self.assertEqual(set(LAMBDAS["page"][3]), set(zipped.namelist()))
+                terraform = (root / "infra/terraform/vacancy_page.tf").read_text()
+                declaration = terraform.split('data "archive_file" "vacancy_page" {', 1)[1].split('\n}', 1)[0]
+                self.assertEqual(set(zipped.namelist()), set(re.findall(r'filename = "([^\"]+)"', declaration)))
+                zipped.extractall(directory)
+            namespace = {"__file__": str(Path(directory) / "handler.py"), "__name__": "isolated_page"}
+            exec(compile((Path(directory) / "handler.py").read_text(), "handler.py", "exec"), namespace)
+            with patch.object(page.boto3, "client", side_effect=AssertionError("Static assets need no SDK calls")):
+                response = namespace["handler"]({"rawPath":"/", "queryStringParameters":{"asset":"brand-icon"}}, None)
+                html = namespace["handler"]({"rawPath":"/"}, None)
+            self.assertEqual(200, response["statusCode"])
+            self.assertEqual("image/png", response["headers"]["Content-Type"])
+            self.assertTrue(response["isBase64Encoded"])
+            self.assertEqual(approved, base64.b64decode(response["body"], validate=True))
+            self.assertIn("img-src 'self';", html["headers"]["Content-Security-Policy"])
+            self.assertNotIn("data:", html["headers"]["Content-Security-Policy"])
+            self.assertIn('<img src="/?asset=brand-icon" width="40" height="40" alt="">', html["body"])
+            routes = terraform.split('"page_assets"', 1)[1].split('\n}', 1)[0]
+            self.assertIn('"/"', routes)
+            self.assertNotIn('"/brand-icon.png"', routes)
+            self.assertEqual("no-store", response["headers"]["Cache-Control"])
+
+    def test_brand_query_preserves_root_and_session_queries_without_an_extra_route(self):
+        with patch.object(page.boto3, "client", side_effect=AssertionError("Root requests need no SDK calls")):
+            for query in [None, {}, {"code":"synthetic-code", "state":"synthetic-state"},
+                          {"asset":"unknown"}, {"asset":"brand-icon", "state":"synthetic-state"}]:
+                with self.subTest(query=query):
+                    result = page.handler({"rawPath":"/", "queryStringParameters":query}, None)
+                    self.assertEqual(200, result["statusCode"])
+                    self.assertEqual("text/html; charset=utf-8", result["headers"]["Content-Type"])
+                    self.assertNotIn("isBase64Encoded", result)
+                    self.assertIn("Job Agent AI", result["body"])
+            removed = page.handler({"rawPath":"/brand-icon.png"}, None)
+            self.assertEqual(404, removed["statusCode"])
+
+
     def setUp(self):
         self.env = patch.dict(os.environ, {"DB_CLUSTER_ARN": "cluster-test",
                                            "DB_READER_SECRET_ARN": "secret-test",
