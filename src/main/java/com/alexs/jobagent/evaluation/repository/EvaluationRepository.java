@@ -105,11 +105,11 @@ public class EvaluationRepository {
 
     public boolean countryConfirmed(VacancyEvaluationDTO current, LoadedProfileDTO profile,
                                     String policyVersion) {
-        Integer count = jdbc.queryForObject("SELECT count(*) FROM vacancy_evaluations WHERE vacancy_id = ? "
+        Integer count = jdbc.queryForObject("SELECT count(*) FROM vacancy_evaluations ev WHERE vacancy_id = ? "
                         + "AND vacancy_revision = ? AND profile_id = ? AND profile_version = ? "
                         + "AND criteria_hash = ? AND policy_version = CASE WHEN ? = 'rules-v3' "
                         + "AND (SELECT source_namespace FROM vacancies WHERE id = vacancy_id) = 'linkedin' "
-                        + "THEN 'rules-linkedin-location-v1' WHEN ? = 'rules-v3' "
+                        + "THEN (SELECT CASE WHEN policy_source.input_version='linkedin-posting-content-v2' THEN 'rules-linkedin-salary-v2' ELSE 'rules-linkedin-location-v1' END FROM public.source_items policy_source WHERE policy_source.id=ev.source_item_id) WHEN ? = 'rules-v3' "
                         + "AND (SELECT source_namespace FROM vacancies WHERE id = vacancy_id) = 'himalayas' "
                         + "THEN 'rules-himalayas-facts-v1' ELSE ? END "
                         + "AND extraction_work_id IS NOT DISTINCT FROM ? AND extraction_basis = ? "

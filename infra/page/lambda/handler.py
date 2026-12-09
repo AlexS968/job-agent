@@ -109,7 +109,7 @@ JOIN LATERAL (
   SELECT si.id AS source_item_id, si.listing_id
   FROM vacancy_sources vs JOIN source_items si ON si.id = vs.source_item_id
   WHERE vs.vacancy_id = v.id AND si.source_namespace = 'linkedin:gmail'
-    AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1')
+    AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1','linkedin-posting-content-v2')
   ORDER BY si.fetched_at DESC, si.id DESC LIMIT 1
 ) si ON TRUE
 JOIN gmail_alert_cards card ON card.source_item_id = si.source_item_id
@@ -127,7 +127,7 @@ LEFT JOIN LATERAL (
   WHERE e.vacancy_id = v.id AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision)
-    AND e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+    AND e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN (SELECT CASE WHEN policy_source.input_version='linkedin-posting-content-v2' THEN 'rules-linkedin-salary-v2' ELSE 'rules-linkedin-location-v1' END FROM public.source_items policy_source WHERE policy_source.id=e.source_item_id) ELSE 'rules-v3' END
     AND e.country_evidence_policy = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND e.criteria_hash = (SELECT criteria_hash FROM evaluation_profiles WHERE profile_id = :profile
       ORDER BY first_seen_at DESC, profile_version DESC LIMIT 1)
@@ -172,7 +172,7 @@ def current_shortlist_ctes(profile_filter, for_source_report=False):
   JOIN vacancies v ON v.id = e.vacancy_id
   JOIN employers em ON em.id = v.employer_id
   JOIN source_items si ON si.id = e.source_item_id
-  WHERE e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+  WHERE e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN (SELECT CASE WHEN policy_source.input_version='linkedin-posting-content-v2' THEN 'rules-linkedin-salary-v2' ELSE 'rules-linkedin-location-v1' END FROM public.source_items policy_source WHERE policy_source.id=e.source_item_id) ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
@@ -183,7 +183,7 @@ def current_shortlist_ctes(profile_filter, for_source_report=False):
     AND e.role_classification IN ('PREFERRED', 'RESERVE')
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
-      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
+      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1','linkedin-posting-content-v2'))
       OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1'))
 )
 """
@@ -227,7 +227,7 @@ FROM (
    SELECT e.id,e.vacancy_revision,e.policy_version,e.country_evidence_policy FROM vacancy_evaluations e
    WHERE e.vacancy_id=v.id AND e.source_item_id=si.id AND e.vacancy_revision=i.input_fingerprint
      AND e.profile_id=:profile AND e.profile_version=cp.profile_version AND e.criteria_hash=cp.criteria_hash
-     AND e.policy_version=CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace='linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+     AND e.policy_version=CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace='linkedin' THEN (SELECT CASE WHEN policy_source.input_version='linkedin-posting-content-v2' THEN 'rules-linkedin-salary-v2' ELSE 'rules-linkedin-location-v1' END FROM public.source_items policy_source WHERE policy_source.id=e.source_item_id) ELSE 'rules-v3' END
      AND e.country_evidence_policy=CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace='linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
    ORDER BY e.evaluated_at DESC,e.id DESC LIMIT 1
  ) e ON TRUE
@@ -237,10 +237,10 @@ FROM (
    JOIN gmail_alert_cards card ON card.source_item_id=observation.id
    WHERE vs.vacancy_id=v.id AND observation.listing_id=si.listing_id
      AND ((si.input_version='linkedin-alert-v1' AND observation.id=si.id)
-       OR(si.input_version='linkedin-posting-content-v1' AND observation.fetched_at<=si.fetched_at))
+       OR(si.input_version IN ('linkedin-posting-content-v1','linkedin-posting-content-v2') AND observation.fetched_at<=si.fetched_at))
    ORDER BY observation.fetched_at DESC,observation.id DESC LIMIT 1
  ) card ON TRUE
- WHERE v.id={vacancy} AND ((v.source_namespace='linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
+ WHERE v.id={vacancy} AND ((v.source_namespace='linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1','linkedin-posting-content-v2'))
    OR(v.source_namespace='himalayas' AND si.input_version='himalayas-search-v1')
    OR(v.source_namespace LIKE 'greenhouse:%' AND si.input_version='greenhouse-board-v1')
    OR(v.source_namespace LIKE 'lever:%' AND si.input_version='lever-postings-v1'))
@@ -307,7 +307,7 @@ WITH profile AS (
            e.vacancy_revision, e.country_eligibility, e.country_evidence FROM vacancy_evaluations e JOIN profile p
       ON p.profile_version = e.profile_version AND p.criteria_hash = e.criteria_hash
     WHERE e.vacancy_id = v.id AND e.source_item_id = si.id AND e.vacancy_revision = i.input_fingerprint
-      AND e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+      AND e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN (SELECT CASE WHEN policy_source.input_version='linkedin-posting-content-v2' THEN 'rules-linkedin-salary-v2' ELSE 'rules-linkedin-location-v1' END FROM public.source_items policy_source WHERE policy_source.id=e.source_item_id) ELSE 'rules-v3' END
       AND e.country_evidence_policy = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     ORDER BY e.evaluated_at DESC, e.id DESC LIMIT 1
   ) e ON TRUE
@@ -322,14 +322,14 @@ WITH profile AS (
     JOIN gmail_alert_cards card ON card.source_item_id = observation.id
     WHERE vs.vacancy_id = v.id AND observation.listing_id = si.listing_id
       AND ((si.input_version = 'linkedin-alert-v1' AND observation.id = si.id)
-        OR (si.input_version = 'linkedin-posting-content-v1' AND observation.fetched_at <= si.fetched_at))
+        OR (si.input_version IN ('linkedin-posting-content-v1','linkedin-posting-content-v2') AND observation.fetched_at <= si.fetched_at))
     ORDER BY observation.fetched_at DESC, observation.id DESC LIMIT 1
   ) card ON TRUE
   LEFT JOIN LATERAL (
     SELECT id, owner_decision, owner_reason, owner_reasons, evaluation_id, context_hash, context_version FROM review_feedback f
     WHERE vacancy_id = v.id AND profile_id = :profile AND {feedback_owner_sql('f')} ORDER BY id DESC LIMIT 1
   ) f ON TRUE
-  WHERE ((v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
+  WHERE ((v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1','linkedin-posting-content-v2'))
      OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1')
      OR (v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
      OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1'))
@@ -371,7 +371,7 @@ SELECT entries.id, entries.vacancy_id,
        entries.description_excerpt, entries.description_truncated, entries.posted_date_reported, entries.posted_relative,
        entries.date_precision, entries.working_arrangement, entries.availability_status, entries.acquired_at::text, entries.description_source,
        (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget, entries.country_evidence,
-       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, {SUMMARY_DATES_SQL}::text, public.source_facts_projection(source_facts.facts,false)::text AS source_facts, public.review_reason_set(entries.owner_reason,entries.owner_reasons)::text AS owner_reasons, public.website_vacancy_cohort(NULL) AS cohort_state, public.website_vacancy_cohort(entries.vacancy_id) AS intake_cohort, entries.expires_at::text AS expires_at
+       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, {SUMMARY_DATES_SQL}::text, public.source_facts_projection(CASE WHEN entries.input_version='linkedin-posting-content-v2' THEN CASE WHEN source_facts.facts->>'version'='linkedin-salary-facts-v2' THEN source_facts.facts ELSE jsonb_build_object('version','linkedin-salary-facts-v2','salaryStatus','UNAVAILABLE') END ELSE source_facts.facts END,false)::text AS source_facts, public.review_reason_set(entries.owner_reason,entries.owner_reasons)::text AS owner_reasons, public.website_vacancy_cohort(NULL) AS cohort_state, public.website_vacancy_cohort(entries.vacancy_id) AS intake_cohort, entries.expires_at::text AS expires_at
 FROM (SELECT count(*) AS total FROM filtered) totals
 LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY /* publication_order */ LIMIT :limit OFFSET :offset) entries ON TRUE
 LEFT JOIN public.source_item_facts source_facts ON source_facts.source_item_id=entries.source_item_id
@@ -416,7 +416,7 @@ def filtered_vacancy_sql(filters, cohort=None):
 # Exact owner/profile recovery uses the same projection, including supported expired
 # observations. It never makes an expired observation a recommendation.
 VACANCY_LOOKUP_SQL = SQL.replace(SUMMARY_DATES_SQL,"entries.date_facts").replace(
-    "public.source_facts_projection(source_facts.facts,false)", "public.source_facts_projection(source_facts.facts,true)"
+    "public.source_facts_projection(CASE WHEN entries.input_version='linkedin-posting-content-v2' THEN CASE WHEN source_facts.facts->>'version'='linkedin-salary-facts-v2' THEN source_facts.facts ELSE jsonb_build_object('version','linkedin-salary-facts-v2','salaryStatus','UNAVAILABLE') END ELSE source_facts.facts END,false)", "public.source_facts_projection(CASE WHEN entries.input_version='linkedin-posting-content-v2' THEN CASE WHEN source_facts.facts->>'version'='linkedin-salary-facts-v2' THEN source_facts.facts ELSE jsonb_build_object('version','linkedin-salary-facts-v2','salaryStatus','UNAVAILABLE') END ELSE source_facts.facts END,true)"
 ).replace(
     "WHERE ((v.source_namespace", "WHERE v.id = :vacancy_id AND ((v.source_namespace", 1
 ).replace("    AND (expires_at IS NULL OR expires_at > now())\n", "", 1)
@@ -488,7 +488,7 @@ WITH active_sources AS (
   JOIN vacancy_evaluations e ON e.vacancy_id = cs.vacancy_id AND e.source_item_id = cs.source_item_id
   JOIN profiles p ON p.profile_id = e.profile_id AND p.profile_version = e.profile_version
                  AND p.criteria_hash = e.criteria_hash
-  WHERE cs.rank = 1 AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+  WHERE cs.rank = 1 AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN (SELECT CASE WHEN policy_source.input_version='linkedin-posting-content-v2' THEN 'rules-linkedin-salary-v2' ELSE 'rules-linkedin-location-v1' END FROM public.source_items policy_source WHERE policy_source.id=e.source_item_id) ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
@@ -569,7 +569,7 @@ WITH active_sources AS (
   JOIN source_items si ON si.id = e.source_item_id
   JOIN active_sources a ON a.namespace = si.source_namespace
   JOIN vacancies v ON v.id = e.vacancy_id
-  WHERE e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+  WHERE e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN (SELECT CASE WHEN policy_source.input_version='linkedin-posting-content-v2' THEN 'rules-linkedin-salary-v2' ELSE 'rules-linkedin-location-v1' END FROM public.source_items policy_source WHERE policy_source.id=e.source_item_id) ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
@@ -577,7 +577,7 @@ WITH active_sources AS (
     AND e.country_evidence_policy = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
-      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
+      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1','linkedin-posting-content-v2'))
       OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1'))
   ORDER BY e.vacancy_id, e.evaluated_at DESC, e.id DESC
 ), classified AS (
@@ -618,7 +618,7 @@ WITH active_sources AS (
   JOIN source_items si ON si.id = e.source_item_id
   JOIN active_sources a ON a.namespace = si.source_namespace
   JOIN vacancies v ON v.id = e.vacancy_id
-  WHERE e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'rules-linkedin-location-v1' ELSE 'rules-v3' END
+  WHERE e.profile_id = :profile AND e.policy_version = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'rules-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN (SELECT CASE WHEN policy_source.input_version='linkedin-posting-content-v2' THEN 'rules-linkedin-salary-v2' ELSE 'rules-linkedin-location-v1' END FROM public.source_items policy_source WHERE policy_source.id=e.source_item_id) ELSE 'rules-v3' END
     AND EXISTS (SELECT 1 FROM vacancy_evaluation_inputs fingerprint
       WHERE fingerprint.vacancy_id = e.vacancy_id AND fingerprint.source_item_id = e.source_item_id
         AND fingerprint.input_fingerprint = e.vacancy_revision
@@ -626,7 +626,7 @@ WITH active_sources AS (
     AND e.country_evidence_policy = CASE WHEN v.source_namespace='himalayas' AND e.policy_version='rules-himalayas-facts-v1' THEN 'country-himalayas-facts-v1' WHEN v.source_namespace = 'linkedin' THEN 'country-linkedin-v1' ELSE 'country-v1' END
     AND ((v.source_namespace LIKE 'greenhouse:%' AND si.input_version = 'greenhouse-board-v1')
       OR (v.source_namespace LIKE 'lever:%' AND si.input_version = 'lever-postings-v1')
-      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1'))
+      OR (v.source_namespace = 'linkedin' AND si.input_version IN ('linkedin-alert-v1','linkedin-posting-content-v1','linkedin-posting-content-v2'))
       OR (v.source_namespace = 'himalayas' AND si.input_version = 'himalayas-search-v1'))
 ), matched_versions AS (
   SELECT newer.id AS newer_id, older.id AS older_id,
@@ -743,6 +743,7 @@ REPORT_SOURCE_NAMESPACES = """
   SELECT 'linkedin:gmail' AS namespace, 'linkedin-alert-v1' AS input_version, 'LINKEDIN' AS channel,
          NULL::text AS employer_name
   UNION ALL SELECT 'linkedin:brightdata', 'linkedin-posting-content-v1', 'LINKEDIN', NULL
+  UNION ALL SELECT 'linkedin:brightdata', 'linkedin-posting-content-v2', 'LINKEDIN', NULL
   UNION ALL SELECT 'himalayas', 'himalayas-search-v1', 'HIMALAYAS', NULL
   UNION ALL SELECT namespace,
                    CASE WHEN platform = 'GREENHOUSE' THEN 'greenhouse-board-v1' ELSE 'lever-postings-v1' END,
@@ -1116,11 +1117,13 @@ def explain_vacancy(item):
                  if item.get("roleClassification") in ("PREFERRED", "RESERVE") else
                  "Role relevance is not established. Job Agent needs more title or description evidence.")
     questions = {
+        "SALARY_FACTS_UNAVAILABLE": "Stored pay facts are unavailable; this does not mean the source omitted pay.",
+        "SALARY_NOT_COMPARABLE": "Pay is stated but cannot be compared with the profile currency or period; no conversion is assumed.",
+        "SALARY_EVIDENCE_UNRESOLVED": "Source pay evidence is incomplete or conflicting; inspect Details.",
         "SALARY_UNKNOWN": "The stored assessment has unresolved salary terms — compare the saved source evidence or ask the employer.",
         "WORK_ELIGIBILITY_UNCONFIRMED": "Permission to work from the selected country is unconfirmed — ask the employer; the owner must check personal authorization separately.",
         "ROLE_NOT_ESTABLISHED": "Role details are unclear — Job Agent needs source evidence; the owner can inspect the posting.",
         "ROLE_CANDIDATE_UNCERTAIN": "Java/backend relevance is unclear — Job Agent needs more description evidence; the owner can inspect the posting.",
-        "SALARY_NOT_COMPARABLE": "Salary terms cannot be compared reliably — ask the employer for currency, period and range.",
         "CONFLICTING_COUNTRY_ELIGIBILITY": "Work-country statements conflict — ask the employer which restriction applies.",
         "REMOTE_POLICY_UNKNOWN": "Remote terms are unclear — check the posting or ask the employer.",
     }
@@ -1255,7 +1258,7 @@ def summary_item(item):
             result["dateFacts"][key]={k:bounded_text(v,240) for k,v in result["dateFacts"][key].items()
                 if k in ("kind","value","field","precision","status","checkedAt","wording")}
     facts=item.get("sourceFacts") or {}
-    result["sourceFacts"]={k:v for k,v in facts.items() if k in ("version","employer","salary","contract","workload","arrangement")}
+    result["sourceFacts"]={k:v for k,v in facts.items() if k in ("version","employer","salary","salaryStatus","contract","workload","arrangement")}
     for key in ("employer","contract","workload","arrangement"):
         if key in result["sourceFacts"]: result["sourceFacts"][key]=bounded_text(result["sourceFacts"][key],180)
     explanation=item.get("explanation") or {}

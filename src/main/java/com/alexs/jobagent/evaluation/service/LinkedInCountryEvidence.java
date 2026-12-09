@@ -35,7 +35,7 @@ final class LinkedInCountryEvidence {
 
     static CountryEvidencePolicy.CountryEvidence assess(VacancyReadDTO vacancy, SourceEvidenceDTO source,
                                                          JsonNode raw, String country) {
-        boolean acquired = "linkedin-posting-content-v1".equals(source.inputVersion());
+        boolean acquired = ("linkedin-posting-content-v1".equals(source.inputVersion()) || "linkedin-posting-content-v2".equals(source.inputVersion()));
         if (!acquired && !"linkedin-alert-v1".equals(source.inputVersion())) {
             return result(UNKNOWN, "Unsupported LinkedIn observation", source, "input_version");
         }

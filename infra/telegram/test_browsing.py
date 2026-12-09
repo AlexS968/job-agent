@@ -29,6 +29,59 @@ def screen(view="MENU", locale="en"):
 
 
 class BrowsingTest(unittest.TestCase):
+    def test_null_unknowns_match_empty_and_missing_for_salary_cards(self):
+        for locale in ('en', 'de', 'ru'):
+            for source in ('HIMALAYAS', 'LINKEDIN'):
+                for expanded in (False, True):
+                    with self.subTest(locale=locale, source=source, expanded=expanded):
+                        value = screen('CARD', locale)
+                        value['expanded'] = expanded
+                        value['card']['source'] = source
+                        value['card']['sourceFacts'] = {
+                            'salary': {'minSalary': 80000, 'maxSalary': 120000,
+                                       'currency': 'EUR', 'period': 'annual'}}
+                        value['card']['unknowns'] = []
+                        expected = ui.render_screen(value, None)
+                        value['card']['unknowns'] = None
+                        self.assertEqual(expected, ui.render_screen(value, None))
+                        del value['card']['unknowns']
+                        self.assertEqual(expected, ui.render_screen(value, None))
+
+    def test_salary_explanations_and_unavailable_facts_in_all_locales(self):
+        for locale in ('en','de','ru'):
+            value=screen('CARD',locale)
+            value['card']['sourceFacts']={'version':'linkedin-salary-facts-v2','salaryStatus':'AMBIGUOUS',
+                'salary':{'minSalary':80000,'maxSalary':80000,'currency':'USD','period':'year','basis':'BASE'}}
+            value['card']['unknowns']=['SALARY_EVIDENCE_UNRESOLVED']
+            text=ui.render_screen(value,'https://example.test/')['text']
+            self.assertIn('80000 USD',text)
+            self.assertIn(ui.SALARY_COPY[locale]['BASE'],text)
+            self.assertIn(ui.SALARY_COPY[locale]['SALARY_EVIDENCE_UNRESOLVED'],text)
+            value['card']['sourceFacts']={'version':'linkedin-salary-facts-v2','salaryStatus':'UNAVAILABLE'}
+            value['card']['unknowns']=['SALARY_FACTS_UNAVAILABLE']
+            text=ui.render_screen(value,'https://example.test/')['text']
+            self.assertIn(ui.SALARY_COPY[locale]['SALARY_FACTS_UNAVAILABLE'],text)
+            self.assertNotIn('80000',text)
+
+    def test_linkedin_salary_facts_all_locales_and_details(self):
+        for locale in ('en','de','ru'):
+            value=screen('CARD',locale)
+            value['card']['sourceFacts']={'version':'linkedin-salary-facts-v2','salaryStatus':'STATED',
+                'salary':{'minSalary':210000,'maxSalary':300000,'currency':'USD','period':'year'},
+                'salaryEvidence':'Salary: USD 210,000–300,000 annually'}
+            value['card']['unknowns']=['SALARY_NOT_COMPARABLE']
+            compact=ui.render_screen(value,'https://example.test/')['text']
+            self.assertIn('USD',compact)
+            self.assertIn('210000',compact)
+            self.assertIn({'en':'year','de':'Jahr','ru':'год'}[locale],compact)
+            value['expanded']=True
+            detail=ui.render_screen(value,'https://example.test/')['text']
+            self.assertIn('Salary: USD 210,000–300,000 annually',detail)
+            value['card']['sourceFacts']['salaryStatus']='AMBIGUOUS'
+            value['card']['sourceFacts']['salary']={}
+            text=ui.render_screen(value,'https://example.test/')['text']
+            self.assertTrue(any(word in text for word in ('incomplete or conflicting','unvollständig','неполны')))
+
     def test_selection_menu_locales_and_no_counter(self):
         expected = {"en": ("For review", "Needs assessment"),
                     "de": ("Zur Prüfung", "Bewertung ausstehend"),

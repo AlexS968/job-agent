@@ -202,7 +202,35 @@ public class LinkedInAlertParser {
 
     private static String jobId(URI uri) {
         Matcher path = JOB_PATH.matcher(uri.getPath());
-        return path.find() ? path.group(1) : queryJobId(uri.getRawQuery());
+        String pathId = path.find() ? path.group(1) : null;
+        var ids = new java.util.LinkedHashSet<String>();
+        if (pathId != null) ids.add(pathId);
+        if (!collectQueryIds(uri.getRawQuery(), pathId != null, ids)) return null;
+        return ids.size() == 1 ? ids.iterator().next() : null;
+    }
+
+    private static boolean collectQueryIds(String query, boolean validPath, Set<String> ids) {
+        if (query == null) return true;
+        for (String parameter : query.split("&")) {
+            String[] pair = parameter.split("=", 2);
+            if (identityParameter(pair) && !collectQueryId(pair[1], validPath, ids)) return false;
+        }
+        return true;
+    }
+
+    private static boolean identityParameter(String[] pair) {
+        return pair.length == 2 && ("currentJobId".equals(pair[0]) || "jobId".equals(pair[0]));
+    }
+
+    private static boolean collectQueryId(String encoded, boolean validPath, Set<String> ids) {
+        try {
+            String id = URLDecoder.decode(encoded, StandardCharsets.UTF_8);
+            if (!id.matches("\\d{4,32}")) return validPath;
+            ids.add(id);
+            return true;
+        } catch (IllegalArgumentException malformed) {
+            return validPath;
+        }
     }
 
     private static CardFields fields(Element link, String jobId) {
@@ -307,26 +335,6 @@ public class LinkedInAlertParser {
             return "AUSTRIA";
         }
         return "UNKNOWN";
-    }
-
-    private static String queryJobId(String rawQuery) {
-        if (rawQuery == null) {
-            return null;
-        }
-        for (String parameter : rawQuery.split("&")) {
-            String[] pair = parameter.split("=", 2);
-            if (pair.length == 2 && ("currentJobId".equals(pair[0]) || "jobId".equals(pair[0]))) {
-                try {
-                    String id = URLDecoder.decode(pair[1], StandardCharsets.UTF_8);
-                    if (id.matches("\\d{4,32}")) {
-                        return id;
-                    }
-                } catch (IllegalArgumentException malformed) {
-                    return null;
-                }
-            }
-        }
-        return null;
     }
 
     private static void unsupported(int[] counts) {

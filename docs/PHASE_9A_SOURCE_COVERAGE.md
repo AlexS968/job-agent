@@ -4,6 +4,81 @@ On 2026-11-17 the owner agreed to implement LinkedIn-alert intake first, then mu
 
 The historical Tavily experiment began with a controlled AWS `source-discovery-once` task on 2026-11-17. Four Tavily requests returned 35 distinct URL leads. Five were checked, with zero confirmed associations, activations or new listings. The revised multi-channel implementation still needs live acceptance. The [Phase 9A.2 Source Report](#phase-9a2-protected-source-report) is prepared locally.
 
+## Phase 9 closeout reconciliation — 2026-12-09
+
+This update supersedes the older live-acceptance/pending-release wording below;
+those dated implementation and rollout records remain historical evidence.
+The current task performed evidence reconciliation, not another implementation,
+comprehensive audit, collection or release.
+
+### Genuine production discovery-to-import chain
+
+Owner-approved bounded Data API SELECTs read the following records on
+2026-12-09 at 15:24:57 UTC, using existing protected migrator access:
+
+| Link | Retained production evidence |
+| --- | --- |
+| Independent discovery | `source_discovery_candidates.id=757`, first search attempt `400`, first seen `2026-12-04 18:02:28.093111 UTC`; this is the search-discovery path, not a manually configured board. |
+| Employer/careers association | Verification attempt `499`, origin `automated-official-page`, method `source-verifier-auto-v2`, outcome `VERIFIED`, observed `2026-12-07 18:05:33.852811 UTC`; official employer domain `www.bvnk.com`, careers page `https://www.bvnk.com/eu/careers`, board evidence `https://job-boards.eu.greenhouse.io/bvnk`. |
+| Registry activation | Registry `34`, platform `GREENHOUSE`, region `global`, source `bvnk`, currently `VERIFIED` and active. `SourceVerificationService.persistVerified` activates a newly inserted conflict-free automatic association in the same transaction. The schema has no separate activation timestamp: verification time is not presented as an independently recorded activation time. |
+| Later attributed import | `greenhouse:bvnk`, source item `1899` linked through `vacancy_sources` to vacancy `1549`, first stored `2026-12-07 18:05:35.997698 UTC`, fetched `18:05:35.979667 UTC`; items `1900/1901` link to vacancies `1550/1551` immediately afterward. These are subsequent imports, not a claim about a separate later invocation. |
+
+Verification evidence hash:
+`f353d98b47a054f11fa14c7c278ea9f46fa2ef3a67d32f38f5b636cea0cb7ee4`.
+The production records, independent official-page evidence, automatic activation
+contract and later linked observations establish the required chain. This does
+not establish legal employer ownership, broad discovery coverage, candidate yield
+or personal work authorization. The independently discovered board is sufficient;
+no arbitrary source activation or forced validation run was needed.
+
+The inspected discovery/verification/registry/Greenhouse-ingestion files match the
+accepted deployed application revision `d72bc336dc0b2cb10914d12af5bcc98dfb2800b6`.
+The existing `SourceDiscoveryIT.officialHomepageToCareersToAtsActivatesImportsAndReplaysWithoutDuplicates`
+exercises activation, attributed import and replay with synthetic inputs. Its
+retained test evidence supports the contract; it was not rerun and is not the
+production acceptance proof above.
+
+Private retained evidence: `/private/tmp/job-agent-phase9-closeout/production-chain-corrected.json`,
+`production-chain-read.json`, `read_chain.py` and `execution-history.md`. Temporary
+private files are not durable storage; the sanitized IDs/times/provenance above
+preserve the necessary chain in this document without raw payloads or credentials.
+
+### Whole-phase disposition
+
+| Area | Implementation / checks reused | Production / owner acceptance | Disposition |
+| --- | --- | --- | --- |
+| 9A | Existing discovery/verifier/import and Source Report reviews, tests and PRs #68–73; unchanged code was not retested. | New bounded read establishes the BVNK chain; 2026-11-25 Source Report reader/navigation acceptance retained. | Previously missing chain now proved. Coverage remains sample/identity bounded. |
+| 9B | PR #74 review and synthetic nonzero/overlap fixtures retained. | First release and completed-month empty-state/session navigation accepted by owner on 2026-11-25. | Accepted observed-counts release; comparable trends/skill coverage remain unavailable. |
+| 9C | Existing enrichment/session/feedback reviews and recorded local checks retained; no new audit claimed. | One-record acquisition and settled accounting; login/reload/logout/re-login and real refresh with unchanged deadline completed. Later V48 website release and owner acceptance retained. | Planned acceptance complete within the retained bug deferrals; no automatic billing-renewal claim. |
+
+The website/current/archive release for `d72bc336dc0b2cb10914d12af5bcc98dfb2800b6`
+completed through [run 48283052944](https://github.com/AlexS968/job-agent/actions/runs/48283052944)
+and was accepted by the owner; see the [release record](PRODUCTION_RELEASE_AUTOMATION.md#first-real-automated-release-completed-and-accepted--2026-12-09).
+BUG-002/004 are complete for that accepted increment. Current authenticated browsing
+passed (BUG-007); the historical 502 root cause remains unproved. The owner resolved
+the last BUG-008 route-evidence gap with one authenticated `/linkedin` GET on
+2026-12-09: `{"status":200,"structureOK":true}`; scope and limits are in
+[BUGS.md](BUGS.md). A physical-phone
+website check was not independently evidenced: the supplied phone image showed
+Telegram. This does not reopen the owner-accepted website release.
+
+Closure: **Phase 9 closed within the owner-requested evidence-bounded scope on
+2026-12-09**, after the independent narrow review returned no blockers and the owner
+completed its final D1 route check. The review was static and reused the retained
+production JSON; it did not independently repeat the SQL reads. The owner check
+reported HTTP 200 and a valid bounded structure, without exporting private data.
+The chain has no separate activation timestamp or direct candidate-to-verification
+foreign key, and its import namespace is also used by configured-board imports;
+identity, matching official-page evidence and timing support the accepted linkage,
+not an exclusive execution-path claim. No new audit, collection or cloud mutation
+is authorized by closure. Documentation awaits the next working PR.
+BUG-001/003 are the next retained Phase 10.2 increment before 10.3;
+BUG-005/006, portfolio README and the custom domain are deferred until between
+10.4 and 10.5. Domain name, registrar and annual budget remain unselected. Link/new-tab and existing-avatar UI
+improvements belong to suitable later UI work; Telegram-to-website sign-in handoff
+is last in the entire project backlog. Existing spending safeguards and D1 remain:
+no historical acquisition, enrichment, backfill, reassessment or reevaluation.
+
 ## Domain-scoped vacancy search evidence (2026-11-19)
 
 Domain-scoped web search found specific backend postings on `job-boards.greenhouse.io`, `jobs.lever.co` and `jobs.ashbyhq.com`. Broad role names such as Backend Engineer and Software Engineer can surface relevant postings when Java or Spring appears in the description. The posting URL identifies a candidate board to check directly. The checks below establish which postings were readable at the time of the sample.

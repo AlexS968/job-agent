@@ -1,5 +1,107 @@
 # Job Agent: Complete delivery plan
 
+
+## Current owner delivery order — 2026-12-09
+
+This dated disposition supersedes conflicting sequencing and pending-release
+wording in the historical records below and in supporting documents. Keep those
+records as evidence; do not repeat already completed implementation, audits or
+cloud operations just because an older status was not updated.
+
+### Phase 9 acceptance reconciliation — 2026-12-09
+
+The missing 9A chain is now established by approved bounded production SELECTs:
+search lead `757` / attempt `400` -> BVNK official careers verification `499` ->
+active verified registry `34` -> later attributed `greenhouse:bvnk` observations
+`1899`–`1901`, linked to vacancies `1549`–`1551` on 2026-12-07. See the
+[closeout evidence and limitations](docs/PHASE_9A_SOURCE_COVERAGE.md#phase-9-closeout-reconciliation--2026-12-09).
+No source activation, provider request or collection was performed for this check.
+9B owner acceptance, completed 9C session/accounting checks and the accepted V48
+website release are reused. Following the owner's instruction to complete Phase 9,
+the independent narrow review found no blockers. The owner then completed the last
+route check: authenticated same-origin `GET /linkedin?profile=alex-de&limit=1&offset=0`
+returned `{"status":200,"structureOK":true}` on 2026-12-09. **Phase 9 is closed within
+its agreed evidence-bounded scope.** BUG-007 historical 502 causation remains
+unproved; the route check is not a full-volume, all-profile acceptance claim.
+No broad audit or successful suite was repeated. Documentation publication remains
+pending with the next working PR.
+The historical pending statements below are superseded by this dated reconciliation;
+the owner's retained Phase 10.2 work and later deferrals below are unchanged.
+
+### Completed current release
+
+Phase 10.1 is owner-accepted, including the Telegram avatar. The first real
+automated website release completed successfully for application revision
+`d72bc336dc0b2cb10914d12af5bcc98dfb2800b6`, with V48, verified artifacts and restored
+operational states. The owner accepted and closed the website/current/archive
+increment on 2026-12-09. See the [release record](docs/PRODUCTION_RELEASE_AUTOMATION.md#first-real-automated-release-completed-and-accepted--2026-12-09)
+and [Actions run 48283052944](https://github.com/AlexS968/job-agent/actions/runs/48283052944).
+The S3 permission correction and closeout were subsequently merged in PR #117;
+that source/documentation publication is not another application deployment.
+A separate physical-phone website layout check was not independently evidenced;
+the submitted phone screenshot showed the Telegram chat. Do not report it as a
+passed mobile check or reopen the owner-accepted release on that basis.
+
+### Gate before Phase 10.3: the remaining retained Phase 10.2 work
+
+1. **BUG-001, new LinkedIn arrivals:** extract supported salary evidence from newly
+   acquired descriptions into shared structured facts; retain amount/range,
+   currency, period and provenance. Distinguish missing, ambiguous and
+   non-comparable pay. No invented FX conversion, historical acquisition,
+   extraction backfill or reevaluation is included.
+2. **BUG-003, LinkedIn alert links:** recover anonymized examples of the actually
+   unsupported forms and support legitimate posting links with the existing
+   HTTPS/host/job-ID validation and replay guarantees. Do not assume short links
+   caused the recorded failure or follow redirects during implementation tests.
+3. **Small agreed website follow-ups:** outbound posting/application links open
+   in a new tab; reuse the existing Telegram avatar in the website header.
+   Combine these with a suitable related UI correction, not an avatar-only PR.
+
+Do not start Phase 10.3 until this retained block is closed, except for tasks
+explicitly moved by the owner below. On 2026-12-09 the owner moved the custom
+domain to between 10.4 and 10.5, alongside the portfolio README. The name,
+registrar and annual budget still require owner selection; no purchase, DNS,
+origin or callback change is authorized. Domain work no longer blocks 10.3/10.4.
+
+### Agreed sequence after that gate
+
+1. **10.3 — interested-vacancy skills and owner inventory:** retain the existing
+   evidence/alias/required-versus-preferred contract and show the applicable skill
+   evidence on both the website and Telegram. Do not broaden it into an unrelated
+   ranking/evaluation redesign.
+2. **10.4 — LLM-assisted applications and outcomes:** integrate the approved LLM
+   path for fact-grounded CV/cover-letter drafts, explicit owner approval and
+   traceable outcomes. Provider/model and costs require the phase's agreed plan;
+   using a coding assistant is not application-level LLM integration.
+3. **Between 10.4 and 10.5 — deferred work:** BUG-005 provider free-credit renewal /
+   accounting evidence, BUG-006 Telegram budget/accounting notifications and the
+   portfolio README and custom-domain selection/rollout. Existing reservations, paid-overage denial and safety
+   controls remain active. Establish provider evidence before promising automatic
+   renewal. These items no longer block 10.3/10.4.
+4. **10.5 — evidence-linked career analysis:** use stored skill, market and outcome
+   evidence with cited retrieval; select any RAG mechanism when designing this
+   phase, without prematurely requiring embeddings, pgvector or a new service.
+5. Continue the already agreed later project phases. Optional Phase 11 and
+   invitation-only/profile Phase 12 retain their existing scope. Keep the final
+   sign-in follow-up at the end if further project stages are added.
+
+**Last item in the entire project backlog:** secure Telegram-to-website sign-in
+handoff without repeated credential entry. Schedule it after every already planned
+project phase, including later additions, not immediately after 10.5. It must
+establish a verified, account-bound browser session; an ordinary URL is not an
+authentication mechanism. No implementation or deployment is authorized now.
+
+### Storage constraint for later document features
+
+The owner-approved S3 ListBucket grant permits key-name listing of the current
+private service-data bucket. No resumes, personal documents or person-named files
+may be stored there under that acceptance. Review document storage and the grant
+again before Phase 10.4 (or another phase) introduces private CV/documents. The
+future S3 document architecture below is planned, not permission to ignore this
+condition or upload personal files now.
+
+## Historical delivery records and original phase contracts
+
 Status: 2026-11-28. Phase 5 is closed for its agreed AWS delivery scope: a controlled two-profile batch exited 0 on 2026-11-11, and EventBridge Scheduler invoked RunTask at 19:00:49 Europe/Berlin on 2026-11-12. Both runs produced DE/AT `PUBLISHED` markers and delivered both emails; Aurora returned to 0 ACU. The 2026-11-12 stopped-task record was unavailable, so its exit code was not independently checked. The earlier Scheduler PassRole failure was corrected. Phase 6 closed on 2026-11-15 under the owner-agreed criterion: an earlier controlled combined publication was verified, and the replacement image passed a controlled startup/no-replay run and returned Aurora to 0 ACU. Full publication on that image and its ordinary scheduled invocation were not observed. Earlier Phase 5 database, restore, SQS and security milestones remain documented in the Phase 5 records. Phase 3 and Phase 4 are not declared complete. This is the authoritative development entry point. `PROJECT_PLAN.md` and `FIRST_INCREMENT.md` contain supporting detail; this plan takes precedence in a conflict.
 
 Latest Phase 9 closeout update, 2026-12-01: the final real browser refresh passed (HTTP 200, ACTIVE, unchanged absolute deadline). The remaining planned session check is complete. Known bugs are tracked in [docs/BUGS.md](docs/BUGS.md), including newly observed authenticated vacancy-list HTTP 502 requiring audit triage. The handover and workflow/instruction package are now prepared locally; next are owner review/publication, requested new role environments and the independent comprehensive Claude audit of 9A/9B/9C before official Phase 9 closure; no whole-phase completion is claimed here.
@@ -97,9 +199,10 @@ Then introduce `evaluation_criteria`, `vacancy_evaluations`, `review_feedback`, 
 | 9B. Monthly vacancy observations | The [Market Analysis view](docs/PHASE_9A_SOURCE_COVERAGE.md#phase-9b-market-analysis) compares observed vacancy counts for two completed Berlin calendar months. | The owner accepted and closed the first release on 2026-11-25 after AWS verification. The report shows time windows, source mix, confirmed overlap and unknown coverage. Market, employer and skill trends remain unavailable until comparable evidence supports them. Application outcomes enter after Phase 10.4. |
 | 9C. LinkedIn review readiness and shared vacancy browsing | Apply dates, freshness, filters and sorting to all current and future source channels. Make the dominant LinkedIn-alert stream useful before mobile review: preserve and explain advertised geography separately from evidence of permission to work from DE/AT; correct supported old cards through a reviewed bounded repair; show original posting links, known posting date or age, alert receipt and first-stored time without conflating them; show freshness and uncertainty so returning after several days does not lose unseen vacancies. Review the owner session behavior and page usability needed for Telegram handoff. | Real LinkedIn cards can be reviewed with source, role, location, date provenance and an honest next action. A missing posting date or work-country permission stays unknown. The owner can distinguish newly seen, previously seen and availability-unverified vacancies; no arbitrary fixed three-day cutoff silently hides them. |
 | 10.1. Telegram vacancy review and web filters | Review vacancies on demand in a private Telegram chat with enough evidence and the original posting link to make a decision. Save Interested, Not a fit, or Needs clarification with the applicable reason for reviewable stored vacancies, including LinkedIn observations with unknown country eligibility. Use the same per-profile decision history on the web. Show undecided, interested and needs-clarification vacancies by default; provide a separate filter for rejected vacancies and allow revisions. Keep reports on the protected website. | A decision made in either interface appears in the other for the same vacancy and profile. Repeated delivery creates no duplicate feedback. Rejected vacancies are hidden by default and remain reviewable. Unknown geography or missing evidence is shown, not promoted to a recommendation. |
-| 10.2. Website redesign and portfolio README | Immediately after Telegram review, redesign the protected vacancy and report pages with clear navigation, readable cards/tables, consistent typography and spacing, responsive layouts, accessible controls and useful loading/empty/error states. Rewrite README as an interview-ready project showcase: purpose, user value, how it works, verified capabilities, stack and engineering decisions, clickable previews/links to current AWS infrastructure, CI/CD and data-flow diagrams, and a concise development overview. Move detailed operational commands and PR history to linked documentation while preserving useful evidence. | The owner accepts representative desktop/mobile screens. A reviewer can open README, understand the project and follow working diagram links without reading PR history. Diagrams distinguish deployed behavior from future design; public material contains no private inputs or credentials. |
-| 10.3. Interested-vacancy skills and owner inventory | Extract evidence-backed required and preferred skills from vacancies the owner marks Interested, normalize aliases while retaining the source wording, and show a protected skills table. List a skill when it occurs in at least two distinct interested vacancies. Let the owner mark whether they have it, lack it or have not assessed it, and revise that answer. Show a per-vacancy skill comparison and explain missing evidence. | The table traces each skill to at least two distinct interested vacancies and their source evidence. Per-vacancy comparisons distinguish required from preferred and known from unknown owner skills. Example 70%/30% coverage is not a fixed suitability cutoff; any scoring or threshold needs owner review against real examples, and missing mandatory skills, experience and work-country eligibility remain separate. |
-| 10.4. Applications and outcomes | Career profile, S3 CV versions, AI-proposed updates to the approved base CV as experience grows, a vacancy-tailored CV draft and a tailored Bewerbungsschreiben, approval and outcomes. | Use verified facts and require owner approval for document sending. Vacancy → application → approved CV version → outcome remains traceable. |
+| 10.2. Website redesign and retained data/link corrections | The website/current/archive increment is deployed and owner-accepted; retain its responsive, readable and accessible browsing contract. Close BUG-001/003 for new LinkedIn arrivals and the Phase 9 acceptance/status tails listed in the 2026-12-09 disposition before skills work. Provider accounting/notices and portfolio README move after 10.4. | Existing release acceptance remains evidence, with mobile/route limits explicit. Salary facts and legitimate alert links are tested without historical backfill; Phase 9 closure has a documented evidence/disposition basis. Custom-domain work is explicitly deferred to between 10.4 and 10.5; its name, registrar and budget remain unselected. |
+| 10.3. Interested-vacancy skills and owner inventory | Extract evidence-backed required and preferred skills from vacancies the owner marks Interested, normalize aliases while retaining the source wording, and show a protected skills table with corresponding skill evidence in Telegram. List a skill when it occurs in at least two distinct interested vacancies. Let the owner mark whether they have it, lack it or have not assessed it, and revise that answer. Show a per-vacancy skill comparison and explain missing evidence. | The table traces each skill to at least two distinct interested vacancies and their source evidence. Per-vacancy comparisons distinguish required from preferred and known from unknown owner skills. Example 70%/30% coverage is not a fixed suitability cutoff; any scoring or threshold needs owner review against real examples, and missing mandatory skills, experience and work-country eligibility remain separate. |
+| 10.4. LLM-assisted applications and outcomes | Career profile, S3 CV versions, AI-proposed updates to the approved base CV as experience grows, a vacancy-tailored CV draft and a tailored Bewerbungsschreiben, approval and outcomes. | Use verified facts and require owner approval for document sending. Vacancy → application → approved CV version → outcome remains traceable. |
+| Between 10.4 and 10.5. Deferred accounting, notices, README and domain | Establish verified provider-period/accounting evidence for BUG-005, deliver deduplicated Telegram warnings for BUG-006, publish an evidence-based portfolio README with architecture/CI/CD/data-flow diagrams and approved screenshots, and select/review the custom domain before an authorized rollout. | Keep spending safeguards, unresolved-work accounting and truthful delivery state; no assumed monthly refill or paid continuation. README distinguishes deployed behaviour from plans and contains no private inputs. These tasks do not block 10.3/10.4. |
 | 10.5. Evidence-linked AI career analysis | After owner decisions, skill evidence and application outcomes are available, analyze the Market Analysis report and stored evidence to propose cited career directions and next actions. Select paid LLM/search providers and costs before integration. | AI output distinguishes observed facts from inference; the owner reviews every proposed action. No automatic criteria changes, skill claims or applications. |
 | 11. Optional ML | Consider a separate model only with sufficient data and measurable benefit. | Comparison supports the decision; this phase may be omitted. |
 | 12. Invitation-only accounts and configurable search profiles | Invite selected users to the website and Telegram bot. Give each account its own profiles, shortlists, decisions, skills inventory, CVs and application history. Reuse a shared corpus of public vacancies where appropriate. Support additional countries, professions and specializations through profile configuration. Pilot a non-Java profession, such as marketing or UI/UX design, and a country beyond Germany and Austria once source coverage and eligibility rules are verified. No billing or subscriptions are in scope. | Complete a security review before inviting others. Verify invitation, revocation, web/Telegram account linking and isolation of private data. Show useful results for the pilot profiles and explain source or eligibility gaps. Phase 11 is optional and does not block this phase. |

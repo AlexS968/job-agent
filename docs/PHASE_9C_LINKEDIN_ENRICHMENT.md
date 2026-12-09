@@ -1,6 +1,31 @@
 # Phase 9C: bounded LinkedIn posting enrichment
 
-Current transfer snapshot: [Project Handover Summary](PROJECT_HANDOVER.md), prepared 2026-12-01. It separates the completed release/session/accounting observations from known bugs and the pending comprehensive Phase 9 audit. Older pending/proposal paragraphs below are dated history, not the latest overall state.
+## Acceptance reconciliation — 2026-12-09
+
+The fixed session acceptance chain is complete: sign-in, reload preserving the
+absolute deadline, logout/Unauthorized, re-login and owner-operated real refresh
+(HTTP 200, ACTIVE, unchanged deadline). No physical two-hour wait or new MFA test
+is claimed. The one-fresh-posting provider acquisition, persistence, current-input
+checks and attributable one-credit settlement remain the existing cloud evidence;
+no account balance is asserted current merely from that dated checkpoint.
+
+The V48 website/current/archive release completed through run `48283052944` and
+was accepted by the owner. BUG-007 current authenticated browsing passed; its
+historical 502 causation is not conclusively known. The owner completed the final
+BUG-008 `/linkedin` check on 2026-12-09 and reported HTTP 200 with valid bounded
+structure; its exact scope is recorded in [BUGS.md](BUGS.md). No independent physical-phone website
+acceptance is claimed. Reuse existing reviews/local tests and production/owner
+observations as distinct evidence; no new comprehensive review or suite ran here.
+
+The [whole-phase reconciliation](PHASE_9A_SOURCE_COVERAGE.md#phase-9-closeout-reconciliation--2026-12-09)
+establishes the previously missing 9A chain. Following independent narrow review
+and the final owner route check, Phase 9 is closed within the owner's agreed scope.
+This supersedes old pending-session/release/audit next-action wording below;
+no comprehensive audit was repeated. BUG-001/003 remain next in Phase 10.2 before 10.3;
+BUG-005/006, portfolio README and the custom domain move to between 10.4 and 10.5. Retain all spending
+safeguards and D1: no historical acquisition, enrichment, backfill or reevaluation.
+
+Historical transfer snapshot: [Project Handover Summary](PROJECT_HANDOVER.md), prepared 2026-12-01. It separates the completed release/session/accounting observations from known bugs and the pending comprehensive Phase 9 audit. Older pending/proposal paragraphs below are dated history, not the latest overall state.
 
 Shared-release preparation, 2026-11-30: the inspected base is merged main
 `5319dfb77bd3fc7b69a04e73fc2538460d28032d` (PR #83). Historical implementation/check

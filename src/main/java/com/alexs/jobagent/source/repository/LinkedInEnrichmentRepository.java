@@ -22,9 +22,13 @@ public class LinkedInEnrichmentRepository {
     public LinkedInEnrichmentRepository(JdbcTemplate jdbc, LinkedInBudgetRepository budgets) { this.jdbc = jdbc; this.budgets = budgets; }
 
     public void enroll(long vacancyId, String jobId, String url, boolean skip) {
-        jdbc.update("INSERT INTO linkedin_enrichment_work(vacancy_id,job_id,canonical_url,status,reason) "
-                + "VALUES (?,?,?,?,?) ON CONFLICT (vacancy_id) DO NOTHING", vacancyId, jobId, url,
+        jdbc.update("INSERT INTO linkedin_enrichment_work(vacancy_id,job_id,canonical_url,status,reason,salary_facts_eligible) "
+                + "VALUES (?,?,?,?,?,true) ON CONFLICT (vacancy_id) DO NOTHING", vacancyId, jobId, url,
                 skip ? "SKIPPED" : "PENDING", skip ? "EXPLICIT_OTHER_PROFESSION" : null);
+    }
+
+    public boolean salaryFactsEligible(long vacancyId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT salary_facts_eligible FROM linkedin_enrichment_work WHERE vacancy_id=?", Boolean.class, vacancyId));
     }
 
     public boolean acquire(UUID token, Instant now) {
