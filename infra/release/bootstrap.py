@@ -93,6 +93,35 @@ def terraform_release_read_amendment(state):
     return result
 
 
+
+def terraform_bucket_refresh_reads(state):
+    """Complete the existing private bucket's v6.71.0 refresh reads.
+
+    HeadBucket and object-key listings share s3:ListBucket. This intentionally
+    permits key-name listing of this one bucket, not object-content reads.
+    Existing release-prefix object permissions and all storage writes are unchanged.
+    """
+    buckets = sorted({i['attributes'].get('arn', '')
+                      for resource in state['resources']
+                      if resource.get('mode') == 'managed'
+                      and resource['type'] == 'aws_s3_bucket'
+                      and resource['name'] == 'private'
+                      for i in resource['instances']})
+    require(all(re.fullmatch(r'arn:aws:s3:::job-agent-p5a-private-[a-z0-9]+', arn)
+                for arn in buckets), 'PRIVATE_BUCKET_REFRESH_SCOPE')
+    require(len(buckets) <= 1, 'PRIVATE_BUCKET_REFRESH_SCOPE')
+    if not buckets:
+        return []
+    region = {'StringEquals': {'aws:RequestedRegion': REGION}}
+    return [
+        statement(['s3:ListBucket'], buckets, region),
+        statement(['s3:GetBucketCORS', 's3:GetBucketWebsite',
+                   's3:GetAccelerateConfiguration', 's3:GetBucketRequestPayment',
+                   's3:GetBucketLogging', 's3:GetReplicationConfiguration',
+                   's3:GetBucketObjectLockConfiguration'], buckets, region),
+    ]
+
+
 def policies(config, state):
     """Existing resource scope is derived from reviewed Terraform state, never '*'."""
     resources={}
@@ -145,6 +174,7 @@ def policies(config, state):
     common.append(statement(['cognito-idp:ListTagsForResource'],[config['cognito_pool_arn']]))
     common.extend(terraform_refresh_reads(state))
     common.extend(terraform_release_read_amendment(state))
+    common.extend(terraform_bucket_refresh_reads(state))
     task_families=sorted({v['arn_without_revision']+':*' for (kind,name),v in resources.items() if kind=='aws_ecs_task_definition'})
     ecs_roles=sorted({v[k] for (kind,name),v in resources.items() if kind=='aws_ecs_task_definition' for k in ('execution_role_arn','task_role_arn') if v.get(k)})
     scheduler_roles=[v['arn'] for (kind,name),v in resources.items() if kind=='aws_iam_role' and name in ('batch_scheduler','gmail_scheduler')]

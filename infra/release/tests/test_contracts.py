@@ -325,3 +325,90 @@ class ReleaseIamCompletenessTest(unittest.TestCase):
         expected = terraform_release_read_amendment(self.state)
         self.state['resources'] += json.loads(json.dumps(self.state['resources']))
         self.assertEqual(expected, terraform_release_read_amendment(self.state))
+
+
+class PrivateBucketRefreshTest(unittest.TestCase):
+    def setUp(self):
+        self.bucket = 'job-agent-p5a-private-synthetic123'
+        self.arn = 'arn:aws:s3:::' + self.bucket
+        self.state = {'resources': [{'mode': 'managed', 'type': 'aws_s3_bucket', 'name': 'private',
+                      'instances': [{'attributes': {'arn': self.arn}}]}]}
+
+    def test_exact_bucket_read_amendment_has_eight_actions_and_no_object_rights(self):
+        from infra.release.bootstrap import terraform_bucket_refresh_reads
+        rules = terraform_bucket_refresh_reads(self.state)
+        self.assertEqual(2, len(rules))
+        self.assertEqual({'s3:ListBucket', 's3:GetBucketCORS', 's3:GetBucketWebsite',
+            's3:GetAccelerateConfiguration', 's3:GetBucketRequestPayment', 's3:GetBucketLogging',
+            's3:GetReplicationConfiguration', 's3:GetBucketObjectLockConfiguration'},
+            {a for rule in rules for a in rule['Action']})
+        for rule in rules:
+            self.assertEqual('Allow', rule['Effect'])
+            self.assertEqual([self.arn], rule['Resource'])
+            self.assertEqual({'StringEquals': {'aws:RequestedRegion': REGION}}, rule['Condition'])
+
+    def test_head_bucket_permission_does_not_depend_on_prefix_context(self):
+        from infra.release.bootstrap import terraform_bucket_refresh_reads
+        rule = terraform_bucket_refresh_reads(self.state)[0]
+        self.assertEqual(['s3:ListBucket'], rule['Action'])
+        # HeadBucket has no s3:prefix context; this also permits listing key names.
+        self.assertNotIn('s3:prefix', json.dumps(rule['Condition']))
+        self.assertNotIn('s3:GetObject', rule['Action'])
+        self.assertNotIn('s3:ListBucketVersions', rule['Action'])
+
+    def test_only_one_existing_private_bucket_is_accepted(self):
+        from infra.release.bootstrap import terraform_bucket_refresh_reads
+        for arn in ('*', self.arn + '/*', self.arn + '*', '', 'arn:aws:s3:::unrelated-bucket',
+                    'arn:aws:s3:::job-agent-p5a-private-123/objects'):
+            with self.subTest(arn=arn):
+                state = json.loads(json.dumps(self.state))
+                state['resources'][0]['instances'][0]['attributes']['arn'] = arn
+                with self.assertRaisesRegex(ReleaseError, 'PRIVATE_BUCKET_REFRESH_SCOPE'):
+                    terraform_bucket_refresh_reads(state)
+        self.state['resources'][0]['instances'].append({'attributes': {'arn': self.arn + '456'}})
+        with self.assertRaisesRegex(ReleaseError, 'PRIVATE_BUCKET_REFRESH_SCOPE'):
+            terraform_bucket_refresh_reads(self.state)
+
+    def test_absent_data_or_other_bucket_does_not_gain_fallback(self):
+        from infra.release.bootstrap import terraform_bucket_refresh_reads
+        self.assertEqual([], terraform_bucket_refresh_reads({'resources': []}))
+        for field, value in (('mode', 'data'), ('name', 'backend')):
+            state = json.loads(json.dumps(self.state))
+            state['resources'][0][field] = value
+            self.assertEqual([], terraform_bucket_refresh_reads(state))
+
+    def generated(self):
+        state = json.loads(json.dumps(self.state))
+        state['resources'].append({'mode': 'managed', 'type': 'aws_iam_role', 'name': 'execution',
+            'instances': [{'attributes': {'arn': f'arn:aws:iam::{ACCOUNT}:role/job-agent-p5a-execution'}}]})
+        cfg = {'bucket': self.bucket, 'backend': {'bucket': 'backend', 'key': 'state'},
+               'mapping': 'uuid', 'schedules': [], 'ecs_cluster': 'cluster', 'cluster': 'aurora',
+               'api_id': 'api', 'cognito_pool_arn': 'pool', 'migrator_secret': 'secret'}
+        return cfg, state
+
+    def test_complete_provider_bucket_read_matrix_is_covered_for_both_roles(self):
+        cfg, state = self.generated()
+        required = {'s3:ListBucket', 's3:GetBucketPolicy', 's3:GetBucketAcl', 's3:GetBucketCORS',
+                    's3:GetBucketWebsite', 's3:GetBucketVersioning', 's3:GetAccelerateConfiguration',
+                    's3:GetBucketRequestPayment', 's3:GetBucketLogging', 's3:GetLifecycleConfiguration',
+                    's3:GetReplicationConfiguration', 's3:GetEncryptionConfiguration',
+                    's3:GetBucketObjectLockConfiguration', 's3:GetBucketLocation', 's3:GetBucketTagging'}
+        for role, policy in policies(cfg, state).items():
+            # Select bucket reads that do not require a list-prefix context.
+            covered = {a for rule in policy['Statement'] if rule['Effect'] == 'Allow'
+                       and self.arn in rule['Resource'] and 's3:prefix' not in json.dumps(rule.get('Condition', {}))
+                       for a in rule['Action']}
+            self.assertTrue(required <= covered, (role, required - covered))
+
+    def test_existing_role_authority_is_unchanged_except_for_bucket_reads(self):
+        from infra.release.bootstrap import terraform_bucket_refresh_reads
+        from unittest.mock import patch
+        cfg, state = self.generated()
+        expected = terraform_bucket_refresh_reads(state)
+        actual = policies(cfg, state)
+        with patch('infra.release.bootstrap.terraform_bucket_refresh_reads', return_value=[]):
+            previous = policies(cfg, state)
+        for role in ('prepare', 'deploy'):
+            self.assertEqual(expected, [rule for rule in actual[role]['Statement']
+                                       if rule not in previous[role]['Statement']])
+            self.assertTrue(all(rule in actual[role]['Statement'] for rule in previous[role]['Statement']))
