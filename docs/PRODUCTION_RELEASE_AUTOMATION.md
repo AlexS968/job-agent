@@ -1032,3 +1032,142 @@ is required. Plan review and production approval remain separate. Stop and repor
 any further denied action or unexpected plan; do not broaden permissions
 speculatively. Provider framework/waiters and live policy evaluation remain
 partly unverified, as recorded by the audit.
+
+#### Private S3 refresh correction (2026-12-09; not installed)
+
+G1-G11 were installed with matching read-back. Preparation `48178071410` then
+completed Terraform plan but failed `INFRASTRUCTURE_AUTHORITY_REVIEW_REQUIRED`:
+refresh treated the existing private bucket as deleted, so the plan proposed a
+new bucket and replacement of its related configuration resources. Do not approve
+that plan, widen plan_scope, re-import or modify Terraform state to bypass it.
+Owner-session HeadBucket returned HTTP 200; the bucket also serves release evidence.
+The journal is now preparing with **publish:done and plan:done**, not plan:intent.
+No runtime pause, migration or apply occurred.
+
+The retained v6.71.0 provider sources identify an error-handling mechanism:
+`internal/service/s3/bucket.go:findBucket` only explicitly classifies 404 /
+NoSuchBucket errors, but returns EmptyResultError when output is nil, without
+propagating another SDK error. `internal/tfresource/not_found_error.go` makes that
+empty-result error match NotFound. Bucket Read then removes the resource from
+refreshed state. This source-confirmed mechanism explains how a denied read can
+appear as deletion. The exact HTTP response of the failed Actions request was
+not recorded and must not be invented.
+
+The prepare-role IAM simulation denies HeadBucket's required `s3:ListBucket`
+without `s3:prefix` context; installed listing grants require `release/*` or
+backend prefixes. It also denies seven configuration reads used by the same
+provider resource. `terraform_bucket_refresh_reads()` supplies exactly these
+eight missing actions to both release roles on **the one existing private bucket
+ARN**, derived from reviewed managed state:
+
+- `s3:ListBucket`
+- `s3:GetBucketCORS`
+- `s3:GetBucketWebsite`
+- `s3:GetAccelerateConfiguration`
+- `s3:GetBucketRequestPayment`
+- `s3:GetBucketLogging`
+- `s3:GetReplicationConfiguration`
+- `s3:GetBucketObjectLockConfiguration`
+
+All new statements require `aws:RequestedRegion=us-east-1`. The complete bucket
+Read matrix also needs GetBucketPolicy, GetBucketAcl, GetBucketVersioning,
+GetLifecycleConfiguration, GetEncryptionConfiguration, GetBucketLocation and
+GetBucketTagging, already present in both roles. Existing separate bucket
+configuration resources retain their existing read contracts.
+
+**Owner decision required:** AWS HeadBucket and object-key listings use the same
+`s3:ListBucket` IAM action. The proposed grant intentionally permits listing key
+names outside `release/*` in this one private bucket. Do not describe it as
+HeadBucket-only. No reliable API-specific separation is established here; do not
+claim untested prefix/Null/max-keys conditions achieve one. The grant does NOT add
+object-content reads, object-version listing, writes, bucket creation/deletion or
+access to another bucket. Existing release-prefix object permissions are unchanged.
+Key names themselves may reveal private metadata; this is a real authority
+expansion requiring explicit approval.
+
+References, read 2026-12-09:
+- [HeadBucket API and required ListBucket permission](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadBucket.html)
+- [S3 API-to-IAM mapping](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html)
+- [S3 authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html)
+- [Pinned S3 implementation](https://github.com/hashicorp/terraform-provider-aws/blob/v6.71.0/internal/service/s3/bucket.go)
+- [Pinned empty-result classification](https://github.com/hashicorp/terraform-provider-aws/blob/v6.71.0/internal/tfresource/not_found_error.go)
+
+Use a new separately sealed additive inline policy
+`job-agent-release-s3-refresh-read` on both roles, after independent review and
+owner approval of the listing scope. Preserve both earlier inline amendments.
+Check total inline bytes, pre-read both new policy names, reject differing
+content, record each write intent/outcome and read back. Do not rerun full setup.
+No additional Get/Put/DeleteObject, tag-write, KMS or storage-write permission is
+part of this correction. No installed policy has been changed by preparing it.
+
+Before one authorized resume, re-read owned lock and the exact preparing /
+publish:done / plan:done state, with no production operations. Plan is a repeatable
+read operation; regenerate it and hash-bind a new approval after scope review.
+Do not require the obsolete plan:intent state or republish the image. Never apply
+the rejected plan. Inspect the new actual plan at attribute level: existing S3
+resources retained, no storage replacement, no unintended tag/authority/capacity/
+schedule changes, and only the expected release changes. SDK/IAM simulation and
+static source analysis do not replace a successful real role-specific refresh.
+
+#### Owner storage condition for S3 key-name listing — 2026-12-09
+
+The owner explicitly accepted the sealed S3 refresh amendment
+`7e567c2b7ccf62de282ba45bcaa6447177e28b873be0becff8bd598d86677452`,
+including `s3:ListBucket` and listing all key names in the one private bucket.
+The owner reported reviewing `release/` (46 service-data files) and
+`temporary/phase7b/` (one file); this inventory was not independently re-listed.
+
+Condition: no resumes, personal documents or person-named files may be stored in
+this bucket. If the intended contents change, review this grant again before
+storing those files. This is an operational storage rule, not an implemented
+automatic content-classification control. The authorization adds no file-content
+read or storage-write permission.
+
+The owner separately authorized installation/read-back on both release roles and
+continuation of recorded release `d72bc33` to a new saved plan, without deployment.
+Record execution outcomes separately; this decision alone does not establish a
+successful installation, plan or production release.
+
+#### First real automated release completed and accepted — 2026-12-09
+
+[Production release run 48283052944](https://github.com/AlexS968/job-agent/actions/runs/48283052944)
+completed successfully for application revision
+`d72bc336dc0b2cb10914d12af5bcc98dfb2800b6`. Exact approved plan SHA-256:
+`725a0112bdeff6e8aca71d1ed89897f65a729daeb7d968014cca18e6bf2674dd`.
+The existing published image was reused; no additional build or image publication
+was performed for this final resume.
+
+- V48 was verified by the release controller. Recorded migrator `:31` was
+  independently read back STOPPED / exit 0 with the expected image digest.
+  Migration and ACL verification are true in the completed journal; separate
+  grant operations: zero. Verification did not repeat Flyway SQL.
+- The exact saved-plan apply completed with exit 0: nine task-definition
+  registrations/replacements, two page/feedback Lambda updates and related
+  scheduler/policy references. Nine definitions do not mean nine task launches.
+- All seven private S3 resources were no-op in the approved plan. The rejected
+  bucket-recreation plan was never applied. No new permanent resource was added.
+- Post-release reads confirmed all five Lambda functions Active/Successful with
+  manifest-matching code hashes, ingress unreserved and mapping Enabled with its
+  original settings. Batch is ENABLED, Gmail DISABLED; schedule expressions,
+  timezones and windows are unchanged.
+- Journal phase is complete, last.json records the deployed revision, the active
+  release lock is absent and the GitHub deployment marker/status are confirmed.
+
+The owner accepted and closed this website release after the functional browser
+checklist. This does not close all of Phase 10.2 or the remaining Phase 9 evidence
+items. The submitted phone screenshot showed the Telegram chat; a separate
+physical-phone website layout check was not independently evidenced and is not
+reported as passed here.
+
+Owner follow-ups: open outbound vacancy/application links in a new tab and add
+the existing Telegram avatar to the website header with a suitable later UI
+change, without a separate avatar-only release. Defer secure Telegram-to-website
+sign-in handoff to the end of the entire agreed project backlog, after all already
+planned phases, not immediately after Phase 10.5. No authentication change is
+implemented or authorized by this record.
+
+This source publication records already installed/read-back S3 permissions and
+release evidence. Changes are limited to infra/release bootstrap/tests and this
+runbook. With the verified deployed d72bc33 baseline, component classification
+returns no runtime changes: CI still runs, but production preparation should report
+NO_RUNTIME_CHANGES and skip deployment. No repeat migration or apply is intended.
