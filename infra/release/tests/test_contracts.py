@@ -133,7 +133,7 @@ class ContractTest(unittest.TestCase):
             wildcard=[x for x in p['Statement'] if x['Effect']=='Allow' and x['Resource']==['*']]
             for x in wildcard:
                 for action in x['Action']:
-                    self.assertTrue(action.startswith(('ec2:Describe','rds:Describe','logs:Describe','cognito-idp:Describe')) or action in ('ecs:DeregisterTaskDefinition','ecs:DescribeTaskDefinition','ecs:ListTaskDefinitions','ecr:GetAuthorizationToken'),action)
+                    self.assertTrue(action.startswith(('ec2:Describe','rds:Describe','logs:Describe','cognito-idp:Describe')) or action in ('ecs:DeregisterTaskDefinition','ecs:DescribeTaskDefinition','ecs:ListTaskDefinitions','ecs:ListTasks','ecr:GetAuthorizationToken'),action)
         prep=json.dumps(generated['prepare'])
         for forbidden in ('rds-data:ExecuteStatement','secretsmanager:GetSecretValue','iam:PutRolePolicy','lambda:UpdateFunctionCode'):
             self.assertNotIn(forbidden,prep)
@@ -226,3 +226,102 @@ class TerraformRefreshReadTest(unittest.TestCase):
         for resource in self.state['resources']:
             resource['mode'] = 'data'
         self.assertEqual(terraform_refresh_reads({'resources': []}), terraform_refresh_reads(self.state))
+
+
+class ReleaseIamCompletenessTest(unittest.TestCase):
+    def setUp(self):
+        def resource(kind, name, arn):
+            return {'mode': 'managed', 'type': kind, 'name': name,
+                    'instances': [{'attributes': {'arn': arn}}]}
+        self.pg = f'arn:aws:rds:{REGION}:{ACCOUNT}:cluster-pg:job-agent-p5a-pg17'
+        self.rule = f'arn:aws:events:{REGION}:{ACCOUNT}:rule/job-agent-p5a-batch-task-failed'
+        self.mapping = f'arn:aws:lambda:{REGION}:{ACCOUNT}:event-source-mapping:12345678-1234-1234-1234-123456789abc'
+        self.cluster = f'arn:aws:ecs:{REGION}:{ACCOUNT}:cluster/job-agent-p5a-batch'
+        self.functions = sorted(f'arn:aws:lambda:{REGION}:{ACCOUNT}:function:job-agent-p5a-'+name
+                                for name in ('page-session', 'telegram-ingress', 'telegram-worker', 'vacancies', 'vacancy-feedback'))
+        self.state = {'resources': [resource('aws_rds_cluster_parameter_group', 'db', self.pg),
+                      resource('aws_cloudwatch_event_rule', 'batch_task_failed', self.rule),
+                      resource('aws_lambda_event_source_mapping', 'telegram_worker', self.mapping)] +
+                      [resource('aws_lambda_function', str(index), arn) for index, arn in enumerate(self.functions)]}
+
+    def test_G1_G10_exact_action_resource_pairs(self):
+        from infra.release.bootstrap import terraform_release_read_amendment
+        rules = terraform_release_read_amendment(self.state)
+        actual = {(action, arn) for rule in rules for action in rule['Action'] for arn in rule['Resource']}
+        expected = {
+            ('ec2:DescribeSecurityGroupRules', '*'),  # G2
+            ('rds:DescribeGlobalClusters', f'arn:aws:rds::{ACCOUNT}:global-cluster:*'),  # G7
+            ('rds:DescribeDBClusterParameters', self.pg),  # G1
+            ('rds:ListTagsForResource', self.pg),  # G6
+            ('events:ListTagsForResource', self.rule),  # G4
+            ('events:ListTargetsByRule', self.rule),  # G8
+            ('lambda:ListTags', self.mapping),  # G9
+        }
+        expected |= {(action, arn) for arn in self.functions for action in
+                     ('lambda:ListVersionsByFunction', 'lambda:GetFunctionCodeSigningConfig', 'lambda:ListTags')}  # G3/G5/G10
+        self.assertEqual(expected, actual)
+        self.assertEqual(6, len(rules))
+        for rule in rules:
+            self.assertEqual('Allow', rule['Effect'])
+            self.assertEqual({'StringEquals': {'aws:RequestedRegion': REGION}}, rule['Condition'])
+            if rule['Resource'] == ['*']:
+                self.assertEqual(['ec2:DescribeSecurityGroupRules'], rule['Action'])
+
+    def generated(self):
+        state = json.loads(json.dumps(self.state))
+        state['resources'].append({'mode': 'managed', 'type': 'aws_iam_role', 'name': 'execution',
+            'instances': [{'attributes': {'arn': f'arn:aws:iam::{ACCOUNT}:role/job-agent-p5a-execution'}}]})
+        config = {'bucket': 'private', 'backend': {'bucket': 'backend', 'key': 'state'},
+                  'mapping': self.mapping.rsplit(':', 1)[1], 'schedules': [], 'ecs_cluster': self.cluster,
+                  'cluster': 'aurora', 'api_id': 'api', 'cognito_pool_arn': 'pool', 'migrator_secret': 'secret'}
+        return policies(config, state)
+
+    def test_G11_list_tasks_is_deploy_only_and_cluster_region_conditioned(self):
+        generated = self.generated()
+        for role in ('prepare', 'deploy'):
+            rules = [r for r in generated[role]['Statement']
+                     if r['Effect'] == 'Allow' and 'ecs:ListTasks' in r['Action'] and r['Resource'] == ['*']]
+            self.assertEqual([] if role == 'prepare' else [{
+                'Effect': 'Allow', 'Action': ['ecs:ListTasks'], 'Resource': ['*'],
+                'Condition': {'ArnEquals': {'ecs:cluster': self.cluster},
+                              'StringEquals': {'aws:RequestedRegion': REGION}}}], rules)
+
+    def test_common_reads_reach_both_roles_without_tag_writes(self):
+        from infra.release.bootstrap import terraform_release_read_amendment
+        expected = terraform_release_read_amendment(self.state)
+        for role, policy in self.generated().items():
+            with self.subTest(role=role):
+                self.assertTrue(all(rule in policy['Statement'] for rule in expected))
+                for rule in policy['Statement']:
+                    if rule['Effect'] == 'Allow':
+                        self.assertNotIn('lambda:TagResource', rule['Action'])
+                        self.assertNotIn('lambda:UntagResource', rule['Action'])
+                deny = next(r for r in policy['Statement'] if r['Effect'] == 'Deny' and r['Action'] == ['iam:*'])
+                self.assertTrue(set(ROLES.values()) <= set(deny['Resource']))
+
+    def test_scoped_targets_reject_foreign_wildcard_missing_and_qualified_arns(self):
+        from infra.release.bootstrap import terraform_release_read_amendment
+        for index, resource in enumerate(self.state['resources']):
+            original = resource['instances'][0]['attributes']['arn']
+            invalid = (original.replace(ACCOUNT, '000000000000'), original.replace(REGION, 'eu-west-1'),
+                       original + '*', original + ':version', '')
+            for arn in invalid:
+                with self.subTest(index=index, arn=arn):
+                    state = json.loads(json.dumps(self.state))
+                    state['resources'][index]['instances'][0]['attributes']['arn'] = arn
+                    with self.assertRaisesRegex(ReleaseError, 'TERRAFORM_RELEASE_READ_RESOURCE_SCOPE'):
+                        terraform_release_read_amendment(state)
+
+    def test_absent_and_data_resources_do_not_widen_scoped_permissions(self):
+        from infra.release.bootstrap import terraform_release_read_amendment
+        empty = terraform_release_read_amendment({'resources': []})
+        self.assertEqual(2, len(empty))
+        for resource in self.state['resources']:
+            resource['mode'] = 'data'
+        self.assertEqual(empty, terraform_release_read_amendment(self.state))
+
+    def test_duplicate_resources_do_not_duplicate_scoped_targets(self):
+        from infra.release.bootstrap import terraform_release_read_amendment
+        expected = terraform_release_read_amendment(self.state)
+        self.state['resources'] += json.loads(json.dumps(self.state['resources']))
+        self.assertEqual(expected, terraform_release_read_amendment(self.state))
