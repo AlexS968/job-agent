@@ -17,6 +17,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class RuleEvaluationPolicy {
+    private static final String SALARY = "salary";
+    private static final String SALARY_UNKNOWN = "SALARY_UNKNOWN";
     private static final String LINKEDIN_NAMESPACE = "linkedin";
     public static final String VERSION = "rules-v3";
     public static final String HIMALAYAS_VERSION = "rules-himalayas-facts-v1";
@@ -103,7 +105,7 @@ public class RuleEvaluationPolicy {
                 unknowns.add("SOURCE_COUNTRY_UNRESOLVED");
                 work = new WorkAssessment(9, false, true);
             }
-            sourceSalary(sourceFacts.facts().path("salary"), profile.salaryPreference(), reasons, unknowns);
+            sourceSalary(sourceFacts.facts().path(SALARY), profile.salaryPreference(), reasons, unknowns);
             if (!sourceFacts.facts().hasNonNull("contract")) unknowns.add("CONTRACT_UNKNOWN");
         } else {
             work = assessWork(profile, asserted, arrangement, reasons, unknowns, evidence);
@@ -112,11 +114,11 @@ public class RuleEvaluationPolicy {
                 String status = facts != null && com.alexs.jobagent.source.service.LinkedInSalaryFactsExtractor.VERSION.equals(facts.path("version").asText())
                         ? facts.path("salaryStatus").asText("UNAVAILABLE") : "UNAVAILABLE";
                 evidence.add("salary extraction: " + com.alexs.jobagent.source.service.LinkedInSalaryFactsExtractor.VERSION + "; status: " + status);
-                if ("STATED".equals(status)) sourceSalary(facts.path("salary"), profile.salaryPreference(), reasons, unknowns);
-                else if ("ABSENT".equals(status)) unknowns.add("SALARY_UNKNOWN");
+                if ("STATED".equals(status)) sourceSalary(facts.path(SALARY), profile.salaryPreference(), reasons, unknowns);
+                else if ("ABSENT".equals(status)) unknowns.add(SALARY_UNKNOWN);
                 else if ("AMBIGUOUS".equals(status) || "CONFLICTING".equals(status)) unknowns.add("SALARY_EVIDENCE_UNRESOLVED");
                 else unknowns.add("SALARY_FACTS_UNAVAILABLE");
-            } else salary(asserted == null ? null : asserted.get("salary"), profile.salaryPreference(), reasons, unknowns);
+            } else salary(asserted == null ? null : asserted.get(SALARY), profile.salaryPreference(), reasons, unknowns);
         }
         boolean arrangementExcluded = arrangement != null
                 && profile.excludedArrangements().contains(arrangement);
@@ -315,7 +317,7 @@ public class RuleEvaluationPolicy {
 
     private static void sourceSalary(JsonNode salary, SearchProfileDTO.SalaryPreferenceDTO preference,
                                      List<String> reasons, List<String> unknowns) {
-        if (!salary.isObject()) { unknowns.add("SALARY_UNKNOWN"); return; }
+        if (!salary.isObject()) { unknowns.add(SALARY_UNKNOWN); return; }
         String period = salary.path("period").asText("").toLowerCase(Locale.ROOT);
         String normalized = switch (period) {
             case "annual", "yearly", "year" -> "YEAR";
@@ -339,7 +341,7 @@ public class RuleEvaluationPolicy {
     private static void salary(JsonNode node, SearchProfileDTO.SalaryPreferenceDTO preference,
                                List<String> reasons, List<String> unknowns) {
         if (node == null || !node.isObject() || preference == null) {
-            unknowns.add("SALARY_UNKNOWN");
+            unknowns.add(SALARY_UNKNOWN);
             return;
         }
         String currency = field(node, "currency");

@@ -41,7 +41,8 @@ class RuleEvaluationPolicyTest {
                 "{\"description\":\"Salary: USD 210000–300000 annually\"}","linkedin-posting-content-v1","linkedin-content-normalization-v1");
         assertEquals("rules-linkedin-location-v1",RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.VERSION,"linkedin",source.inputVersion()));
         assertEquals("rules-linkedin-salary-v2",RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.VERSION,"linkedin","linkedin-posting-content-v2"));
-        assertThrows(IllegalArgumentException.class, () -> RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.LINKEDIN_SALARY_VERSION,"linkedin",source.inputVersion()));
+        String oldInputVersion=source.inputVersion();
+        assertThrows(IllegalArgumentException.class, () -> RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.LINKEDIN_SALARY_VERSION,"linkedin",oldInputVersion));
         assertThrows(IllegalArgumentException.class, () -> RuleEvaluationPolicy.versionFor(RuleEvaluationPolicy.LINKEDIN_SALARY_VERSION,"himalayas","linkedin-posting-content-v2"));
         var result=policy.evaluate(vacancy,source,profile,"a".repeat(64));
         assertTrue(result.unknowns().contains("SALARY_UNKNOWN"));

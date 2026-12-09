@@ -6,6 +6,67 @@ Implementation base `198db9e68c31f5aba552d0c0fd820f67ab8db4ec`, branch
 `codex/linkedin-salary-alert-links`. Preserve the six uncommitted Phase 9 closeout
 documents. Implementation is uncommitted in that branch; no publication or deployment.
 
+## PR #118 Sonar correction — 2026-12-09
+
+Base `e4477af5266dcf4d600da77215da4460cbf0882d` includes the committed Telegram
+null-unknowns fix. This focused correction leaves that code/test, the closeout
+documents, migrations, runtime contracts and pipeline/IAM untouched. It addresses
+the 31 downloaded findings in `/private/tmp/job-agent-pr118-sonar/issues.json`;
+per-issue mapping is retained privately in `correction/issue-disposition.json`.
+The earlier READY FOR COMMIT disposition applies to the reviewed F1–F6 scope;
+this subsequent Sonar correction requires its own narrow review. No new remote
+analysis was run or inspected, and the Sonar Quality Gate is **not confirmed green**.
+No rule suppression, Quality Gate change or coverage exclusion was added.
+
+### Implementation and Unicode decision
+
+- Constants remove the duplicated salary/status/evidence literals. Parser helpers
+  preserve numeric conflict rejection, invalid-query tolerance and decoded paths.
+- Extractor helpers separate line joining, numeric range parsing, source-word
+  matching and accumulation; no loop-counter mutation, multiple continues or nested
+  status ternaries. Numeric regex factors the common decimal suffix and has one k
+  alternative; currency boundaries no longer repeat case-equivalent classes.
+- Human matching uses an NFC comparison view, Unicode case semantics and code-point
+  word boundaries, including combining marks. Diacritic-bearing German keywords
+  are matched as normalized literal words rather than canonical-equivalence regexes.
+  Original evidence keeps its source spelling, including decomposed characters.
+  CANON_EQ is deliberately avoided: normalization precedes matching instead of
+  expanding canonical alternatives inside regex on untrusted descriptions.
+- Currency codes/digits remain explicit ASCII forms; no NFKC/confusable folding
+  turns fullwidth USD or long-s variants into confirmed ISO currency evidence.
+  The existing 100,000-character inspection bound, 64,000-byte facts limit, statuses,
+  amounts/periods, OTE/base ambiguity, provenance and facts/policy-v2 contracts remain.
+- Unicode tests cover NFC/NFD and uppercase German, multiline heading/period joins,
+  supplementary-letter/mark boundaries, currency confusables, NBSP grouping and a
+  bounded combining-text description. Range tests retain currency prefixes, compact
+  `80to120` and extra-amount ambiguity. The exception-test lambda has only one call.
+
+### Executed focused checks
+
+Owner-approved sequence in `/private/tmp/job-agent-pr118-sonar-work`:
+
+```sh
+docker image inspect postgres:17.11-alpine testcontainers/ryuk:0.14.0 --format '{{.RepoTags}} {{.Id}}'
+TESTCONTAINERS_PULL_POLICY=com.alexs.jobagent.LocalImagesOnlyPullPolicy TESTCONTAINERS_RYUK_CONTAINER_IMAGE=testcontainers/ryuk:0.14.0 ./mvnw -o -B -Dtest=LinkedInSalaryFactsExtractorTest,LinkedInAlertParserTest,RuleEvaluationPolicyTest,LinkedInEnrichmentIT test
+```
+
+Clean first Maven run: **69 passed, 0 failures/errors/skips**, 9.732 seconds:
+extractor 14, parser 17, policy 9, LinkedInEnrichmentIT 29. Existing local PostgreSQL
+17.11/Ryuk 0.14.0 only, real LocalImagesOnlyPullPolicy, Maven offline and container
+cleanup. No image/dependency download, provider/AWS/Telegram call or deployment.
+No behavioral tests failed. Final literal inspection found three newly repeated
+words; constants were extracted and only the affected extractor suite repeated:
+14/14 passed in 3.515 seconds. This does not add to the 69 distinct cases.
+Migration-count suites
+were not rerun because migrations are unchanged. Strict patch/working-tree
+whitespace and final source/hash checks are recorded at transfer. Remote Sonar
+closure remains pending the owner's publication and new analysis.
+
+Exact logs, per-issue mapping and source hashes:
+`/private/tmp/job-agent-pr118-sonar/correction/`. Request narrow review of these
+refactorings, Unicode/provenance semantics and the supplied 31-finding disposition;
+do not reopen the whole-project audit or claim BUG-001/003 accepted or closed.
+
 ## Final independent review disposition — 2026-12-09
 
 Owner-supplied consolidated final review: **F1–F6 resolved; READY FOR COMMIT**.

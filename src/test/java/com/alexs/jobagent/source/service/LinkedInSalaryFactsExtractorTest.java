@@ -10,6 +10,55 @@ class LinkedInSalaryFactsExtractorTest {
     private final JsonMapper json=new JsonMapper();
     private final LinkedInSalaryFactsExtractor extractor=new LinkedInSalaryFactsExtractor(json);
     private JsonNode facts(String description) { return extractor.extract(json.writeValueAsString(Map.of("description",description))); }
+    @Test void unicodeCaseAndCanonicalEquivalencePreserveOriginalEvidence() {
+        String composed="VERGÜTUNG: EUR 85.000,50 JÄHRLICH";
+        String decomposed=java.text.Normalizer.normalize(composed,java.text.Normalizer.Form.NFD);
+        for (String text:new String[]{composed,decomposed,"Vergütung: EUR 85.000,50 jährlich"}) {
+            var f=facts(text);
+            assertEquals("STATED",f.path("salaryStatus").asText());
+            assertEquals(85000.50,f.path("salary").path("minSalary").asDouble());
+            assertEquals("EUR",f.path("salary").path("currency").asText());
+            assertEquals("year",f.path("salary").path("period").asText());
+            assertEquals(text,f.path("salary").path("evidence").asText());
+        }
+    }
+    @Test void decomposedMultilineHeadingAndPeriodKeepTheirSourceSpelling() {
+        String heading="VERGU\u0308TUNG:";
+        String period="JA\u0308HRLICH";
+        var f=facts(heading+"\nEUR 80k\n"+period);
+        assertEquals("STATED",f.path("salaryStatus").asText());
+        assertEquals(80000,f.path("salary").path("minSalary").asInt());
+        assertEquals(heading+" EUR 80k "+period,f.path("salary").path("evidence").asText());
+    }
+    @Test void unicodeWordBoundariesDoNotInventSalaryKeywords() {
+        for (String prefix:new String[]{"αsalary", "salaryβ", "\uD801\uDC00salary", "salary\u034F"})
+            assertEquals("ABSENT",facts(prefix+": EUR 80000 annually").path("salaryStatus").asText(),prefix);
+    }
+    @Test void currencyCodesAreNotCompatibilityOrConfusableFolded() {
+        for (String code:new String[]{"ＵＳＤ","uſd","x\u0308USD","ÜUSD"}) {
+            var f=facts("Salary: "+code+" 80000 annually");
+            assertEquals("AMBIGUOUS",f.path("salaryStatus").asText(),code);
+            assertFalse(f.path("salary").has("currency"));
+        }
+    }
+    @Test void boundedCombiningTextRetainsItsSupportedClaimWithoutRewritingEvidence() {
+        String claim="Vergu\u0308tung: EUR 80000 ja\u0308hrlich";
+        var f=facts(claim+"\n"+"x\u0308".repeat(45000));
+        assertEquals("STATED",f.path("salaryStatus").asText());
+        assertEquals(claim,f.path("salary").path("evidence").asText());
+    }
+    @Test void separateNumericTokensPreserveRangeCurrencyAndAmbiguity() {
+        assertEquals(80000,facts("Gehalt: EUR 80\u00a0000 jährlich").path("salary").path("minSalary").asInt());
+        var compact=facts("Salary: USD 80to120 per hour");
+        assertEquals(80,compact.path("salary").path("minSalary").asInt());
+        assertEquals(120,compact.path("salary").path("maxSalary").asInt());
+        var range=facts("Salary: USD 80–USD 120 per hour");
+        assertEquals(80,range.path("salary").path("minSalary").asInt());
+        assertEquals(120,range.path("salary").path("maxSalary").asInt());
+        for (String text:new String[]{"Salary: EUR 80000–JPY 90000 annually", "Salary: USD 80000 annually plus 5000 bonus"})
+            assertEquals("AMBIGUOUS",facts(text).path("salaryStatus").asText(),text);
+    }
+
     @Test void syntheticContextFreeRangeAndMultilineClaims() {
         // Synthetic reconstruction of the confirmed pay span, not the retained private incident description.
         assertEquals("STATED",facts("USD 210,000–300,000 annually").path("salaryStatus").asText());
