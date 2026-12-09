@@ -256,7 +256,7 @@ def card_body(card, expanded, locale, header):
         text += " · " + SALARY_COPY[locale]["BASE"]
     salary_code = ("SALARY_FACTS_UNAVAILABLE" if source.get("salaryStatus") == "UNAVAILABLE" else
                    "SALARY_EVIDENCE_UNRESOLVED" if source.get("salaryStatus") in ("AMBIGUOUS", "CONFLICTING") else
-                   next((code for code in card.get("unknowns", []) if code in SALARY_COPY[locale]), None))
+                   next((code for code in (card.get("unknowns") or []) if code in SALARY_COPY[locale]), None))
     if salary_code:
         text += "\n" + SALARY_COPY[locale][salary_code]
     summary = source.get("summary") or card.get("description")

@@ -29,6 +29,24 @@ def screen(view="MENU", locale="en"):
 
 
 class BrowsingTest(unittest.TestCase):
+    def test_null_unknowns_match_empty_and_missing_for_salary_cards(self):
+        for locale in ('en', 'de', 'ru'):
+            for source in ('HIMALAYAS', 'LINKEDIN'):
+                for expanded in (False, True):
+                    with self.subTest(locale=locale, source=source, expanded=expanded):
+                        value = screen('CARD', locale)
+                        value['expanded'] = expanded
+                        value['card']['source'] = source
+                        value['card']['sourceFacts'] = {
+                            'salary': {'minSalary': 80000, 'maxSalary': 120000,
+                                       'currency': 'EUR', 'period': 'annual'}}
+                        value['card']['unknowns'] = []
+                        expected = ui.render_screen(value, None)
+                        value['card']['unknowns'] = None
+                        self.assertEqual(expected, ui.render_screen(value, None))
+                        del value['card']['unknowns']
+                        self.assertEqual(expected, ui.render_screen(value, None))
+
     def test_salary_explanations_and_unavailable_facts_in_all_locales(self):
         for locale in ('en','de','ru'):
             value=screen('CARD',locale)
