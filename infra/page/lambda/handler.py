@@ -986,7 +986,7 @@ def response(status, body, content_type="application/json"):
         "Content-Type": content_type, "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-                                   "connect-src 'self'; form-action 'none'; "
+                                   "connect-src 'self'; img-src 'self'; form-action 'none'; "
                                    "base-uri 'none'; frame-ancestors 'none'"
     }, "body": payload}
 
@@ -1668,6 +1668,10 @@ def read_feedback_history(event, client):
 def handler(event, _context):
     path = event.get("rawPath", "/")
     if path == "/":
+        if event.get("queryStringParameters") == {"asset": "brand-icon"}:
+            asset = response(200, Path(__file__).with_name("brand-icon.png.base64").read_text().strip(), "image/png")
+            asset["isBase64Encoded"] = True
+            return asset
         return response(200, Path(__file__).with_name("index.html").read_text(), "text/html; charset=utf-8")
     if path == "/read-recovery.js":
         return response(200, Path(__file__).with_name("read-recovery.js").read_text(), "text/javascript; charset=utf-8")

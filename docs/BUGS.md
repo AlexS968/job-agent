@@ -21,8 +21,8 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-001 — Salary in acquired text is reported as unknown/not stated
 
-- Status: local implementation and focused Java/PostgreSQL checks completed; independent
-  review and deployment pending. Not closed. See [salary/link handoff](PHASE_10_2_LINKEDIN_FACTS_LINKS.md).
+- Status: PR #118 merged; V49 deployment reported by the owner (not independently
+  rechecked in this task). Genuine new-content acceptance remains pending. Not closed. See [salary/link handoff](PHASE_10_2_LINKEDIN_FACTS_LINKS.md).
 - Evidence: the real Bright Data trial saved a description containing an annual
   USD 210,000–300,000 range, while current DE/AT evaluations retain SALARY_UNKNOWN.
   The page can consequently say that salary was not stated.
@@ -36,8 +36,8 @@ those to the owner rather than assuming this deferral accepts them.
   authoritative persisted salary-facts-v2 / evaluation-v2; truthful unavailable
   facts after isolated failure, without another acquisition submit. Focused Java,
   runtime-role SQL and EN/DE/RU presentation checks passed across documented runs.
-  Narrow independent re-review and genuine new-content acceptance remain pending;
-  synthetic fixtures and historical display do not close BUG-001.
+  F1–F6 review was resolved before the merged PR. Genuine new-content acceptance
+  remains pending; synthetic fixtures and historical display do not close BUG-001.
 
 ## BUG-002 — Vacancy page is difficult to read and opens on a misleading scope
 
@@ -61,7 +61,8 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-003 — Some LinkedIn alert links are not recognized
 
-- Status: open; next retained Phase 10.2 increment, before 10.3.
+- Status: actual incident evidence recovered; narrow navigation fix implemented
+  and locally verified, pending independent review and release. Not closed.
 - Evidence: the 2026-12-01 intake read one fresh alert, recognized nine cards and
   created seven vacancies, but exited 1 with review_required=1 because the alert
   included unsupported links. Valid cards remained durable.
@@ -79,6 +80,19 @@ those to the owner rather than assuming this deferral accepts them.
 - F1 compatibility hardening retains valid decoded paths and ignores empty/non-numeric
   query identity noise with a valid path ID. Conflicting valid numeric IDs stay
   rejected. These corrections do not establish which forms failed in the incident.
+
+- Evidence recovery and correction, 2026-12-09: the explicitly approved bounded
+  metadata SELECT and one original-message Gmail read identified the remaining
+  HTML navigation form `/comm/jobs/jam/manage/<10-digit-alert-id>`. Its two anchors
+  are alert management, not missing postings; all nine distinct numeric posting
+  identities in the retained HTML subset already parse. The minimal anonymized
+  fixture retains routes/order only, with IDs, text and tracking values replaced.
+  The parser ignores the evidenced navigation shape while preserving URL/identity
+  validation and unknown-link review. The old eight-unsupported NEEDS_REVIEW row
+  is unchanged; no full-MIME replay, historical repair or production closure is
+  claimed. The new PostgreSQL regression proves 9 cards/7 new vacancies, durable
+  replay and mixed unsupported-card review. See the current
+  [handoff](PHASE_10_2_LINKEDIN_FACTS_LINKS.md#final-websiteincident-link-increment--2026-12-09).
 
 ## BUG-004 — Historical inventory returns in the normal daily list
 

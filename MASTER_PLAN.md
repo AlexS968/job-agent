@@ -57,22 +57,29 @@ passed mobile check or reopen the owner-accepted release on that basis.
    in a new tab; reuse the existing Telegram avatar in the website header.
    Combine these with a suitable related UI correction, not an avatar-only PR.
 
-Do not start Phase 10.3 until this retained block is closed, except for tasks
-explicitly moved by the owner below. On 2026-12-09 the owner moved the custom
+Do not start Phase 10.3 implementation until this retained block is closed,
+except for tasks explicitly moved by the owner below. The owner authorized
+10.3/10.4 planning and independent architectural review in parallel with the
+remaining 10.2 release/acceptance work on 2026-12-09. On 2026-12-09 the owner moved the custom
 domain to between 10.4 and 10.5, alongside the portfolio README. The name,
 registrar and annual budget still require owner selection; no purchase, DNS,
 origin or callback change is authorized. Domain work no longer blocks 10.3/10.4.
 
 ### Agreed sequence after that gate
 
-1. **10.3 — interested-vacancy skills and owner inventory:** retain the existing
-   evidence/alias/required-versus-preferred contract and show the applicable skill
-   evidence on both the website and Telegram. Do not broaden it into an unrelated
-   ranking/evaluation redesign.
-2. **10.4 — LLM-assisted applications and outcomes:** integrate the approved LLM
-   path for fact-grounded CV/cover-letter drafts, explicit owner approval and
-   traceable outcomes. Provider/model and costs require the phase's agreed plan;
-   using a coding assistant is not application-level LLM integration.
+1. **10.3 — skill demand, owner proficiency and explainable matching:** use a
+   deterministic admission funnel, versioned schema-v4 requirement groups and
+   alternatives, Java-derived EN/DE strength, owner levels NOT_ASSESSED/NONE/BASIC/
+   GOOD/EXCELLENT, Interested-sample demand counts and Java comparison counts.
+   Add bounded cached LLM extraction for eligible new work and labelled
+   dictionary-only fallback; daily Telegram digest only for new unassessed skills.
+   See the [10.3 implementation plan](docs/PHASE_10_3_SKILLS_MATCHING_PLAN.md).
+2. **10.4 — evidence-grounded application preparation and outcomes:** reuse
+   requirement evidence and approved career facts for fit/gap explanations,
+   employer questions and CV bullet selection with validated fact IDs/versions.
+   Owner-reviewed drafts/export and application outcomes remain traceable;
+   cover letters follow only if useful. No automatic sending or invented skills.
+   See the [10.4 implementation plan](docs/PHASE_10_4_GROUNDED_APPLICATIONS_PLAN.md).
 3. **Between 10.4 and 10.5 — deferred work:** BUG-005 provider free-credit renewal /
    accounting evidence, BUG-006 Telegram budget/accounting notifications and the
    portfolio README and custom-domain selection/rollout. Existing reservations, paid-overage denial and safety
@@ -90,6 +97,127 @@ handoff without repeated credential entry. Schedule it after every already plann
 project phase, including later additions, not immediately after 10.5. It must
 establish a verified, account-bound browser session; an ordinary URL is not an
 authentication mechanism. No implementation or deployment is authorized now.
+
+### Detailed 10.3/10.4 planning disposition — 2026-12-09
+
+The owner requested both phase plans be recorded together for Claude's independent
+architectural review before implementation. This replaces the earlier narrow
+10.3 inventory-only description: automatic comparison of new vacancies against
+the owner's confirmed proficiency is part of the product goal. It does not
+replace salary/country checks with an opaque suitability score. Application-level
+LLM integration, its bounded execution and meaningful evaluation are portfolio
+and product requirements; AI-assisted code generation is not equivalent.
+
+The [10.3 plan](docs/PHASE_10_3_SKILLS_MATCHING_PLAN.md) records the discussed
+requirements, three logical checkpoints in two implementation PRs (PR 1: A+B,
+PR 2: C), including an end-of-A narrow contract review before B, acceptance,
+cost/recovery and open choices. The [10.4 plan](docs/PHASE_10_4_GROUNDED_APPLICATIONS_PLAN.md) records
+the downstream approved-facts/drafting workflow and its private-storage gate.
+They are planning documents for review, not shipped capabilities or production
+activation. Existing extraction is a manual pilot; do not describe it as an
+active automatic new-vacancy process. Required/preferred strength is derived by
+versioned Java EN/DE rules from validated evidence; LLM semantic correctness still
+needs evaluation. Missing source text is explicit, never zero requirements.
+
+Confirmed direction: requirement alternatives and additional kinds; owner levels
+NOT_ASSESSED/NONE/BASIC/GOOD/EXCELLENT with revisions; distinct Interested counts
+listed from two vacancies; Java matching with unknown/related states and counts,
+not percentages; reusable versioned extraction; labelled dictionary fallback;
+conditional daily new-unassessed-skill digest. Coverage outcomes are COVERED,
+GAP, NOT_ASSESSED and RELATED_ONLY; STRENGTH_UNKNOWN is a summary bucket only.
+OR precedence is COVERED > NOT_ASSESSED > RELATED_ONLY > GAP. BASIC-and-above
+coverage for unconstrained technologies is proposed for owner confirmation;
+explicit years/versions/qualification constraints still need evidence. Proposal:
+soft competencies are display-only without levels; inventory-level controls apply
+initially to technologies, languages and certifications, without treating a level
+as proof of a formal qualification. Unknown country/pay must not be
+silently treated as disqualification, and prior vacancy rejections must not create
+unapproved broad rejection rules.
+
+Still to decide: provider/model, daily/aggregate budgets and price-review validity;
+per-profile versus combined demand counting; owner gold-set labelling and private
+evidence location; alias confirmation; digest time; future beta inventory rules;
+and 10.4 private-document storage/access/export and privacy terms. Proposed quality
+thresholds require explicit approval with defined denominators and absolute error
+counts. The owner confirms local qwen3:14b/Ollama is already installed and is
+included in the dictionary/cloud/local comparison. It is laptop-only/offline or
+development evaluation, not reachable from AWS; execution requires authorization.
+Rule suggestions inferred from rejection reasons are a deferred owner wish:
+revisit after enough decisions establish repeatable patterns, with a sample
+threshold and every resulting rule explicitly approved before use.
+
+No new paid call, historical extraction/backfill, document upload, resource,
+provider activation or deployment is authorized by recording these plans. A live
+run on retained historical gold texts requires an explicit owner decision before
+checkpoint C: exact texts/hash, maximum calls/attempts including retries, numeric
+USD ceiling/expiry and private response storage/access/retention. The required
+dictionary-versus-cloud comparison cannot be produced without those authorized
+calls or verified equivalent retained responses (none claimed today).
+Use existing infrastructure where feasible and the automated pipeline; C adds
+reviewed secret/container/IAM wiring. Phase 10.3 has exactly
+two implementation PRs: A+B dictionary-first with provider calls disabled, then C
+for provider-neutral interface, trigger, period budget/two-layer cache and
+price-gate replacement. A is pure Java/unit tests: new v4 package/schema/validator,
+bounded NFC dictionary scanner, EN/DE strength/constraint resolver, immutable skill
+IDs, complete matching truth table/property tests, synthetic fixtures and gold
+labelling template. Keep the v3 pilot frozen. No migration, Spring, DB, network or
+provider. Start A sequentially after the 10.2 tail is closed.
+
+Record the preferred C design in A: one PENDING public extraction-work row for
+every newly persisted text-bearing public source revision, created in that same
+transaction; eligibility is evaluated only at drain time. No historical enrollment
+or profile-dependent insertion. Then bounded drain inside the existing batch run;
+not a gateway call inside the transactional per-profile SQS evaluation handler.
+Existing SQS accepts only two event types, consumes each message once and has
+120-second visibility/3 receives; batch bounds are 900 seconds/50 events. One
+20-second provider attempt per drain item, durable retries; review the proposed
+120-second sub-budget with a 10-second completion reserve and a 30-second attempt
+envelope (at most three in the full sub-budget), plus remaining-time checks.
+No silent runtime/visibility increase. C needs new period-keyed budget rows and
+owner-created secret plus reviewed Terraform/container/IAM wiring; those do not
+already exist. Lost response means assume billed, retain full reservation and
+block automatic repeats of that work; unrelated work can continue within caps.
+An owner-authorized new capped attempt is not a recovered lost response.
+
+Separate cached raw validated provider output (public revision, prompt hash,
+schema/model) from freely recomputed dictionary/lexicon interpretation and private
+inventory matching. No paid repeat on dictionary edits. Extraction prompts have
+only title/location/description/workplaceType/salary, with private-canary tests.
+Keep the complete 24,000-byte request ceiling; refuse oversized requests with
+explicit incomplete status rather than silently clip.
+
+Independent technical review and its confirmation are recorded separately from
+the interview-preparation advice. Final confirmation: ACCEPTED, plan incorporation
+only; no new contradiction blocks A. A1-A6, C1-C9 and evaluation/10.4 corrections
+are incorporated; L1/L2 wording is tidied below/in the linked plans. This is not
+approval of implementation, model calls or activation. A still waits for the
+retained 10.2 gate. OR and AND properties use their own documented orders; their
+truth-table outcomes are unchanged. A adds quoted
+level/years/version constraints, bounded AND-of-OR nesting, partial/empty-group
+handling, immutable ID lineage and outcome property tests.
+
+In B, assess the initially empty inventory by demanded skills and record the
+no-provider gold-set baseline first. Telegram card/digest comes last in B, not C.
+Gold comparison separates raw model fidelity, Java interpretation and end-to-end
+matching. False-REQUIRED percent is descriptive, not a small-sample pass line;
+zero negation/injection errors on explicit fixtures are the proposed safety gates.
+Before C, accept provider text-handling/retention/source provenance and the bounded
+call/USD exception. Verify local qwen thinking disabled, explicit context size,
+temperature/seed, digest/quantisation and shared-validator outcomes at execution;
+these are checks, not claims about a completed local run.
+
+Proposed 10.4 first release: manual approved facts/bullets in the private owner-scoped
+DB, deterministic selection and streamed non-persisted export, no CV upload or S3
+file. Confirm privacy, grants, retention, language and bounded export format before
+its A. Later stored documents require separate storage review. All LLM owner prose,
+including fit/gap explanations, needs fact citations and scoped number/date/
+technology/seniority/intensity/ownership checks with reviewed normalization; no
+first-release translation. The model must beat deterministic selection or its
+10.4 sub-scope is explicitly deferred. Accepted live 10.3 extraction can independently
+meet the portfolio LLM goal; neither a pilot nor a fixture alone does so. Manual
+applications need not wait for 10.4. The deferred block and final sign-in item
+below keep their agreed positions. Publish these local planning edits with the
+next suitable working PR; do not create a documentation-only release for them.
 
 ### Storage constraint for later document features
 
@@ -200,8 +328,8 @@ Then introduce `evaluation_criteria`, `vacancy_evaluations`, `review_feedback`, 
 | 9C. LinkedIn review readiness and shared vacancy browsing | Apply dates, freshness, filters and sorting to all current and future source channels. Make the dominant LinkedIn-alert stream useful before mobile review: preserve and explain advertised geography separately from evidence of permission to work from DE/AT; correct supported old cards through a reviewed bounded repair; show original posting links, known posting date or age, alert receipt and first-stored time without conflating them; show freshness and uncertainty so returning after several days does not lose unseen vacancies. Review the owner session behavior and page usability needed for Telegram handoff. | Real LinkedIn cards can be reviewed with source, role, location, date provenance and an honest next action. A missing posting date or work-country permission stays unknown. The owner can distinguish newly seen, previously seen and availability-unverified vacancies; no arbitrary fixed three-day cutoff silently hides them. |
 | 10.1. Telegram vacancy review and web filters | Review vacancies on demand in a private Telegram chat with enough evidence and the original posting link to make a decision. Save Interested, Not a fit, or Needs clarification with the applicable reason for reviewable stored vacancies, including LinkedIn observations with unknown country eligibility. Use the same per-profile decision history on the web. Show undecided, interested and needs-clarification vacancies by default; provide a separate filter for rejected vacancies and allow revisions. Keep reports on the protected website. | A decision made in either interface appears in the other for the same vacancy and profile. Repeated delivery creates no duplicate feedback. Rejected vacancies are hidden by default and remain reviewable. Unknown geography or missing evidence is shown, not promoted to a recommendation. |
 | 10.2. Website redesign and retained data/link corrections | The website/current/archive increment is deployed and owner-accepted; retain its responsive, readable and accessible browsing contract. Close BUG-001/003 for new LinkedIn arrivals and the Phase 9 acceptance/status tails listed in the 2026-12-09 disposition before skills work. Provider accounting/notices and portfolio README move after 10.4. | Existing release acceptance remains evidence, with mobile/route limits explicit. Salary facts and legitimate alert links are tested without historical backfill; Phase 9 closure has a documented evidence/disposition basis. Custom-domain work is explicitly deferred to between 10.4 and 10.5; its name, registrar and budget remain unselected. |
-| 10.3. Interested-vacancy skills and owner inventory | Extract evidence-backed required and preferred skills from vacancies the owner marks Interested, normalize aliases while retaining the source wording, and show a protected skills table with corresponding skill evidence in Telegram. List a skill when it occurs in at least two distinct interested vacancies. Let the owner mark whether they have it, lack it or have not assessed it, and revise that answer. Show a per-vacancy skill comparison and explain missing evidence. | The table traces each skill to at least two distinct interested vacancies and their source evidence. Per-vacancy comparisons distinguish required from preferred and known from unknown owner skills. Example 70%/30% coverage is not a fixed suitability cutoff; any scoring or threshold needs owner review against real examples, and missing mandatory skills, experience and work-country eligibility remain separate. |
-| 10.4. LLM-assisted applications and outcomes | Career profile, S3 CV versions, AI-proposed updates to the approved base CV as experience grows, a vacancy-tailored CV draft and a tailored Bewerbungsschreiben, approval and outcomes. | Use verified facts and require owner approval for document sending. Vacancy → application → approved CV version → outcome remains traceable. |
+| 10.3. Skill demand, owner proficiency and explainable matching | Follow the [10.3 plan](docs/PHASE_10_3_SKILLS_MATCHING_PLAN.md): two PRs A+B/calls disabled, then C. A builds a pure scanner, v4 schema/constraints, immutable IDs and matching properties beside frozen v3; review A before B. C drains durable pending work in existing batch, outside transactions. | Honest incomplete/unknown coverage; dictionary baseline first, cloud/local deltas under bounded authorization. Period caps, assumed-billed uncertainty, two-layer cache and reviewed secret wiring. No hidden paid re-extraction on lexicon edits. |
+| 10.4. Evidence-grounded application preparation and outcomes | Follow the [10.4 plan](docs/PHASE_10_4_GROUNDED_APPLICATIONS_PLAN.md): proposed manual owner-scoped DB facts, exact-bullet selection, approval and streamed non-persisted export first; no CV upload/S3 file. | Guard all model owner prose, not only rewriting; scope/canonicalize invariants with no initial translation. Model must beat baseline or drafting is deferred; accepted live 10.3 extraction still demonstrates application-level LLM. Review later document storage before real CV uploads; manual applications need not wait. |
 | Between 10.4 and 10.5. Deferred accounting, notices, README and domain | Establish verified provider-period/accounting evidence for BUG-005, deliver deduplicated Telegram warnings for BUG-006, publish an evidence-based portfolio README with architecture/CI/CD/data-flow diagrams and approved screenshots, and select/review the custom domain before an authorized rollout. | Keep spending safeguards, unresolved-work accounting and truthful delivery state; no assumed monthly refill or paid continuation. README distinguishes deployed behaviour from plans and contains no private inputs. These tasks do not block 10.3/10.4. |
 | 10.5. Evidence-linked AI career analysis | After owner decisions, skill evidence and application outcomes are available, analyze the Market Analysis report and stored evidence to propose cited career directions and next actions. Select paid LLM/search providers and costs before integration. | AI output distinguishes observed facts from inference; the owner reviews every proposed action. No automatic criteria changes, skill claims or applications. |
 | 11. Optional ML | Consider a separate model only with sufficient data and measurable benefit. | Comparison supports the decision; this phase may be omitted. |

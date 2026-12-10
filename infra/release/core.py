@@ -16,7 +16,7 @@ CI_WORKFLOW_PATH = '.github/workflows/ci.yml'
 CHECKS = {'Build and test', 'Terraform validate', 'Sonar Quality Gate'}
 LAMBDAS = {
     'page': ('vacancy_page', 'job-agent-p5a-vacancies', 'infra/page/lambda',
-             ('handler.py', 'index.html', 'read-recovery.js', 'browser-session.js', 'app.js', 'style.css')),
+             ('handler.py', 'index.html', 'read-recovery.js', 'browser-session.js', 'app.js', 'style.css', 'brand-icon.png.base64')),
     'session': ('page_session', 'job-agent-p5a-page-session', 'infra/page/session', ()),
     'worker': ('telegram_worker', 'job-agent-p5a-telegram-worker', 'infra/telegram',
                ('telegram_worker.py', 'telegram_shared.py', 'telegram_http.py', 'telegram_messages.py', 'telegram_browsing.py', 'telegram_decisions.py')),

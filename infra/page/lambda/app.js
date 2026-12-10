@@ -597,11 +597,23 @@ function payText(item,locale=document.documentElement?.lang || "en") {
   return [stated,code ? salaryExplanation(code,locale) : ""].filter(Boolean).join(" · ") || "Pay not established";
 }
 
+function outboundLink(url, label) {
+  if (typeof url !== "string" || url.length > 2048 || /[\x00-\x1f\x7f]/.test(url)) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || !parsed.hostname || parsed.username || parsed.password) return null;
+    const link = document.createElement("a");
+    link.href = url; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = label;
+    return link;
+  } catch { return null; }
+}
+
 function renderVacancy(item, selectedProfile, card = document.createElement("article")) {
   card.replaceChildren(); card.className="vacancy-card";
   const badge=paragraph(savedDecisionText(item,selectedProfile));badge.className="decision-badge";card.append(badge);
   const heading=document.createElement("h3");
-  if (item.url) {const link=document.createElement("a");link.href=item.url;link.rel="noopener noreferrer";link.textContent=item.title;heading.append(link);}
+  const postingLink = outboundLink(item.url, item.title);
+  if (postingLink) heading.append(postingLink);
   else heading.textContent=item.title;
   card.append(heading);
   const sources={LINKEDIN:"LinkedIn alert",HIMALAYAS:"Himalayas",CAREER_BOARDS:"Verified company career board"};
@@ -658,19 +670,9 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
   const editor=document.createElement("details"), label=document.createElement("summary");label.textContent="Decide";editor.append(label,
     feedbackEditor(item,selectedProfile,refreshed=>renderVacancy(refreshed,selectedProfile,card),()=>{badge.textContent=savedDecisionText(item,selectedProfile);}));
   card.append(editor);
-  if (typeof item.applicationUrl === "string" && item.applicationUrl.length <= 2048 &&
-      !/[\x00-\x1f]/.test(item.applicationUrl)) {
-    try {
-      const url = new URL(item.applicationUrl);
-      if (url.protocol === "https:" && url.hostname && !url.username && !url.password) {
-        const apply = document.createElement("a"); apply.href = item.applicationUrl;
-        apply.rel = "noopener noreferrer";
-        apply.textContent = "Apply on the advertised application site";
-        card.append(apply);
-      }
-    } catch { /* Invalid application links remain absent. */ }
-  }
-  if (!item.url) card.append(paragraph("Posting link is unavailable in the saved evidence."));
+  const apply = outboundLink(item.applicationUrl, "Apply on the advertised application site");
+  if (apply) card.append(apply);
+  if (!postingLink) card.append(paragraph("Posting link is unavailable in the saved evidence."));
   return card;
 }
 
@@ -809,9 +811,8 @@ async function loadQuality() {
       const list = document.createElement("ul");
       for (const example of data.examples) {
         const item = document.createElement("li");
-        const link = document.createElement("a"); link.href = example.url;
-        link.rel = "noopener noreferrer"; link.textContent = example.title;
-        item.append(`${readable(example.stage)}: `, link); list.append(item);
+        const link = outboundLink(example.url, example.title);
+        item.append(`${readable(example.stage)}: `, link || example.title); list.append(item);
       }
       const heading = document.createElement("h3"); heading.textContent = "Examples from stored evaluations";
       qualityDetails.append(heading, list);

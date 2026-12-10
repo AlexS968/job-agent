@@ -17,6 +17,41 @@ class LinkedInAlertParserTest {
     private final LinkedInAlertParser parser = new LinkedInAlertParser();
 
     @Test
+    void actualIncidentAlertManagementIsNavigationAndPostingIdentitiesRemainIntact() throws Exception {
+        String html;
+        try (var fixture = getClass().getResourceAsStream("/linkedin-alert-incident-2026-12-01-anonymized.html")) {
+            html = new String(java.util.Objects.requireNonNull(fixture).readAllBytes(), StandardCharsets.UTF_8);
+        }
+        var result = parser.parse(message("jobalerts-noreply@linkedin.com", html, ""));
+        assertEquals(9, result.cards().size());
+        assertEquals(0, result.unsupportedLinks());
+        assertEquals("9100000001", result.cards().getFirst().jobId());
+        assertEquals("https://www.linkedin.com/jobs/view/9100000001/", result.cards().getFirst().originalUrl());
+        var mixed = parser.parse(message("jobalerts-noreply@linkedin.com", html
+                + "<a href='https://www.linkedin.com/jobs/unresolved-posting/'>Unresolved posting</a>", ""));
+        assertEquals(9, mixed.cards().size());
+        assertEquals(1, mixed.unsupportedLinks());
+    }
+
+    @Test
+    void alertManagementExceptionDoesNotHideUnsafeRoutesOrConflictingIdentities() {
+        for (String url : List.of("http://www.linkedin.com/comm/jobs/jam/manage/9200000001",
+                "https://user:pass@www.linkedin.com/comm/jobs/jam/manage/9200000001",
+                "https://www.linkedin.com:443/comm/jobs/jam/manage/9200000001",
+                "https://www.linkedin.com/comm/jobs/jam/manage/not-numeric",
+                "https://www.linkedin.com/comm/jobs/jam/manage/9200000001/extra",
+                "https://www.linkedin.com/comm/jobs/jam/manage/9200000001?jobId=invalid",
+                "https://www.linkedin.com/comm/jobs/jam/manage/9200000001?jobId=123456&currentJobId=654321")) {
+            var result = parser.parse(message("jobalerts-noreply@linkedin.com", "<a href='" + url + "'>Navigation</a>", ""));
+            assertEquals(0, result.cards().size(), url);
+            assertEquals(1, result.unsupportedLinks(), url);
+        }
+        var deceptive = parser.parse(message("jobalerts-noreply@linkedin.com",
+                "<a href='https://www.linkedin.com.evil.test/comm/jobs/jam/manage/9200000001'>Navigation</a>", ""));
+        assertEquals(0, deceptive.cards().size());
+    }
+
+    @Test
     void validDecodedPostingPathSurvivesNonIdentityQueryNoise() {
         for (String url:List.of("https://www.linkedin.com/jobs/view/123456/?jobId=",
                 "https://www.linkedin.com/jobs/view/123456/?currentJobId=broken",

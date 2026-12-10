@@ -26,6 +26,7 @@ public class LinkedInAlertParser {
     private static final String HREF_LINK = "a[href]";
     private static final Set<String> NAVIGATION = Set.of("/comm/jobs/search-results", "/comm/jobs/search-results/",
             "/comm/jobs/alerts", "/comm/jobs/alerts/");
+    private static final Pattern ALERT_MANAGEMENT = Pattern.compile("/comm/jobs/jam/manage/[0-9]{10}");
     private static final String TITLE = "h1, h2, h3, h4, .job-title, .job-card-title, .job-card__title, [data-job-title]";
     private static final String EMPLOYER = ".job-company, .job-employer, .job-card-company, "
             + ".job-card__company, [data-job-employer], [data-job-company]";
@@ -159,10 +160,23 @@ public class LinkedInAlertParser {
             return null;
         }
         String jobId = jobId(uri);
-        if (jobId == null && uri.getPath().contains("/jobs/") && !NAVIGATION.contains(uri.getRawPath())) {
+        if (jobId == null && uri.getPath().contains("/jobs/") && !isNavigation(uri)) {
             unsupported(counts);
         }
         return jobId;
+    }
+
+    private static boolean isNavigation(URI uri) {
+        if (NAVIGATION.contains(uri.getRawPath())) return true;
+        if (!ALERT_MANAGEMENT.matcher(uri.getRawPath()).matches()) return false;
+        String query = uri.getRawQuery();
+        if (query != null) {
+            for (String parameter : query.split("&")) {
+                String key = parameter.split("=", 2)[0];
+                if ("jobId".equals(key) || "currentJobId".equals(key)) return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isLinkedInJobPath(URI uri) {
