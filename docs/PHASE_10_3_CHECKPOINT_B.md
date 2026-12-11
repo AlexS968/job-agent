@@ -1522,3 +1522,106 @@ Keep the gates separate:
 
 No AWS/provider/Ollama, live Telegram, collection, historical processing, Terraform,
 image publication, production action, commit, push or PR creation occurred.
+
+## Deterministic final vacancy ordering — CI correction, 2026-12-11
+
+### Diagnosis and correction
+
+Verified branch `codex/phase10-3-dictionary-matching`, HEAD
+`c32cdd0a3788482184d107ee2643b5efdee72082`; the initial working tree was clean.
+The owner identified failing CI run
+https://github.com/AlexS968/job-agent/actions/runs/48829888832 at this revision:
+`test_unified_list_uses_exact_input_identity_and_matching_source_status_counts`
+returned 701,703 where the contract requires 703,701. The actual source confirms
+that ORDER BY existed only in the paginated LATERAL subquery. The outer facts and
+review-context joins had no final ORDER BY; SQL does not guarantee their output
+retains the subquery's order. No fresh GitHub status inspection/rerun was performed.
+
+`publication_order(direction, outer=...)` now produces the same sort keys for both
+query levels, using static `entries.` qualification only for final output.
+`ordered_vacancy_sql()` applies that generator to both markers in default SQL and
+`filtered_vacancy_sql()`. Inner ORDER BY/LIMIT/OFFSET and pre-pagination filters
+remain intact; a final outer ORDER BY explicitly guarantees result order.
+
+Existing semantics are unchanged: day NEWEST/OLDEST, NULLS LAST, timestamp priority
+within the same day, timestamp direction, descending first-stored fallback for
+unknown publication in both directions, and descending vacancy-ID ties. The outer
+sort uses existing CTE fields; SELECT columns, totals/empty-page sentinel, source/
+comparison identities, review-v1, freshness, URL/filter validation and reader
+privileges are unchanged. Static row ordering is not a new frozen-membership
+contract for separate requests made while the underlying dataset changes.
+
+Direct joins were inspected for multiplication: source_item_facts and evaluation
+inputs are primary-keyed by source/vacancy; enrichment work/evidence have unique
+vacancy/source identities; candidate assessments are unique on source+policy.
+Source, evaluation, card and feedback LATERAL selectors use LIMIT 1. The shared
+vacancy_date_facts view starts from one vacancy row with scalar/limited lateral
+facts; review_context_sql selects the one requested vacancy with equivalent
+single-row lookups. No new join or deduplication workaround was needed.
+
+### Regression scope and results
+
+Changed files:
+- `infra/page/lambda/handler.py`: shared qualified ordering and explicit final sort.
+- `infra/page/test_handler.py`: default/dynamic/cohort query construction must end
+  with the qualified ordering; stripping only `entries.` must reproduce the inner
+  expression exactly. Both NEWEST and OLDEST retain inner LIMIT/OFFSET.
+- `infra/page/test_sql_integration.py`: explicit equal first-storage timestamps in
+  the original CI fixture; preserve its expected 703,701 IDs and authorization/
+  freshness assertions. Extend the existing reader-role publication fixture with
+  populated post-pagination source facts, both-direction page walks, distinct days/
+  timestamps, timestamp/date-only precision, equal keys/ID ties, unknown/relative/
+  conflicting publication fallback, filtered pages/totals and empty/beyond-end rows.
+- This existing checkpoint record: evidence and remaining gates only.
+
+The owner approved one sequential PostgreSQL/handler sequence. Existing real
+Python environment, local PostgreSQL image, harness `--pull=never`, synthetic data,
+actual production SQL under reader permissions and exact-container cleanup only.
+Inherited production settings/credentials removed; no live external transports.
+
+| Check | Final-source result |
+| --- | --- |
+| Focused CI ordering + publication/pagination + two-source identity + stored-card context | 4/4 passed |
+| Complete PostgreSQL module, main order | 112 passed, zero failures/errors/skips |
+| Complete PostgreSQL module, reverse order | 112 passed, zero failures/errors/skips |
+| Whole affected handler/comparison-handler classes | 51 passed, zero failures/errors/skips |
+| Tracked/untracked UTF-8 whitespace and git diff --check | 4 files, zero issues |
+
+The new query-construction assertion checks the actual SQL contract rather than
+relying on a repeated plan returning the desired order. Multi-page PostgreSQL
+checks assert ordering, totals, no duplicates/omissions for the fixed fixture,
+and one total-bearing empty row at offset 12 and for an empty filtered result.
+Populated/absent facts and existing two-source/stored comparison fixtures exercise
+the directly affected joins and context identities. No expected IDs were weakened
+and no Python/JavaScript result sorting was added.
+
+There were no execution failures or subsequent code corrections in this sequence.
+An initial cheap 51-case handler check passed before the approved sequence; the
+whole affected handler classes were repeated as the approved final check. No
+unrelated Java, Telegram, baseline, full Website, image or security suite was rerun.
+
+### Source identity, preservation and handoff
+
+Evidence: `/private/tmp/job-agent-ordering-fix/` contains `run_checks.py`,
+`results.json` (exact commands/outcomes/durations), individual logs,
+`frozen-source.json`, `post-execution-identity.json`, `task.patch` and
+`final-handoff-receipt.json`. Before/after each command, all 601 frozen paths/bytes/
+modes matched both the isolated execution tree and owner worktree. Tested tree:
+`c199e91574e98d7f088ce1452104f15906d87e149de625ebaff78b328c92c38e`.
+The final receipt records the code identity and the sole post-test checkpoint
+append; no test result is claimed for a later code edit. All other files,
+V1–V55, measurement evidence, frozen-v3 and owner documents are preserved.
+
+Request an affected independent review of final ordering, alias qualification,
+query-construction consistency, join cardinality and the reader-role regression
+coverage. Work remains uncommitted on the same branch/PR for the agreed owner
+commit/push workflow; no new PR or remote action is authorized by this handoff.
+The reported GitHub failure remains historical evidence; a subsequent CI run must
+confirm the correction. No claim that CI/Sonar is green is made here.
+
+B remains open. Carry mandatory PR CI/Sonar, release artifact/image security,
+N-05 non-blocking diagnostic nit, N-06 authorized production metadata review before
+V55, real owner-labelled gold, R4, recall dispositions, BUG-001/003 observations,
+checkpoint-C and digest activation/live acceptance forward unchanged. Digest stays
+disabled. No production/AWS/provider/Ollama, collection, live Telegram, dependency
+installation, deployment, Terraform, commit, push or PR creation occurred.

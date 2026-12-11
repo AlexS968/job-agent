@@ -619,6 +619,23 @@ class PageTest(unittest.TestCase):
             self.assertEqual(400,page.read_page(request,db)["statusCode"],values)
             self.assertEqual([],db.calls)
 
+    def test_page_and_final_order_share_the_same_qualified_semantics(self):
+        cases = [("NEWEST", page.SQL)]
+        for direction in ("NEWEST", "OLDEST"):
+            filters = page.browse_filters({"sort": direction, "publication": "KNOWN"})
+            for cohort in (None, "CURRENT", "HISTORICAL", "DECISIONS"):
+                sql, _ = page.filtered_vacancy_sql(filters, cohort)
+                cases.append((direction, sql))
+        for direction, sql in cases:
+            with self.subTest(direction=direction, sql=sql):
+                inner = page.publication_order(direction)
+                outer = page.publication_order(direction, outer=True)
+                self.assertIn("FROM filtered ORDER BY " + inner + " LIMIT :limit OFFSET :offset", sql)
+                self.assertEqual(outer, sql.rsplit("\nORDER BY ", 1)[1].strip())
+                self.assertEqual(inner, outer.replace("entries.", ""))
+                self.assertNotIn("/* publication_order */", sql)
+                self.assertNotIn("/* output_order */", sql)
+
     def test_browse_filters_keep_owner_authorization_and_exact_recovery_separate(self):
         request=event(owner=False);request["queryStringParameters"].update({"reviewed":"REVIEWED","ownerDecision":"INTERESTED"})
         db=FakeDataApi(); self.assertEqual(403,page.read_page(request,db)["statusCode"]);self.assertEqual([],db.calls)

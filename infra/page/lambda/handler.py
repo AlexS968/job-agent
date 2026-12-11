@@ -84,14 +84,23 @@ def browse_filters(query, exact=False):
     return filters
 
 
-def publication_order(direction):
+def publication_order(direction, *, outer=False):
     # direction is selected exclusively by validated enum branches, never user SQL.
     order = "ASC" if direction=="OLDEST" else "DESC"
-    return (f"publication_day {order} NULLS LAST, "
-        "CASE WHEN publication_day IS NOT NULL AND date_facts->'publication'->>'kind'='TIMESTAMP' THEN 0 WHEN publication_day IS NOT NULL THEN 1 ELSE 2 END ASC, "
-        "CASE WHEN publication_day IS NOT NULL AND date_facts->'publication'->>'kind'='TIMESTAMP' "
-        f"THEN (date_facts->'publication'->>'value')::timestamptz END {order} NULLS LAST, "
-        "CASE WHEN publication_day IS NULL THEN first_stored_at END DESC NULLS LAST, vacancy_id DESC")
+    prefix = "entries." if outer else ""
+    day, facts, stored, identity = (prefix + column for column in
+        ("publication_day", "date_facts", "first_stored_at", "vacancy_id"))
+    return (f"{day} {order} NULLS LAST, "
+        f"CASE WHEN {day} IS NOT NULL AND {facts}->'publication'->>'kind'='TIMESTAMP' THEN 0 WHEN {day} IS NOT NULL THEN 1 ELSE 2 END ASC, "
+        f"CASE WHEN {day} IS NOT NULL AND {facts}->'publication'->>'kind'='TIMESTAMP' "
+        f"THEN ({facts}->'publication'->>'value')::timestamptz END {order} NULLS LAST, "
+        f"CASE WHEN {day} IS NULL THEN {stored} END DESC NULLS LAST, {identity} DESC")
+
+
+def ordered_vacancy_sql(template, direction):
+    # Page selection order does not survive later joins without a final ORDER BY.
+    return (template.replace("/* publication_order */", publication_order(direction))
+        .replace("/* output_order */", publication_order(direction, outer=True)))
 
 
 LINKEDIN_SQL = """
@@ -376,9 +385,10 @@ FROM (SELECT count(*) AS total FROM filtered) totals
 LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY /* publication_order */ LIMIT :limit OFFSET :offset) entries ON TRUE
 LEFT JOIN public.source_item_facts source_facts ON source_facts.source_item_id=entries.source_item_id
 LEFT JOIN LATERAL ({review_context_sql('entries.vacancy_id')}) rc ON TRUE
+ORDER BY /* output_order */
 """
 
-SQL = SQL_TEMPLATE.replace("/* browse_filters */", "").replace("/* publication_order */",publication_order("NEWEST"))
+SQL = ordered_vacancy_sql(SQL_TEMPLATE.replace("/* browse_filters */", ""), "NEWEST")
 
 
 def filtered_vacancy_sql(filters, cohort=None):
@@ -410,8 +420,7 @@ def filtered_vacancy_sql(filters, cohort=None):
     template = SQL_TEMPLATE
     if cohort in ("CURRENT", "HISTORICAL", "DECISIONS"):
         template = template.replace("    AND (expires_at IS NULL OR expires_at > now())\n", "", 1)
-    return (template.replace("/* browse_filters */",predicates)
-            .replace("/* publication_order */",publication_order(filters["sort"])), parameters)
+    return ordered_vacancy_sql(template.replace("/* browse_filters */",predicates), filters["sort"]), parameters
 
 # Exact owner/profile recovery uses the same projection, including supported expired
 # observations. It never makes an expired observation a recommendation.

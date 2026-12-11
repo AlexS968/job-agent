@@ -4499,6 +4499,8 @@ OVERRIDING SYSTEM VALUE
 SELECT id,namespace,id::text,namespace,id::text,'https://example.test/job/'||id,now(),'{}',version,'v1',repeat('a',64),repeat('a',64)
 FROM (VALUES (701,'linkedin:gmail','linkedin-alert-v1'),(702,'himalayas','himalayas-search-v1'),
  (703,'greenhouse:fixture','greenhouse-board-v1')) fixture(id,namespace,version);
+-- Equal unknown-publication keys: stable vacancy-ID tie-break, not clock/insertion order.
+UPDATE source_items SET created_at='2026-11-29T10:00:00Z' WHERE id IN (701,702,703);
 INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES (701,701),(702,702),(703,703);
 INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash)
 VALUES ('alex-de','v1',repeat('e',64)),('alex-at','v1',repeat('f',64));
@@ -4739,6 +4741,10 @@ INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES
                 policy='rules-linkedin-location-v1' if namespace=='linkedin' else 'rules-v3'
                 country_policy='country-linkedin-v1' if namespace=='linkedin' else 'country-v1'
                 self.sql(f"INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy) VALUES({identity},{identity},repeat('b',64),'{profile}','v1',repeat('{criteria}',64),'{policy}','{decision}',1,'PREFERRED','[]','[\"SALARY_UNKNOWN\"]','[]','https://example.test/job/{identity}','{country}','{country_policy}');")
+        # Populate the post-pagination facts join for equal timestamp keys.
+        self.sql("INSERT INTO source_item_facts(source_item_id,facts) VALUES "
+            "(3001,'{\"version\":\"himalayas-facts-v1\",\"employer\":\"Synthetic employer\"}'),"
+            "(3009,'{\"version\":\"himalayas-facts-v1\",\"employer\":\"Synthetic employer\"}');")
         self.sql(';'.join(reader.GRANTS)+';GRANT SELECT ('+','.join(feedback.READ_COLUMNS)+') ON review_feedback TO job_agent_page_reader;')
         for table,columns in feedback.WRITER_SELECT.items():
             self.sql('GRANT SELECT ('+','.join(columns)+') ON '+table+' TO job_agent_feedback_writer;')
@@ -4774,9 +4780,25 @@ INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES
         self.assertEqual(newest,ids());self.assertEqual(oldest,ids(sort='OLDEST'))
         self.assertEqual(oldest,ids(sort='OLDEST',timezone='Europe/Berlin'))
         self.assertEqual(newest,ids())
-        pages=[identity for offset in range(0,12,2) for identity in ids(limit=2,offset=offset)]
-        self.assertEqual(newest,pages);self.assertEqual(12,len(set(pages)))
-        self.assertEqual({'12'},{r[24] for r in query(limit=2)})
+        for direction, expected in (("NEWEST",newest),("OLDEST",oldest)):
+            pages = []
+            for offset in range(0,12,2):
+                rows = query(sort=direction,limit=2,offset=offset)
+                self.assertEqual({'12'}, {r[24] for r in rows})
+                pages.extend(int(r[1]) for r in rows if r[1])
+            self.assertEqual(expected,pages)
+            self.assertEqual(12,len(set(pages)))
+            beyond = query(sort=direction,limit=2,offset=12)
+            self.assertEqual(1,len(beyond))
+            self.assertEqual(('', '12'),(beyond[0][1],beyond[0][24]))
+            empty = query(sort=direction,source='HIMALAYAS',geography='AUSTRIA')
+            self.assertEqual(1,len(empty))
+            self.assertEqual(('', '0'),(empty[0][1],empty[0][24]))
+            selected = [identity for offset in range(0,4,2) for identity in
+                ids(sort=direction,source='CAREER_BOARDS',publication='KNOWN',limit=2,offset=offset)]
+            expected_filtered = [identity for identity in expected if identity in (3001,3002,3009)]
+            self.assertEqual(expected_filtered,selected)
+            self.assertEqual({'3'}, {r[24] for r in query(sort=direction,source='CAREER_BOARDS',publication='KNOWN',limit=2)})
         self.assertEqual(newest[:7],ids(publication='KNOWN'));self.assertEqual(newest[7:],ids(publication='UNKNOWN'))
         self.assertEqual([3002,3009,3001,3003],ids(publishedFrom='2026-11-27',publishedTo='2026-11-27'))
         self.assertEqual([3008,3011],ids(publishedFrom='2026-11-28'));self.assertEqual([3004],ids(publishedTo='2026-11-26'))
