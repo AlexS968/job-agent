@@ -49,6 +49,10 @@ data "archive_file" "telegram_worker" {
     filename = "telegram_browsing.py"
   }
   source {
+    content  = file("${path.module}/../telegram/telegram_digest.py")
+    filename = "telegram_digest.py"
+  }
+  source {
     content  = file("${path.module}/../telegram/telegram_decisions.py")
     filename = "telegram_decisions.py"
   }

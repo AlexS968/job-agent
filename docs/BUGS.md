@@ -5,7 +5,15 @@ Keep one entry per problem, update its evidence and status, and add the fixing P
 and verification when resolved. Do not remove historical evidence or label an
 unimplemented requirement as working.
 
-Current disposition, 2026-12-09: BUG-002/004's V48 website/current/archive increment
+Current owner disposition, 2026-12-10: BUG-001/003 are implemented/deployed but
+remain OPEN — awaiting suitable new production observations. The owner accepted
+the final website UI 4/4 and authorized pure offline Phase 10.3 A without waiting
+for new LinkedIn arrivals. Include both checks at every implementation checkpoint
+close, after deployment where applicable; record PASS/FAIL/NO_SUITABLE_DATA and
+carry an empty window forward. No background polling, acceptance-only acquisition,
+historical processing or automatic closure. See the current MASTER_PLAN disposition.
+
+Historical disposition, 2026-12-09: BUG-002/004's V48 website/current/archive increment
 was deployed in automated run 48283052944 and owner-accepted. BUG-001/003 remain
 the next retained Phase 10.2 increment before 10.3. BUG-005/006 and portfolio README
 and the custom domain are deferred until between 10.4 and 10.5. The domain name,
@@ -21,8 +29,10 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-001 — Salary in acquired text is reported as unknown/not stated
 
-- Status: PR #118 merged; V49 deployment reported by the owner (not independently
-  rechecked in this task). Genuine new-content acceptance remains pending. Not closed. See [salary/link handoff](PHASE_10_2_LINKEDIN_FACTS_LINKS.md).
+- Status, 2026-12-10: OPEN — deployed, awaiting suitable new-content production
+  observation. The bounded check found no eligible new work/pay example; this is
+  NO_SUITABLE_DATA, not PASS/FAIL. The owner permits offline 10.3 A and rechecks at
+  checkpoint close. See [salary/link handoff](PHASE_10_2_LINKEDIN_FACTS_LINKS.md).
 - Evidence: the real Bright Data trial saved a description containing an annual
   USD 210,000–300,000 range, while current DE/AT evaluations retain SALARY_UNKNOWN.
   The page can consequently say that salary was not stated.
@@ -61,8 +71,11 @@ those to the owner rather than assuming this deferral accepts them.
 
 ## BUG-003 — Some LinkedIn alert links are not recognized
 
-- Status: actual incident evidence recovered; narrow navigation fix implemented
-  and locally verified, pending independent review and release. Not closed.
+- Status, 2026-12-10: OPEN — actual incident evidence recovered, correction
+  independently reviewed and deployed in release 24ce0895. No saved alert received
+  in the bounded post-release window: NO_SUITABLE_DATA. Suitable new-alert
+  production observation remains pending; owner permits offline 10.3 A and checks
+  this follow-up at checkpoint close. The historical incident row stays unchanged.
 - Evidence: the 2026-12-01 intake read one fresh alert, recognized nine cards and
   created seven vacancies, but exited 1 with review_required=1 because the alert
   included unsupported links. Valid cards remained durable.

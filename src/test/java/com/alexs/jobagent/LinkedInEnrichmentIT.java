@@ -167,6 +167,8 @@ class LinkedInEnrichmentIT {
         observation("10001","LinkedIn job 10001",clock.instant().plusSeconds(100));
         observation("10001","Software Engineer teaser",clock.instant().plusSeconds(200));
         assertEquals("Develop Java backend REST APIs.",jdbc.queryForObject("SELECT description FROM vacancies WHERE id=?",String.class,id));
+        assertEquals(1,count("skill_public_requirements"));
+        assertEquals("linkedin:brightdata",jdbc.queryForObject("SELECT s.source_namespace FROM skill_public_requirements w JOIN source_items s ON s.id=w.source_id",String.class));
         assertEquals(original,jdbc.queryForObject("SELECT observation_started_at FROM vacancies WHERE id=?",java.sql.Timestamp.class,id).toInstant());
         assertEquals(contentSource,evidence.latestForVacancy(id).sourceItemId());
         run();

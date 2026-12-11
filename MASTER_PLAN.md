@@ -8,6 +8,107 @@ wording in the historical records below and in supporting documents. Keep those
 records as evidence; do not repeat already completed implementation, audits or
 cloud operations just because an older status was not updated.
 
+### Owner-approved B product and technical dispositions — 2026-12-10
+
+After the limited S1-R confirmation (READY FOR S1/S2), the owner approved the
+following combined disposition. It supersedes earlier 'unresolved/proposed'
+wording for these choices; it does not claim the code already implements them.
+S1/S2 are not reopened. A+B remain one PR; C is the second PR, with no A-only
+publication/deployment.
+
+1. Unconstrained TECHNOLOGY requirements may be COVERED at BASIC or above, with
+   the actual level shown. Explicit higher proficiency/years/version constraints
+   still require matching evidence; do not extend this threshold to languages.
+2. N1: identical supported version evidence may confirm that constraint. Different
+   version strings alone yield NOT_ASSESSED, not GAP; no inferred compatibility or
+   generic numeric ordering. Other proven constraint failures retain their rules.
+3. N6: LANGUAGE never becomes COVERED merely from BASIC/GOOD/EXCELLENT. Automatic
+   confirmation requires comparable explicit employer and owner language levels;
+   otherwise NOT_ASSESSED. Missing employer minimum is not silently assigned one.
+4. R2: a bare known-skill bullet outside requirement scope is a source mention,
+   displayed separately. It does not enter required/preferred demand or requirement
+   coverage denominators. Do not remove genuine unknown-strength requirements in
+   a requirements section or erase original evidence.
+5. Demand counts use the selected profile; an explicit All profiles view counts
+   the union of distinct Interested vacancy identities once. Inventory remains
+   owner-scoped, not copied independently between profiles.
+6. Initial inventory is manually assessed on the protected website in demand-rank
+   order. Every edit has history. Initial aliases are a versioned reviewed file
+   confirmed by the owner through the normal PR flow; no separate alias editor.
+
+N2 is mandatory B work before persisting/exposing affected assessments: merge/split
+requires explicit owner remapping with a new assessment revision and retained old
+history. Do not silently drop old-ID entries or automatically copy a level to a
+new/split skill. Until confirmed, report remap-needed/NOT_ASSESSED with old/new ID
+lineage visible; conflicting inputs need owner resolution. No ID reuse.
+
+N3 is mandatory B work before exposing affected counts: derive strength from the
+skill's validated strength evidence and applicable scoped heading, with clause-
+level negation and conservative ambiguous-scope handling. Add fixtures for isn't
+required, not strictly required, nicht unbedingt erforderlich, no longer required,
+not a must and cues belonging to another skill in the same quote. No false REQUIRED
+claim may be justified by a cue from a different skill. This is Java-only work,
+not authorization for a model call.
+
+N4/N5 and R1/R3 remain named recall/completeness limits for B's baseline; R4 section
+scan cost remains a pre-C review item. Do not label them fixed or owner-accepted
+without evidence. N7 retains exact final-edit test/run coverage. Record a focused
+B fix/test disposition for N1/N2/N3/N6/R2, rather than closing them by prose alone.
+
+Digest time/timezone still needs owner selection before enabling delivery. Do not
+reuse the one-time BUG-001 reminder's time as a digest choice. Private gold labels
+and their source-access approval remain required for the real B baseline; synthetic
+labels are not owner-labelled real data. None of these decisions authorizes cloud/
+provider calls, historical processing, invitations or a change to release authority.
+
+### Owner disposition — 2026-12-10: begin offline 10.3 A, retain observation
+
+The owner accepted the final website UI checks (4/4: brand icon, posting new tab,
+conditional Apply new tab, working page/Details/navigation after return).
+The release for `24ce0895b8e2dd8da039f16e0498efcd48861f65` completed successfully in
+[run 48549659180](https://github.com/AlexS968/job-agent/actions/runs/48549659180).
+V49 was released earlier as `0d022587` in run 48399203209. These are deployment
+records, not real-data closure of BUG-001/003.
+
+The approved bounded existing-data SELECT on 2026-12-10 found zero eligible new
+salary work in its post-V49 window, zero acquired v2 salary examples, and zero
+saved alerts received in its post-parser-release window. The windows/limits are
+retained in private evidence under `/private/tmp/job-agent-phase10-2-acceptance-check/`.
+No collection, provider acquisition, mailbox read, historical repair or data write
+was performed for this check. Absence of suitable data is not a failed regression
+and is not a passed production case.
+
+The owner explicitly approved removing this wait as a blocker to pure offline
+Phase 10.3 checkpoint A. Implementation/deployment/UI work for 10.2 is complete;
+BUG-001/003 stay OPEN — deployed, awaiting suitable production observations.
+This dated disposition supersedes earlier mandatory waiting language. It does not
+activate B/C, models, private-document access or any unrelated phase.
+
+At the end of each agreed implementation checkpoint/increment, and after its real
+deployment when one exists, include both bugs in the completion checklist. Reuse
+retained observations first. If still open, check suitable new ordinary data with
+one bounded read using the approved check's scope; do not introduce background
+polling, broader reads or a collection solely to manufacture acceptance. An offline
+checkpoint does not require a deployment for this purpose. Required access/session
+and any broader external-read approvals still apply; routine missing data does
+not require another audit or repeat of successful suites.
+
+Record the check date, release boundary, bounded data window, examples inspected
+and result for each bug: PASS, FAIL, or NO_SUITABLE_DATA. Close BUG-001 only when a
+new eligible source with stated pay agrees with stored facts/evaluation and the
+website/Telegram presentation, including truthful non-comparability. Close BUG-003
+only when a suitable new alert's evidenced management links do not cause false
+unsupported review while valid postings remain durable. Counts alone do not prove
+that the management form occurred; use a separately authorized minimal message
+read if needed. Unknown link forms must still produce truthful review.
+
+NO_SUITABLE_DATA carries the open follow-up to the next checkpoint without
+blocking A. A real failure gets a concrete defect/scope disposition before further
+work relying on that behaviour. Keep all existing no-backfill and spending controls.
+The already scheduled salary reminder remains a one-time reminder; this checklist
+adds no recurring automation or silent production access expansion. Publish these
+notes with the next working PR, not a standalone documentation release.
+
 ### Phase 9 acceptance reconciliation — 2026-12-09
 
 The missing 9A chain is now established by approved bounded production SELECTs:
@@ -42,28 +143,18 @@ A separate physical-phone website layout check was not independently evidenced;
 the submitted phone screenshot showed the Telegram chat. Do not report it as a
 passed mobile check or reopen the owner-accepted release on that basis.
 
-### Gate before Phase 10.3: the remaining retained Phase 10.2 work
+### Phase 10.2 delivery and observation handoff
 
-1. **BUG-001, new LinkedIn arrivals:** extract supported salary evidence from newly
-   acquired descriptions into shared structured facts; retain amount/range,
-   currency, period and provenance. Distinguish missing, ambiguous and
-   non-comparable pay. No invented FX conversion, historical acquisition,
-   extraction backfill or reevaluation is included.
-2. **BUG-003, LinkedIn alert links:** recover anonymized examples of the actually
-   unsupported forms and support legitimate posting links with the existing
-   HTTPS/host/job-ID validation and replay guarantees. Do not assume short links
-   caused the recorded failure or follow redirects during implementation tests.
-3. **Small agreed website follow-ups:** outbound posting/application links open
-   in a new tab; reuse the existing Telegram avatar in the website header.
-   Combine these with a suitable related UI correction, not an avatar-only PR.
+The salary-facts change and evidenced LinkedIn management-link correction are
+implemented, reviewed and deployed. The owner accepted both website follow-ups:
+new-tab outbound links and the existing Telegram avatar in the site header.
+BUG-001/003 are retained as production-observation follow-ups, with the explicit
+2026-12-10 owner disposition above permitting pure offline 10.3 A now.
+Do not manufacture new provider work or process historical data to close them.
 
-Do not start Phase 10.3 implementation until this retained block is closed,
-except for tasks explicitly moved by the owner below. The owner authorized
-10.3/10.4 planning and independent architectural review in parallel with the
-remaining 10.2 release/acceptance work on 2026-12-09. On 2026-12-09 the owner moved the custom
-domain to between 10.4 and 10.5, alongside the portfolio README. The name,
-registrar and annual budget still require owner selection; no purchase, DNS,
-origin or callback change is authorized. Domain work no longer blocks 10.3/10.4.
+B/C retain their own product, resource and activation decisions. The custom domain
+remains between 10.4 and 10.5, alongside the portfolio README; name, registrar and
+annual budget remain unselected. No purchase/DNS/origin change is authorized.
 
 ### Agreed sequence after that gate
 
@@ -161,7 +252,8 @@ price-gate replacement. A is pure Java/unit tests: new v4 package/schema/validat
 bounded NFC dictionary scanner, EN/DE strength/constraint resolver, immutable skill
 IDs, complete matching truth table/property tests, synthetic fixtures and gold
 labelling template. Keep the v3 pilot frozen. No migration, Spring, DB, network or
-provider. Start A sequentially after the 10.2 tail is closed.
+provider. A may start under the 2026-12-10 owner disposition above; BUG-001/003
+observation is checked at checkpoint close rather than an indefinite start gate.
 
 Record the preferred C design in A: one PENDING public extraction-work row for
 every newly persisted text-bearing public source revision, created in that same
@@ -190,8 +282,8 @@ Independent technical review and its confirmation are recorded separately from
 the interview-preparation advice. Final confirmation: ACCEPTED, plan incorporation
 only; no new contradiction blocks A. A1-A6, C1-C9 and evaluation/10.4 corrections
 are incorporated; L1/L2 wording is tidied below/in the linked plans. This is not
-approval of implementation, model calls or activation. A still waits for the
-retained 10.2 gate. OR and AND properties use their own documented orders; their
+approval of model calls or activation. The owner has since authorized pure offline
+A under the separate 2026-12-10 observation disposition. OR and AND properties use their own documented orders; their
 truth-table outcomes are unchanged. A adds quoted
 level/years/version constraints, bounded AND-of-OR nesting, partial/empty-group
 handling, immutable ID lineage and outcome property tests.
@@ -327,7 +419,7 @@ Then introduce `evaluation_criteria`, `vacancy_evaluations`, `review_feedback`, 
 | 9B. Monthly vacancy observations | The [Market Analysis view](docs/PHASE_9A_SOURCE_COVERAGE.md#phase-9b-market-analysis) compares observed vacancy counts for two completed Berlin calendar months. | The owner accepted and closed the first release on 2026-11-25 after AWS verification. The report shows time windows, source mix, confirmed overlap and unknown coverage. Market, employer and skill trends remain unavailable until comparable evidence supports them. Application outcomes enter after Phase 10.4. |
 | 9C. LinkedIn review readiness and shared vacancy browsing | Apply dates, freshness, filters and sorting to all current and future source channels. Make the dominant LinkedIn-alert stream useful before mobile review: preserve and explain advertised geography separately from evidence of permission to work from DE/AT; correct supported old cards through a reviewed bounded repair; show original posting links, known posting date or age, alert receipt and first-stored time without conflating them; show freshness and uncertainty so returning after several days does not lose unseen vacancies. Review the owner session behavior and page usability needed for Telegram handoff. | Real LinkedIn cards can be reviewed with source, role, location, date provenance and an honest next action. A missing posting date or work-country permission stays unknown. The owner can distinguish newly seen, previously seen and availability-unverified vacancies; no arbitrary fixed three-day cutoff silently hides them. |
 | 10.1. Telegram vacancy review and web filters | Review vacancies on demand in a private Telegram chat with enough evidence and the original posting link to make a decision. Save Interested, Not a fit, or Needs clarification with the applicable reason for reviewable stored vacancies, including LinkedIn observations with unknown country eligibility. Use the same per-profile decision history on the web. Show undecided, interested and needs-clarification vacancies by default; provide a separate filter for rejected vacancies and allow revisions. Keep reports on the protected website. | A decision made in either interface appears in the other for the same vacancy and profile. Repeated delivery creates no duplicate feedback. Rejected vacancies are hidden by default and remain reviewable. Unknown geography or missing evidence is shown, not promoted to a recommendation. |
-| 10.2. Website redesign and retained data/link corrections | The website/current/archive increment is deployed and owner-accepted; retain its responsive, readable and accessible browsing contract. Close BUG-001/003 for new LinkedIn arrivals and the Phase 9 acceptance/status tails listed in the 2026-12-09 disposition before skills work. Provider accounting/notices and portfolio README move after 10.4. | Existing release acceptance remains evidence, with mobile/route limits explicit. Salary facts and legitimate alert links are tested without historical backfill; Phase 9 closure has a documented evidence/disposition basis. Custom-domain work is explicitly deferred to between 10.4 and 10.5; its name, registrar and budget remain unselected. |
+| 10.2. Website redesign and retained data/link corrections | Implementation/releases and website UI acceptance are complete. BUG-001/003 remain open, deployed and awaiting suitable new production observations; owner disposition 2026-12-10 permits pure offline 10.3 A without waiting. | Check both bugs at each checkpoint close/after a real deployment; retain PASS/FAIL/NO_SUITABLE_DATA evidence. No synthetic closure, historical backfill or manufactured collection. Domain/README and BUG-005/006 retain their deferred positions. |
 | 10.3. Skill demand, owner proficiency and explainable matching | Follow the [10.3 plan](docs/PHASE_10_3_SKILLS_MATCHING_PLAN.md): two PRs A+B/calls disabled, then C. A builds a pure scanner, v4 schema/constraints, immutable IDs and matching properties beside frozen v3; review A before B. C drains durable pending work in existing batch, outside transactions. | Honest incomplete/unknown coverage; dictionary baseline first, cloud/local deltas under bounded authorization. Period caps, assumed-billed uncertainty, two-layer cache and reviewed secret wiring. No hidden paid re-extraction on lexicon edits. |
 | 10.4. Evidence-grounded application preparation and outcomes | Follow the [10.4 plan](docs/PHASE_10_4_GROUNDED_APPLICATIONS_PLAN.md): proposed manual owner-scoped DB facts, exact-bullet selection, approval and streamed non-persisted export first; no CV upload/S3 file. | Guard all model owner prose, not only rewriting; scope/canonicalize invariants with no initial translation. Model must beat baseline or drafting is deferred; accepted live 10.3 extraction still demonstrates application-level LLM. Review later document storage before real CV uploads; manual applications need not wait. |
 | Between 10.4 and 10.5. Deferred accounting, notices, README and domain | Establish verified provider-period/accounting evidence for BUG-005, deliver deduplicated Telegram warnings for BUG-006, publish an evidence-based portfolio README with architecture/CI/CD/data-flow diagrams and approved screenshots, and select/review the custom domain before an authorized rollout. | Keep spending safeguards, unresolved-work accounting and truthful delivery state; no assumed monthly refill or paid continuation. README distinguishes deployed behaviour from plans and contains no private inputs. These tasks do not block 10.3/10.4. |

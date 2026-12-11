@@ -1,0 +1,54 @@
+{
+  "version": "synthetic-corpus-v1",
+  "provenance": "Synthetic public-safe A fixtures; no gold/provider/private data.",
+  "cases": [
+    {
+      "id": "en-001",
+      "text": "Required skills: Go, R, C",
+      "status": "COMPLETE",
+      "groups": 1
+    },
+    {
+      "id": "en-002",
+      "text": "Required skills: Java or Temporal",
+      "status": "COMPLETE",
+      "groups": 1
+    },
+    {
+      "id": "de-001",
+      "text": "Anforderungen:\nKeine Erfahrung mit Java erforderlich",
+      "status": "COMPLETE",
+      "groups": 1
+    },
+    {
+      "id": "en-003",
+      "text": null,
+      "status": "NO_SOURCE_TEXT",
+      "groups": 0
+    },
+    {
+      "id": "unknown-001",
+      "text": "Completely unrecognized content.",
+      "status": "PARTIAL",
+      "groups": 0
+    },
+    {
+      "id": "unicode-001",
+      "text": "Required skills: Café",
+      "status": "COMPLETE",
+      "groups": 1
+    },
+    {
+      "id": "en-004",
+      "text": "Java expert required",
+      "status": "COMPLETE",
+      "groups": 1
+    },
+    {
+      "id": "de-002",
+      "text": "Anforderungen:\nJava-Kenntnisse\nSpring-Boot-Erfahrung",
+      "status": "COMPLETE",
+      "groups": 2
+    }
+  ]
+}

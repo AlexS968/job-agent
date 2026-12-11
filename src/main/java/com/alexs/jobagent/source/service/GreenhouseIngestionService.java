@@ -33,12 +33,13 @@ public class GreenhouseIngestionService {
     private final OutboxService outbox;
     private final GreenhouseVacancyMapper mapper;
     private final SourceContentDigest contentDigest;
+    private final com.alexs.jobagent.skills.service.SkillCaptureService skills;
     private final TransactionTemplate transaction;
 
     public GreenhouseIngestionService(AgentRunService runs, SourceItemRepository sources, SourceObservationService observations,
                                      VacancyPersistenceService vacancies, OutboxService outbox,
                                      GreenhouseVacancyMapper mapper, SourceContentDigest contentDigest,
-                                     PlatformTransactionManager manager) {
+                                     PlatformTransactionManager manager, com.alexs.jobagent.skills.service.SkillCaptureService skills) {
         this.runs = runs;
         this.sources = sources;
         this.observations = observations;
@@ -46,6 +47,7 @@ public class GreenhouseIngestionService {
         this.outbox = outbox;
         this.mapper = mapper;
         this.contentDigest = contentDigest;
+        this.skills = skills;
         this.transaction = new TransactionTemplate(manager);
     }
 
@@ -98,6 +100,7 @@ public class GreenhouseIngestionService {
             outbox.vacancyUpdated(stored.vacancyId(), runId);
         }
         runs.succeedLive(runId, RunResultDTO.valueOf(stored.change().name()));
+        skills.captureInput(sourceId,listing.skillsCaptureInput());
         return stored.change();
     }
 

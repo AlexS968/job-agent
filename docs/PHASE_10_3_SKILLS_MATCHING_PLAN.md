@@ -4,10 +4,64 @@ Status: independent technical incorporation confirmation ACCEPTED, 2026-12-09.
 The earlier interview-preparation advice and independent technical review are
 distinct. A1-A6, C1-C9 and evaluation/10.4 corrections are incorporated; final
 confirmation found no contradiction blocking A. L1/L2 wording is tidied here.
-A may start only after the retained 10.2 gate. Acceptance is of the plan text,
-not implementation, model execution or production activation.
+The owner authorized pure offline A on 2026-12-10 while BUG-001/003 remain open
+production-observation follow-ups. Technical acceptance is of the plan text;
+model execution and production activation are not authorized.
 The owner requested both phase plans be retained in MASTER_PLAN. The installed
 local qwen3:14b comparison is planned; no execution is authorized here.
+
+## Owner-approved B product and technical dispositions — 2026-12-10
+
+After the limited S1-R confirmation (READY FOR S1/S2), the owner approved the
+following combined disposition. It supersedes earlier 'unresolved/proposed'
+wording for these choices; it does not claim the code already implements them.
+S1/S2 are not reopened. A+B remain one PR; C is the second PR, with no A-only
+publication/deployment.
+
+1. Unconstrained TECHNOLOGY requirements may be COVERED at BASIC or above, with
+   the actual level shown. Explicit higher proficiency/years/version constraints
+   still require matching evidence; do not extend this threshold to languages.
+2. N1: identical supported version evidence may confirm that constraint. Different
+   version strings alone yield NOT_ASSESSED, not GAP; no inferred compatibility or
+   generic numeric ordering. Other proven constraint failures retain their rules.
+3. N6: LANGUAGE never becomes COVERED merely from BASIC/GOOD/EXCELLENT. Automatic
+   confirmation requires comparable explicit employer and owner language levels;
+   otherwise NOT_ASSESSED. Missing employer minimum is not silently assigned one.
+4. R2: a bare known-skill bullet outside requirement scope is a source mention,
+   displayed separately. It does not enter required/preferred demand or requirement
+   coverage denominators. Do not remove genuine unknown-strength requirements in
+   a requirements section or erase original evidence.
+5. Demand counts use the selected profile; an explicit All profiles view counts
+   the union of distinct Interested vacancy identities once. Inventory remains
+   owner-scoped, not copied independently between profiles.
+6. Initial inventory is manually assessed on the protected website in demand-rank
+   order. Every edit has history. Initial aliases are a versioned reviewed file
+   confirmed by the owner through the normal PR flow; no separate alias editor.
+
+N2 is mandatory B work before persisting/exposing affected assessments: merge/split
+requires explicit owner remapping with a new assessment revision and retained old
+history. Do not silently drop old-ID entries or automatically copy a level to a
+new/split skill. Until confirmed, report remap-needed/NOT_ASSESSED with old/new ID
+lineage visible; conflicting inputs need owner resolution. No ID reuse.
+
+N3 is mandatory B work before exposing affected counts: derive strength from the
+skill's validated strength evidence and applicable scoped heading, with clause-
+level negation and conservative ambiguous-scope handling. Add fixtures for isn't
+required, not strictly required, nicht unbedingt erforderlich, no longer required,
+not a must and cues belonging to another skill in the same quote. No false REQUIRED
+claim may be justified by a cue from a different skill. This is Java-only work,
+not authorization for a model call.
+
+N4/N5 and R1/R3 remain named recall/completeness limits for B's baseline; R4 section
+scan cost remains a pre-C review item. Do not label them fixed or owner-accepted
+without evidence. N7 retains exact final-edit test/run coverage. Record a focused
+B fix/test disposition for N1/N2/N3/N6/R2, rather than closing them by prose alone.
+
+Digest time/timezone still needs owner selection before enabling delivery. Do not
+reuse the one-time BUG-001 reminder's time as a digest choice. Private gold labels
+and their source-access approval remain required for the real B baseline; synthetic
+labels are not owner-labelled real data. None of these decisions authorizes cloud/
+provider calls, historical processing, invitations or a change to release authority.
 
 ## Purpose and completion boundary
 
@@ -17,10 +71,13 @@ comparison of new vacancies against that inventory. Demonstrate application-leve
 LLM integration through bounded extraction, validation, durable evidence and Java
 matching. A coding assistant's involvement is not that integration.
 
-Phase 10.2 BUG-001 acceptance, BUG-003 incident-link disposition and the agreed
-website link/avatar corrections remain prerequisites to implementing 10.3.
-Planning and architectural review may proceed while those finish. Preserve Phase 9
-closure and its limits; do not repeat its audit or collection.
+Phase 10.2 implementation/releases and owner UI acceptance are complete.
+BUG-001/003 await suitable ordinary production data; the owner explicitly removed
+that wait as a blocker to pure offline A on 2026-12-10. Include their observation
+check at every checkpoint close, after a real deployment where applicable, using
+the current MASTER_PLAN protocol. Record empty windows as NO_SUITABLE_DATA; no
+artificial collection, historical processing, extra deployment or bug closure.
+Preserve Phase 9 closure and its limits; do not repeat its audit or collection.
 
 ## Existing foundation and limits
 
@@ -232,10 +289,11 @@ Exactly two implementation PRs for Phase 10.3:
 - PR 2: checkpoint C, provider-neutral integration, production trigger, budget,
   cache/recovery and replacement of the obsolete date gate.
 
-The technical reviewer assesses this plan before implementation. Start A only
-after the retained Phase 10.2 tail is closed, sequentially; no exception to the
-MASTER_PLAN gate is requested. Provider execution and heavy checks retain their
-separate approval requirements. Use GPT-6.1 Sol / Medium by default.
+The independent technical plan review is accepted and A's text corrections are
+recorded. The 2026-12-10 owner disposition permits pure offline A now, carrying
+BUG-001/003 observation to checkpoint close. B/C keep their own approval boundaries.
+Provider execution and heavy checks retain separate approval requirements.
+Use GPT-6.1 Sol / Medium by default.
 
 ### A — Pure Java offline contract
 

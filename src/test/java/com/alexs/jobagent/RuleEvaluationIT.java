@@ -193,7 +193,7 @@ class RuleEvaluationIT {
 
     @Test
     void migrationReplayVersionsAndStaleEvaluations() throws Exception {
-        assertEquals(49, jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history", Integer.class));
+        assertEquals(55, jdbc.queryForObject("SELECT count(*) FROM flyway_schema_history", Integer.class));
         long vacancy = insert("Backend Engineer", COUNTRY_REMOTE);
         LoadedProfileDTO v1 = profile("v1", "Backend Engineer");
         assertEquals(1, evaluation.evaluate(v1, 0, 100, RuleEvaluationPolicy.VERSION).created());
@@ -267,7 +267,7 @@ class RuleEvaluationIT {
         var pipeline = new BatchPipelineService(sources, discovery, outbox, producer, consumer, queue,
                 evaluation, himalayas, mock(EmployerMonitoringService.class), clock);
         var scheduledRepository = new ScheduledBatchRepository(jdbc);
-        var scheduled = new ScheduledBatchService(scheduledRepository, pipeline, evaluation, gmail, clock, mock(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class));
+        var scheduled = new ScheduledBatchService(scheduledRepository, pipeline, evaluation, gmail, clock, mock(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class), mock(com.alexs.jobagent.skills.service.SkillsRefreshService.class), mock(com.alexs.jobagent.skills.service.SkillsDigestService.class));
         scheduled.run(List.of(de, at));
         assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM vacancy_evaluations WHERE vacancy_id = ?",
                 Integer.class, vacancy));

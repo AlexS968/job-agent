@@ -19,7 +19,7 @@ LAMBDAS = {
              ('handler.py', 'index.html', 'read-recovery.js', 'browser-session.js', 'app.js', 'style.css', 'brand-icon.png.base64')),
     'session': ('page_session', 'job-agent-p5a-page-session', 'infra/page/session', ()),
     'worker': ('telegram_worker', 'job-agent-p5a-telegram-worker', 'infra/telegram',
-               ('telegram_worker.py', 'telegram_shared.py', 'telegram_http.py', 'telegram_messages.py', 'telegram_browsing.py', 'telegram_decisions.py')),
+               ('telegram_worker.py', 'telegram_shared.py', 'telegram_http.py', 'telegram_messages.py', 'telegram_browsing.py', 'telegram_decisions.py', 'telegram_digest.py')),
     'ingress': ('telegram_ingress', 'job-agent-p5a-telegram-ingress', 'infra/telegram',
                 ('telegram_ingress.py', 'telegram_shared.py')),
 }

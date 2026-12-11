@@ -212,6 +212,71 @@ def readable_date(value, locale):
         return None
 
 
+COMPARISON_COPY = {
+ "en": {"title":"Skills comparison", "CURRENT":"Current", "PENDING":"Pending batch refresh", "STALE":"Stale comparison — no current result",
+  "NO_EVIDENCE":"No stored requirement evidence", "NO_SOURCE_TEXT":"Source text unavailable", "OVERSIZE":"Source text exceeds the bound",
+  "FAILED":"Comparison processing failed", "UNAVAILABLE":"Comparison unavailable", "CONTEXT_CHANGED":"Source changed; reopen the card",
+  "strengths":["Required","Preferred","Strength unknown"], "outcomes":["Covered","Gap","Unassessed","Related only"],
+  "partial":"Partial evidence; not every vacancy requirement is covered.", "groups":"Counts are stored requirement groups, not a suitability score.",
+  "mention":"Source mention / display only", "more":"More comparison evidence on the website; details shortened.","proof":"Source", "assessed":"Your assessment", "condition":"Condition", "parent":"Group"},
+ "de": {"title":"Kompetenzvergleich", "CURRENT":"Aktuell", "PENDING":"Batch-Aktualisierung ausstehend", "STALE":"Vergleich veraltet — kein aktuelles Ergebnis",
+  "NO_EVIDENCE":"Keine gespeicherten Anforderungsbelege", "NO_SOURCE_TEXT":"Quelltext fehlt", "OVERSIZE":"Quelltext überschreitet die Grenze",
+  "FAILED":"Vergleichsverarbeitung fehlgeschlagen", "UNAVAILABLE":"Vergleich nicht verfügbar", "CONTEXT_CHANGED":"Quelle geändert; Karte erneut öffnen",
+  "strengths":["Erforderlich","Bevorzugt","Stärke unbekannt"], "outcomes":["Abgedeckt","Lücke","Unbewertet","Nur verwandt"],
+  "partial":"Teilbelege; keine vollständige Abdeckung aller Anforderungen.", "groups":"Gezählt werden gespeicherte Anforderungsgruppen, kein Eignungswert.",
+  "mention":"Quellenerwähnung / nur Anzeige", "more":"Weitere Vergleichsbelege auf der Website; Details gekürzt.","proof":"Quelle", "assessed":"Ihre Einschätzung", "condition":"Bedingung", "parent":"Gruppe"},
+ "ru": {"title":"Сравнение навыков", "CURRENT":"Актуально", "PENDING":"Ожидает обновления batch", "STALE":"Сравнение устарело — актуального результата нет",
+  "NO_EVIDENCE":"Нет сохранённых требований", "NO_SOURCE_TEXT":"Текст источника недоступен", "OVERSIZE":"Текст превышает допустимый размер",
+  "FAILED":"Ошибка обработки сравнения", "UNAVAILABLE":"Сравнение недоступно", "CONTEXT_CHANGED":"Источник изменился; откройте карточку заново",
+  "strengths":["Обязательно","Желательно","Важность неизвестна"], "outcomes":["Покрыто","Пробел","Не оценено","Только смежное"],
+  "partial":"Данные неполны; это не покрытие всех требований вакансии.", "groups":"Считаются сохранённые группы требований, не общий балл соответствия.",
+  "mention":"Упоминание источника / без оценки", "more":"Больше доказательств на сайте; детали сокращены.","proof":"Источник", "assessed":"Ваша оценка", "condition":"Условие", "parent":"Группа"},
+}
+
+
+def comparison_text(value, expanded, locale):
+    c=COMPARISON_COPY[locale];data=value or {"state":"UNAVAILABLE"}
+    lines=["<b>"+c["title"]+"</b>: "+c.get(data.get("state"),c["UNAVAILABLE"])]
+    if data.get("state")!="CURRENT":return "\n".join(lines)
+    for key,label in zip(("REQUIRED","PREFERRED","UNKNOWN"),c["strengths"]):
+        counts=(data.get("summary") or {}).get(key)
+        if counts is not None:
+            lines.append(label+": "+" · ".join(text+" "+(str(counts[code]) if type(counts.get(code)) is int and counts[code]>=0 else "?") for code,text in zip(("COVERED","GAP","NOT_ASSESSED","RELATED_ONLY"),c["outcomes"])))
+    lines.append(c["partial"] if data.get("additionalRequirementsUnknown") or data.get("sourceStatus")!="COMPLETE" else c["groups"])
+    # Reserve a visible truncation notice rather than losing status or overflowing the card.
+    maximum=950;shown=0
+    if expanded:
+        for item in data.get("items") or []:
+            outcome=dict(zip(("COVERED","GAP","NOT_ASSESSED","RELATED_ONLY"),c["outcomes"])).get(item.get("outcome"),c["outcomes"][2])
+            name=({"en":"ALL (AND)","de":"ALLE (AND)","ru":"ВСЕ (AND)"}[locale] if item.get("operator")=="AND" else {"en":"ANY (OR)","de":"EINE Alternative (OR)","ru":"ЛЮБОЕ (OR)"}[locale]) if item.get("operator") else item.get("name","")
+            label=({"en":"Negated requirement · excluded from counts","de":"Verneinte Anforderung · nicht mitgezählt","ru":"Отрицаемое требование · вне подсчёта"}.get(locale,"Negated requirement · excluded from counts") if item.get("reason")=="NEGATED_REQUIREMENT" else c["mention"]) if item.get("displayOnly") else dict(zip(("REQUIRED","PREFERRED","UNKNOWN"),c["strengths"])).get(item.get("strength"),c["strengths"][2])+" · "+outcome
+            row=str(item.get("index",0)+1)+". "+clip_words(name,55)+" · "+label
+            if item.get("parent") is not None:row+=" · "+c["parent"]+" "+str(item["parent"]+1)
+            if item.get("sourceExcerpt"):row+="\n"+c["proof"]+": "+clip_words(item["sourceExcerpt"],100)+(" …" if item.get("excerptTruncated") else "")
+            for constraint in item.get("constraints") or []:
+                row+="\n"+c["condition"]+": "+str(constraint.get("kind",""))+" · "+clip_words(constraint.get("sourceExcerpt",""),60)+(" …" if constraint.get("excerptTruncated") else "")
+            assessed=item.get("assessed") or {}
+            parts=[]
+            if item.get("kind")=="LANGUAGE" and assessed.get("languageLevel"):
+                parts.append(assessed["languageLevel"])
+            elif item.get("kind") in ("EDUCATION","CERTIFICATION") and type(assessed.get("qualificationConfirmed")) is bool:
+                parts.append(({"en":["Qualification not held","Qualification confirmed"],"de":["Qualifikation fehlt","Qualifikation bestätigt"],"ru":["Квалификация отсутствует","Квалификация подтверждена"]}[locale])[assessed["qualificationConfirmed"]])
+            elif item.get("kind") not in ("LANGUAGE","EDUCATION","CERTIFICATION"):
+                level=assessed.get("level") or item.get("actualLevel")
+                levels={"en":{"NONE":"None","BASIC":"Basic","GOOD":"Good","EXCELLENT":"Excellent","NOT_ASSESSED":"Not assessed"},"de":{"NONE":"Keine","BASIC":"Grundlagen","GOOD":"Gut","EXCELLENT":"Sehr gut","NOT_ASSESSED":"Unbewertet"},"ru":{"NONE":"Нет","BASIC":"Базовый","GOOD":"Хороший","EXCELLENT":"Отличный","NOT_ASSESSED":"Не оценено"}}
+                if level:parts.append(levels[locale].get(level,c["outcomes"][2]))
+            if assessed.get("years") is not None:parts.append({"en":"Years","de":"Jahre","ru":"Лет"}[locale]+": "+str(assessed["years"]))
+            if assessed.get("version"):parts.append({"en":"Version","de":"Version","ru":"Версия"}[locale]+": "+str(assessed["version"]))
+            assessment=" · ".join(parts)
+            if assessment:row+="\n"+c["assessed"]+": "+assessment
+            plain="\n".join(lines)+"\n"+row+"\n"+c["more"]
+            if units(html.unescape(re.sub(r"<[^>]*>","",plain)))>maximum:break
+            lines.append(html.escape(row));shown+=1
+        if shown<len(data.get("items") or []) or data.get("nextOffset") is not None or data.get("pageTruncated") or data.get("detailsTruncated") or data.get("detailsUnavailable"):
+            lines.append(c["more"])
+    return "\n".join(lines)
+
+
 def card_body(card, expanded, locale, header):
     saved_reasons = card.get("ownerReasons")
     if saved_reasons is None: saved_reasons = [card["reason"]] if card.get("reason") else []
@@ -419,6 +484,10 @@ def render_screen(screen, website):
         card = screen["card"]
         url = safe_url(card.get("url"))
         locale = screen.get("locale") if screen.get("locale") in COPY else "en"
+        comparison=comparison_text(card.get("comparison"),screen.get("expanded"),locale)
+        more=COMPARISON_COPY[locale]["more"]
+        if safe_url(website):comparison=comparison.replace(more,'<a href="'+html.escape(website,quote=True)+'">'+html.escape(more)+'</a>')
+        header += "\n" + comparison
         text = card_body(card, screen.get("expanded"), locale, header)
         if url:
             rows.append([{"text": c["posting"], "url": url}])

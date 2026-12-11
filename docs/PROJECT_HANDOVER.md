@@ -1,6 +1,19 @@
 # Job Agent — Project Handover Summary
 
-## Current closeout index — 2026-12-09
+## Current handoff — 2026-12-10
+
+Main/released revision: 24ce0895b8e2dd8da039f16e0498efcd48861f65; release run
+48549659180 completed successfully. Owner UI acceptance: 4/4. The owner explicitly
+permits starting pure offline Phase 10.3 A, with BUG-001/003 still OPEN and deployed,
+awaiting suitable production observations. B/C retain their separate decisions.
+Check the two bugs at every checkpoint close/after real deployment, recording
+PASS/FAIL/NO_SUITABLE_DATA under MASTER_PLAN; no extra collection or background
+polling. Latest bounded existing-data check had no eligible new salary work or
+post-parser alert. Private evidence: /private/tmp/job-agent-phase10-2-acceptance-check/.
+Carry these local documentation edits with the next working PR. The dated records
+below remain historical; do not revive their old gate or repeat completed audits.
+
+## Historical closeout index — 2026-12-09
 
 Local inspection: branch `codex/fix-release-s3-refresh`, HEAD
 `198db9e68c31f5aba552d0c0fd820f67ab8db4ec`; local `main` points to

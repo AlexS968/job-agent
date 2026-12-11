@@ -1,0 +1,223 @@
+{
+  "scope": "Phase 10.3 B comparison presentation; synthetic/offline only; B incomplete",
+  "base": "24ce0895b8e2dd8da039f16e0498efcd48861f65",
+  "branch": "codex/phase10-3-dictionary-matching",
+  "executionDirectory": "/private/tmp/job-agent-phase10-3-b-work",
+  "privateEvidenceDirectory": "/private/tmp/job-agent-phase10-3-comparisons",
+  "sdk": {
+    "boto3": "1.43.123",
+    "botocore": "1.43.127",
+    "python": "3.12",
+    "install": "owner-approved isolated venv; seven hash-pinned SDK closure packages from repository CI lock; no JWT/crypto installation"
+  },
+  "approvedHeavyCommands": [
+    [
+      "venv",
+      [
+        "/private/tmp/job-agent-working-message-evidence/sdk-venv/bin/python",
+        "-m",
+        "venv",
+        "--without-pip",
+        "--system-site-packages",
+        "/private/tmp/job-agent-phase10-3-comparisons/sdk-venv"
+      ],
+      {}
+    ],
+    [
+      "sdk-install",
+      [
+        "/private/tmp/job-agent-phase10-3-comparisons/sdk-venv/bin/python",
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--only-binary=:all:",
+        "--require-hashes",
+        "-r",
+        "/private/tmp/job-agent-phase10-3-comparisons/sdk-requirements.lock"
+      ],
+      {}
+    ],
+    [
+      "sdk-import",
+      [
+        "/private/tmp/job-agent-phase10-3-comparisons/sdk-venv/bin/python",
+        "-c",
+        "import boto3,botocore;from infra.page.test_sql_integration import SqlIntegrationTest;print(boto3.__version__,botocore.__version__)"
+      ],
+      {}
+    ],
+    [
+      "images",
+      [
+        "docker",
+        "image",
+        "inspect",
+        "postgres:17.11-alpine",
+        "testcontainers/ryuk:0.14.0",
+        "softwaremill/elasticmq-native:1.7.1"
+      ],
+      {}
+    ],
+    [
+      "handler",
+      [
+        "/private/tmp/job-agent-phase10-3-comparisons/sdk-venv/bin/python",
+        "-m",
+        "unittest",
+        "infra.page.test_comparison_handler",
+        "infra.page.test_skills_handler",
+        "infra.page.test_handler"
+      ],
+      {}
+    ],
+    [
+      "telegram",
+      [
+        "/private/tmp/job-agent-phase10-3-comparisons/sdk-venv/bin/python",
+        "-m",
+        "unittest",
+        "test_comparisons",
+        "test_browsing",
+        "test_working_message"
+      ],
+      {
+        "PYTHONPATH": "infra/telegram"
+      }
+    ],
+    [
+      "sql-main",
+      [
+        "/private/tmp/job-agent-phase10-3-comparisons/sdk-venv/bin/python",
+        "-m",
+        "unittest",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_skills_comparison_shared_projection_and_runtime_access",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_skills_comparison_freshness_revocation_and_account_isolation",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_skills_comparison_dense_detail_and_telegram_screen",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_skills_baseline_policy_versions_and_stale_reader",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_telegram_back_confirmed_visits_decisions_and_boundaries",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_telegram_counters_decisions_retry_and_isolation",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_shared_reasons_toggle_cancel_revision_retry_and_navigation",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_telegram_c2_exact_retry_and_uncertain_delivery",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_telegram_start_new_menu_preserves_pending_and_fenced_cleanup"
+      ],
+      {
+        "JOB_AGENT_TEST_NO_PULL": "1"
+      }
+    ],
+    [
+      "sql-reverse",
+      [
+        "/private/tmp/job-agent-phase10-3-comparisons/sdk-venv/bin/python",
+        "-m",
+        "unittest",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_telegram_start_new_menu_preserves_pending_and_fenced_cleanup",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_telegram_c2_exact_retry_and_uncertain_delivery",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_shared_reasons_toggle_cancel_revision_retry_and_navigation",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_telegram_counters_decisions_retry_and_isolation",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_telegram_back_confirmed_visits_decisions_and_boundaries",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_skills_baseline_policy_versions_and_stale_reader",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_skills_comparison_dense_detail_and_telegram_screen",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_skills_comparison_freshness_revocation_and_account_isolation",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_skills_comparison_shared_projection_and_runtime_access"
+      ],
+      {
+        "JOB_AGENT_TEST_NO_PULL": "1"
+      }
+    ],
+    [
+      "migration-count",
+      [
+        "./mvnw",
+        "-o",
+        "-B",
+        "-Dtest=SyntheticIngestionIT,LeverIngestionIT,OutboxMigrationIT,OutboxIT,GreenhouseIngestionIT,RuleEvaluationIT",
+        "-Dit.test=BatchStartupIT",
+        "verify"
+      ],
+      {
+        "TESTCONTAINERS_PULL_POLICY": "com.alexs.jobagent.LocalImagesOnlyPullPolicy",
+        "TESTCONTAINERS_RYUK_CONTAINER_IMAGE": "testcontainers/ryuk:0.14.0"
+      }
+    ]
+  ],
+  "sourceAndFixtureSha256": {
+    "infra/page/lambda/app.js": "93132188465f73adc36c6fcf4a6396843943705d130067c8f112caa975a6b3ec",
+    "infra/page/lambda/handler.py": "ae3a733f4e44fccfe15a06a1595b2fca77647b5d49b06767900fc4bc690b1120",
+    "infra/page/lambda/style.css": "514b1e319ba9bf494eb75e3779000ef63211444b7532b8ef3529e24a13d81ebc",
+    "infra/page/test_sql_integration.py": "e7ad5aa99eb8e0e48945c50db340aa1af70e00bd07a294db1a39586406242c27",
+    "infra/page/tests/presentation.test.js": "17d4b0d81edf3d5840964769fd6ec5212706c8073bdb60d82478d1bcbc98f164",
+    "infra/telegram/telegram_browsing.py": "c64ccfbaf21195079950cfc09d016fa2f27ff0495f167d851cfa3a07ecfe6bff",
+    "src/test/java/com/alexs/jobagent/BatchStartupIT.java": "2212c5c501ca2c183d8f9f86f149c842aeaddeec5f7407dba388bb295f603236",
+    "src/test/java/com/alexs/jobagent/GreenhouseIngestionIT.java": "27c7f0ee1ce5a941757d40605d45997518e7aa1227b5812b5af3633f627e6e47",
+    "src/test/java/com/alexs/jobagent/LeverIngestionIT.java": "9121621d9d87510ec10e38d065c9245b846c4760f38e4c3b833679dd8f64b447",
+    "src/test/java/com/alexs/jobagent/OutboxIT.java": "499ef17384352247af6d72e2fa4cb5fe97c1d40454f765b9f80e719a34a50bdd",
+    "src/test/java/com/alexs/jobagent/OutboxMigrationIT.java": "b07fa286f337161b1cefa969857b02d6e62ba7fcf4a79f1cd1ba0a4790d2ec65",
+    "src/test/java/com/alexs/jobagent/RuleEvaluationIT.java": "0a8b10fa9bca84f8d8ce0e82222ea23d8ddc0c4ea5e0dfb8a7256d5a09350262",
+    "src/test/java/com/alexs/jobagent/SyntheticIngestionIT.java": "303f00544148060ddc5062e0d22fd9bbbfc528bb26d53ffcfa721ccea00a165f",
+    "src/main/resources/db/migration/V52__vacancy_comparison_presentation.sql": "12b1f7285c3e6f774245d949ea6dcdd6b314500c50b946012752383153db7efe",
+    "infra/page/test_comparison_handler.py": "f9101c19851e88792e9a371bdd59543d4f73d3bccdcaf1ac02e5672c235cd7fe",
+    "infra/page/tests/fixtures/comparison.json": "36e8881343d4705243b0547a781f3b318dc4c7c8395f12b1d9c1317b83b9b4bd",
+    "infra/telegram/test_comparisons.py": "1b74fa210f60c1b238ff1821a66e0cc9f9593bce0956bf3763a386d1401ecfb1"
+  },
+  "executionLogsSha256": {
+    "venv-1.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "sql-final-3.log": "2e46d9d166404ed44cfd2bd9b83bb115d4c4d8e98c813c17217686c785334461",
+    "handler-final.log": "4ba9da12b653c39457680ccfafa00c669e4bd20358b910e64c38acb695e671d7",
+    "node-comparison-final.log": "81cd166b26e9c7f89894bc1a81fae14da85ba16f0573cb8f0a701eeee7b4e4a1",
+    "sql-final-sized.log": "13dc6adb7bb472af3e392ddd4ce4df0a76793b9042de1b037aec387d56e259d0",
+    "sdk-install-1.log": "c8aedeba9dbf7de10428fa29e99e4cb7e225194ae4404315b848eff00a0d597f",
+    "migration-count-1.log": "cbe1d4e2603d46076c90f959516654081c9fdd3c909ecc0fcf50e19750cef3b3",
+    "renderer-final.log": "7939d2d26c1b3dddab8d35fc2697e13310cc39647897b4271516e22ab82edd4d",
+    "telegram-2.log": "9fe744f906c15b781d688ca04945d0e6296b35e71352398c85296f00c40de5a3",
+    "sql-main-1.log": "7e6b3f2a327a608744318795b1e120a98a581754f117a561c947366e99b8391f",
+    "telegram-1.log": "44fdda6362973d06e05c99e0be9e5f5141c7f78372b00427eeb9f33ff1852c8c",
+    "sql-focused-2.log": "0ab6ca77c772b64a311a90847ce6d884e72f2ff833143e9d8d136fdd65cbde38",
+    "sql-reverse-1.log": "119f524dc9f5fd1e4c1978cde183508f1f4dd8bc309b84d1154ef5bff3b7d91c",
+    "sql-focused-1.log": "e779de55828b62be2ea44a172f93d91bca7a6935c98e918b0f4993d306656c50",
+    "sql-reverse-2.log": "9f9ca211cc36bfbf12cd4bc6d91b97eeb50e365a1c2bcb11691e3ad649845005",
+    "node-2.log": "f3f99c5e21ce3df3b6c4a71196b930d782fbfc4989c3c94be816f2d83d761aaf",
+    "sdk-import-1.log": "6fe248497f3e89e6453a5749038dbd86b803197f6a444d6f99fc8b58abaa57f0",
+    "handler-focused-3.log": "4ba9da12b653c39457680ccfafa00c669e4bd20358b910e64c38acb695e671d7",
+    "renderer-2.log": "fe008aab760eb03ccac7578e2b84665b1b50b0d7f855b17a0c7a8d039435b658",
+    "handler-focused-2.log": "d03ce458f2a6cd2b4f27522f3aacad03ce1872c028853507c3ad02ca621bdcad",
+    "node-1.log": "1d7c1c42a48dd774c43e6cc7cd3c542292dbe3385d6d6fef01cf9e94fde42067",
+    "renderer-1.log": "fe008aab760eb03ccac7578e2b84665b1b50b0d7f855b17a0c7a8d039435b658",
+    "handler-focused-1.log": "feabb4add9e2ca3374e538560634d1ec97dc4f4ce89aab12f3d726e36ea9b2f6",
+    "images-1.log": "1a6154cc33968bfe929de59d05c1e0a567ba8d8a8ddac15f2bce21b8d4ee529e",
+    "sql-final-guard.log": "883613222bb8a72f45c692ec8b7d405997c5c391a08a9bbbfe8c74ef16c53743",
+    "renderer-rich.log": "27c4a39d34ece4cbc66cc59cb0870c7abe4cc0a5f009205bdd0ea06a93f8b3ac",
+    "handler-card-boundary.log": "20fc1d2af9296009a5f516d3ab9440471298b0014dab7eff77ec7e31167c349f",
+    "node-correction.log": "fffa7bbb99f4faeedd2beeac06827ba952fa6b6cb19249b7c2a9fa1c2773e9e9",
+    "node-final.log": "e1de691a88db79b39eb7e87d3d921c005b6c49845f558e86106aae7f4a2908d1",
+    "handler-1.log": "b000c57ae0e7c0e3982275ba288788b6273525430dade50eddd88c22acc32e17",
+    "sql-final-boundary.log": "106f739b301e13e8a19571869f099ea36ed9cd7a19c4381e065412b5b9e270b3",
+    "handler-2.log": "8531637be3d53b3a28d2f4b8dd53490f316599dede032a9c55d1237bdd1d97e8",
+    "node-correction-2.log": "0e34f8db924c04a80b50c8f249055f6dffb064539ebc7461b14c6035bc31736a"
+  },
+  "results": {
+    "nodeInitial": 77,
+    "nodeFinalFocused": 6,
+    "handlerFinalFocused": 5,
+    "handlerSkillsOffsetRegression": 12,
+    "telegramGroup": 35,
+    "telegramAffectedRepeat": 24,
+    "telegramRichFinal": 3,
+    "sqlReverse": 9,
+    "sqlFinalSharedAndFreshness": 2,
+    "sqlFinalDenseTailAndGuard": 1,
+    "migrationCountSurefire": 92,
+    "migrationCountFailsafe": 21
+  },
+  "failuresAndCorrections": "See appended checkpoint record; all failed logs retained. No validation/ACL/byte limit weakened.",
+  "whitespace": "PASS for exact changed/new staged files; actual target full tracked/untracked check in final handoff/private transfer-verification.json",
+  "notAcceptance": [
+    "real owner-labelled gold",
+    "browser/physical-phone layout",
+    "production/owner acceptance",
+    "R4 performance",
+    "N4/N5 recall closure",
+    "missing-jwt session suite",
+    "BUG-001/003 real-data observation"
+  ]
+}

@@ -108,3 +108,21 @@ test("cancel still aborts an active card read and queued history/list reads",asy
   const checked=reads.map(p=>assert.rejects(p,{name:'AbortError'}));
   await entered;recovery.cancel();await Promise.all(checked);assert.equal(calls,1);
 });
+
+
+test("skills assessment/history survive a list refresh while stale skills lists are superseded",async()=>{
+  let started;const entered=new Promise(resolve=>started=resolve);let calls=0,active=0,maximum=0;
+  const recovery=createReadRecovery({fetcher:async(url,options)=>{
+    calls++;active++;maximum=Math.max(maximum,active);
+    try {
+      if(calls===1)return await new Promise((resolve,reject)=>{started();options.signal.addEventListener('abort',()=>reject(new DOMException('cancelled','AbortError')),{once:true});});
+      return reply(200,url);
+    } finally {active--;}
+  }});
+  const old=recovery.read('/vacancies?view=skills&action=inventory');const rejected=assert.rejects(old,{name:'AbortError'});await entered;
+  const editor=recovery.read('/vacancies?view=skills&action=assessment&skillId=synthetic');
+  const history=recovery.read('/vacancies?view=skills&action=history&skillId=synthetic');
+  const list=recovery.read('/vacancies?view=skills&action=demand&profile=ALL');
+  await rejected;for(const response of await Promise.all([editor,history,list]))assert.equal(response.status,200);
+  assert.equal(calls,4);assert.equal(maximum,1);
+});

@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WakeExistingTelegramWorkerForSkillsDigest",
+      "Effect": "Allow",
+      "Action": "sqs:SendMessage",
+      "Resource": "${existing_telegram_fifo_arn}"
+    }
+  ]
+}

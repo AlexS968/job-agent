@@ -32,12 +32,13 @@ public class LeverIngestionService {
     private final OutboxService outbox;
     private final LeverVacancyMapper mapper;
     private final SourceContentDigest digest;
+    private final com.alexs.jobagent.skills.service.SkillCaptureService skills;
     private final TransactionTemplate transaction;
 
     public LeverIngestionService(AgentRunService runs, SourceItemRepository sources, SourceObservationService observations,
                                  VacancyPersistenceService vacancies, OutboxService outbox,
                                  LeverVacancyMapper mapper, SourceContentDigest digest,
-                                 PlatformTransactionManager manager) {
+                                 PlatformTransactionManager manager, com.alexs.jobagent.skills.service.SkillCaptureService skills) {
         this.runs = runs;
         this.sources = sources;
         this.observations = observations;
@@ -45,6 +46,7 @@ public class LeverIngestionService {
         this.outbox = outbox;
         this.mapper = mapper;
         this.digest = digest;
+        this.skills = skills;
         this.transaction = new TransactionTemplate(manager);
     }
 
@@ -88,6 +90,7 @@ public class LeverIngestionService {
             outbox.vacancyUpdated(stored.vacancyId(), runId);
         }
         runs.succeedLive(runId, RunResultDTO.valueOf(stored.change().name()));
+        skills.captureInput(sourceId,listing.skillsCaptureInput());
         return stored.change();
     }
 

@@ -60,7 +60,7 @@ async function page({realReads=false}={}) {
     return reply({},503);
   };
   const context=vm.createContext({document:{querySelector:node,querySelectorAll:()=>[],createElement:tag=>new Element(tag)},
-    URL,URLSearchParams,Response,AbortController,setTimeout,clearTimeout,queueMicrotask,
+    URL,URLSearchParams,TextEncoder,Response,AbortController,setTimeout,clearTimeout,queueMicrotask,
     sessionStorage:storage,crypto:{randomUUID},fetch,location:{href:'https://page.example.test/',hash:''},
     history:{replaceState(){}},window:{addEventListener:(name,handler)=>events.set(name,handler)},
     createReadRecovery:()=>({cancel(){},read:(url,options)=>fetch(url,options)})});
@@ -291,4 +291,23 @@ test('real app Details reads complete independently of another card and pending 
   assert.doesNotMatch(p.node('#state').textContent,/could not be loaded|Loading/);
   for(let i=0;i<2;i++)assert.match(disclosures[i].textContent,new RegExp('Stored details '+(i+1)));
   assert.equal(calls.length,3);assert.equal(p.transport.posts.length,0);
+});
+
+
+test('skills writes reuse real session/CSRF client and remain pending after authorization failure',async()=>{
+  const p=await page();p.context.location.hash='#skills';
+  p.transport.vacancyReply=async()=>reply({items:[],nextOffset:null,inventoryRevision:'00000000-0000-0000-0000-000000000000',dictionaryVersion:'dictionary-b-v1'});
+  p.transport.writeReply=async options=>{assert.equal(options.headers['X-CSRF-Token'],'session-a');assert.equal(options.credentials,'same-origin');return reply({},403);};
+  p.run(`const skillsTestRequest={action:'skills_inventory',requestId:'11111111-1111-4111-8111-111111111111',profile:'alex-de',expectedRevision:'00000000-0000-0000-0000-000000000000',skillId:'78efb7c7-e1dd-4cfe-ae1f-a886914b2138',payload:{level:'GOOD',years:null,version:null,languageLevel:null,qualificationConfirmed:null,evidence:'Synthetic',from:[],dictionaryVersion:'dictionary-b-v1'}};sealSkillRequest(feedbackOwner,skillsTestRequest);`);
+  await p.run('sendSkillRequest(skillsTestRequest)');assert.equal(p.transport.posts.length,1);assert.ok(p.run('readSkillPending()'));
+  assert.match(p.node('#skills-state').textContent,/not authorized/);
+});
+
+
+test('ending the real session clears skills evidence but retains its sealed request',async()=>{
+  const p=await page();p.context.location.hash='#skills';
+  p.node('#skills-results').append('Synthetic private inventory evidence');p.node('#skills-editor').append('Synthetic private draft');
+  p.run(`sealSkillRequest(feedbackOwner,{action:'skills_inventory',requestId:'11111111-1111-4111-8111-111111111111',profile:'alex-de',expectedRevision:'00000000-0000-0000-0000-000000000000',skillId:'78efb7c7-e1dd-4cfe-ae1f-a886914b2138',payload:{level:'GOOD',years:null,version:null,languageLevel:null,qualificationConfirmed:null,evidence:'Synthetic',from:[],dictionaryVersion:'dictionary-b-v1'}});browserSession.invalidate();`);
+  assert.equal(p.node('#skills-results').textContent,'');assert.equal(p.node('#skills-editor').textContent,'');assert.equal(p.node('#skills-view').hidden,true);
+  assert.equal([...p.storage.data.keys()].filter(k=>k.startsWith('job-agent-skills-pending-v1:')).length,1);
 });

@@ -47,7 +47,10 @@
     async function read(url, options) {
       const target = new URL(url, "https://local.invalid");
       // List refreshes supersede lists; card and history reads have separate slots.
-      const key = target.pathname === "/vacancies" && target.searchParams.has("vacancyId")
+      const skills = target.pathname === "/vacancies" && target.searchParams.get("view") === "skills";
+      const skillAction = target.searchParams.get("action") || "inventory";
+      const key = skills ? "skills-" + (["inventory", "demand"].includes(skillAction) ? "list" : skillAction)
+        : target.pathname === "/vacancies" && target.searchParams.has("vacancyId")
         ? JSON.stringify([target.pathname, target.searchParams.get("profile"),
             target.searchParams.get("vacancyId"), target.searchParams.get("history") || "card"])
         : target.pathname;

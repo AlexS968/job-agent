@@ -84,14 +84,23 @@ def browse_filters(query, exact=False):
     return filters
 
 
-def publication_order(direction):
+def publication_order(direction, *, outer=False):
     # direction is selected exclusively by validated enum branches, never user SQL.
     order = "ASC" if direction=="OLDEST" else "DESC"
-    return (f"publication_day {order} NULLS LAST, "
-        "CASE WHEN publication_day IS NOT NULL AND date_facts->'publication'->>'kind'='TIMESTAMP' THEN 0 WHEN publication_day IS NOT NULL THEN 1 ELSE 2 END ASC, "
-        "CASE WHEN publication_day IS NOT NULL AND date_facts->'publication'->>'kind'='TIMESTAMP' "
-        f"THEN (date_facts->'publication'->>'value')::timestamptz END {order} NULLS LAST, "
-        "CASE WHEN publication_day IS NULL THEN first_stored_at END DESC NULLS LAST, vacancy_id DESC")
+    prefix = "entries." if outer else ""
+    day, facts, stored, identity = (prefix + column for column in
+        ("publication_day", "date_facts", "first_stored_at", "vacancy_id"))
+    return (f"{day} {order} NULLS LAST, "
+        f"CASE WHEN {day} IS NOT NULL AND {facts}->'publication'->>'kind'='TIMESTAMP' THEN 0 WHEN {day} IS NOT NULL THEN 1 ELSE 2 END ASC, "
+        f"CASE WHEN {day} IS NOT NULL AND {facts}->'publication'->>'kind'='TIMESTAMP' "
+        f"THEN ({facts}->'publication'->>'value')::timestamptz END {order} NULLS LAST, "
+        f"CASE WHEN {day} IS NULL THEN {stored} END DESC NULLS LAST, {identity} DESC")
+
+
+def ordered_vacancy_sql(template, direction):
+    # Page selection order does not survive later joins without a final ORDER BY.
+    return (template.replace("/* publication_order */", publication_order(direction))
+        .replace("/* output_order */", publication_order(direction, outer=True)))
 
 
 LINKEDIN_SQL = """
@@ -371,14 +380,15 @@ SELECT entries.id, entries.vacancy_id,
        entries.description_excerpt, entries.description_truncated, entries.posted_date_reported, entries.posted_relative,
        entries.date_precision, entries.working_arrangement, entries.availability_status, entries.acquired_at::text, entries.description_source,
        (SELECT status FROM linkedin_enrichment_owner_status)::text AS enrichment_budget, entries.country_evidence,
-       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, {SUMMARY_DATES_SQL}::text, public.source_facts_projection(CASE WHEN entries.input_version='linkedin-posting-content-v2' THEN CASE WHEN source_facts.facts->>'version'='linkedin-salary-facts-v2' THEN source_facts.facts ELSE jsonb_build_object('version','linkedin-salary-facts-v2','salaryStatus','UNAVAILABLE') END ELSE source_facts.facts END,false)::text AS source_facts, public.review_reason_set(entries.owner_reason,entries.owner_reasons)::text AS owner_reasons, public.website_vacancy_cohort(NULL) AS cohort_state, public.website_vacancy_cohort(entries.vacancy_id) AS intake_cohort, entries.expires_at::text AS expires_at
+       rc.context_hash, entries.feedback_context_hash, entries.feedback_context_version, {SUMMARY_DATES_SQL}::text, public.source_facts_projection(CASE WHEN entries.input_version='linkedin-posting-content-v2' THEN CASE WHEN source_facts.facts->>'version'='linkedin-salary-facts-v2' THEN source_facts.facts ELSE jsonb_build_object('version','linkedin-salary-facts-v2','salaryStatus','UNAVAILABLE') END ELSE source_facts.facts END,false)::text AS source_facts, public.review_reason_set(entries.owner_reason,entries.owner_reasons)::text AS owner_reasons, public.website_vacancy_cohort(NULL) AS cohort_state, public.website_vacancy_cohort(entries.vacancy_id) AS intake_cohort, entries.expires_at::text AS expires_at, entries.source_item_id AS comparison_source
 FROM (SELECT count(*) AS total FROM filtered) totals
 LEFT JOIN LATERAL (SELECT * FROM filtered ORDER BY /* publication_order */ LIMIT :limit OFFSET :offset) entries ON TRUE
 LEFT JOIN public.source_item_facts source_facts ON source_facts.source_item_id=entries.source_item_id
 LEFT JOIN LATERAL ({review_context_sql('entries.vacancy_id')}) rc ON TRUE
+ORDER BY /* output_order */
 """
 
-SQL = SQL_TEMPLATE.replace("/* browse_filters */", "").replace("/* publication_order */",publication_order("NEWEST"))
+SQL = ordered_vacancy_sql(SQL_TEMPLATE.replace("/* browse_filters */", ""), "NEWEST")
 
 
 def filtered_vacancy_sql(filters, cohort=None):
@@ -410,8 +420,7 @@ def filtered_vacancy_sql(filters, cohort=None):
     template = SQL_TEMPLATE
     if cohort in ("CURRENT", "HISTORICAL", "DECISIONS"):
         template = template.replace("    AND (expires_at IS NULL OR expires_at > now())\n", "", 1)
-    return (template.replace("/* browse_filters */",predicates)
-            .replace("/* publication_order */",publication_order(filters["sort"])), parameters)
+    return ordered_vacancy_sql(template.replace("/* browse_filters */",predicates), filters["sort"]), parameters
 
 # Exact owner/profile recovery uses the same projection, including supported expired
 # observations. It never makes an expired observation a recommendation.
@@ -1077,6 +1086,7 @@ def decode_row(row):
     item["ownerReasons"] = json.loads(values[43]) if len(values)>43 and values[43] else ([item["ownerReason"]] if item.get("ownerReason") else [])
     item["cohort"] = values[45] if len(values)>45 else "UNAVAILABLE"
     item["expiresAt"] = values[46] if len(values)>46 else None
+    item["_comparisonSource"] = values[47] if len(values)>47 else None
     item["applicationUrl"] = safe_link(item.get("applicationUrl"))
     item["explanation"] = explain_vacancy(item)
     for key in ("reasons", "unknowns"):
@@ -1333,6 +1343,7 @@ def read_page(event, client):
             return response(503, {"error":"Current/archive classification is unavailable; existing decisions remain accessible.",
                                   "code":"COHORT_UNAVAILABLE"})
         items = [item for row in records if (item := decode_row(row))]
+        attach_comparisons(event, client, profile, items[:limit], vacancy_id is not None)
         if vacancy_id is None:
             items = [summary_item(item) for item in items]
         total = cell_value(records[0][24]) if records and len(records[0]) >= 25 else len(items)
@@ -1665,6 +1676,233 @@ def read_feedback_history(event, client):
         return response(503, {"error": "Decision history could not be loaded"})
 
 
+# These exact parameterized statements are also executed by the runtime-role SQL tests.
+SKILLS_READ_SQL = """SELECT public.skills_read(:issuer,:subject,:scope,:action,CAST(:args AS jsonb),:legacy_owner)::text"""
+SKILLS_WRITE_SQL = """SELECT public.skills_inventory_write(:issuer,:subject,:scope,CAST(:request AS uuid),
+ CAST(:expected AS uuid),CAST(:skill AS uuid),CAST(:payload AS jsonb))::text"""
+SKILL_LEVELS = ("NOT_ASSESSED", "NONE", "BASIC", "GOOD", "EXCELLENT")
+SKILL_SCOPES = ("alex-de", "alex-at", "ALL")
+
+
+# One bounded secondary read for the returned page; no inventory/history/Java refresh.
+COMPARISONS_SQL = """SELECT coalesce(jsonb_object_agg(i.vacancy::text,public.skills_read(
+ :issuer,:subject,:profile,:action,jsonb_build_object('vacancyId',i.vacancy,'sourceId',i.source),:legacy_owner)),'{}')::text
+ FROM jsonb_to_recordset(CAST(:items AS jsonb)) i(vacancy bigint,source bigint)"""
+
+
+def attach_comparisons(event, client, profile, items, details):
+    identities = [{"vacancy": item["vacancyId"], "source": item.get("_comparisonSource")} for item in items
+                  if type(item.get("_comparisonSource")) is int]
+    for item in items:
+        item["comparison"] = {"state": "UNAVAILABLE", "additionalRequirementsUnknown": True}
+    if identities:
+        try:
+            records = client.execute_statement(resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
+                database="job_agent", sql=COMPARISONS_SQL, parameters=[parameter("issuer", session_context(event)["issuer"]),
+                    parameter("subject", owner_subject(event)), parameter("profile", profile),
+                    parameter("action", "card" if details else "card_summary"), parameter("items", json.dumps(identities)),
+                    parameter("legacy_owner", os.environ.get("LEGACY_FEEDBACK_OWNER_SUB", ""))]).get("records", [])
+            results = json.loads(cell_value(records[0][0]))
+            for item in items:
+                value = results.get(str(item["vacancyId"]))
+                if isinstance(value, dict):
+                    if details and isinstance(value.get("items"), list):
+                        original_count=len(value["items"])
+                        while value["items"] and len(json.dumps(value,separators=(",",":")).encode("utf-8"))>22000:
+                            value["items"].pop()
+                        if len(value["items"])<original_count:
+                            value["pageTruncated"]=True
+                            value["nextOffset"]=(value.get("offset",0)+len(value["items"])) if value["items"] else None
+                            value["detailsUnavailable"]=not value["items"]
+                    item["comparison"] = value
+        except Exception:
+            # Keep vacancies/decisions usable, never interpret failed reads as zero gaps.
+            print("Skills comparison read unavailable")
+    for item in items:
+        item.pop("_comparisonSource", None)
+
+
+def skills_json(body):
+    def unique(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("Duplicate field")
+            value[key] = item
+        return value
+    def invalid_constant(_value):
+        raise ValueError("Non-finite number")
+    return json.loads(body, object_pairs_hook=unique, parse_constant=invalid_constant)
+
+
+def skills_uuid(value, request=False):
+    if not isinstance(value, str) or str(uuid.UUID(value)) != value:
+        raise ValueError("Invalid identity")
+    if request and uuid.UUID(value).version != 4:
+        raise ValueError("Invalid request identity")
+    return value
+
+
+def skills_write_input(event):
+    body = event.get("body")
+    if event.get("isBase64Encoded") or not isinstance(body, str) or len(body.encode("utf-8")) > 16000:
+        raise ValueError("Invalid request")
+    data = skills_json(body)
+    if not isinstance(data, dict) or set(data) != {"action", "requestId", "profile", "expectedRevision", "skillId", "payload"}:
+        raise ValueError("Invalid fields")
+    if data["action"] != "skills_inventory" or data["profile"] not in SKILL_SCOPES:
+        raise ValueError("Invalid action or profile")
+    skills_uuid(data["requestId"], request=True)
+    skills_uuid(data["expectedRevision"])
+    skills_uuid(data["skillId"])
+    payload = data["payload"]
+    if not isinstance(payload, dict) or set(payload) != {"level", "years", "version", "languageLevel", "qualificationConfirmed", "evidence", "from", "dictionaryVersion"}:
+        raise ValueError("Invalid assessment fields")
+    if payload["level"] not in SKILL_LEVELS:
+        raise ValueError("Invalid level")
+    years = payload["years"]
+    if years is not None and (type(years) not in (int, float) or not 0 <= years <= 100):
+        raise ValueError("Invalid years")
+    for key in ("version", "languageLevel"):
+        if payload[key] is not None and (not isinstance(payload[key], str) or not 1 <= len(payload[key]) <= 80):
+            raise ValueError("Invalid evidence")
+    if payload["languageLevel"] not in (None, "A1", "A2", "B1", "B2", "C1", "C2"):
+        raise ValueError("Invalid language evidence")
+    if payload["qualificationConfirmed"] is not None and type(payload["qualificationConfirmed"]) is not bool:
+        raise ValueError("Invalid qualification evidence")
+    if (payload["languageLevel"] is not None or payload["qualificationConfirmed"] is not None) and payload["level"] != "NOT_ASSESSED":
+        raise ValueError("Generic level cannot confirm language or qualification")
+    if not isinstance(payload["evidence"], str) or len(payload["evidence"].encode("utf-8")) > 512:
+        raise ValueError("Evidence exceeds UTF-8 limit")
+    if not isinstance(payload["dictionaryVersion"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", payload["dictionaryVersion"]):
+        raise ValueError("Invalid dictionary version")
+    previous = payload["from"]
+    if not isinstance(previous, list) or len(previous) > 256:
+        raise ValueError("Invalid remap")
+    for value in previous:
+        skills_uuid(value)
+    if len(set(previous)) != len(previous):
+        raise ValueError("Duplicate remap identity")
+    payload["from"] = sorted(previous)
+    return data
+
+
+def skills_error(error, write=False):
+    # Inspect only constant database categories. Never return/log database text or private evidence.
+    message = getattr(error, "response", {}).get("Error", {}).get("Message", "")
+    category = re.search(r"\bSKILLS_(ACTOR_DENIED|SCOPE_DENIED|CONFLICT|EXPLICIT_REMAP_REQUIRED|NOT_FOUND|NOT_ASSESSABLE|INPUT_INVALID|KIND_INPUT_INVALID|DUPLICATE_REMAP|PAGE_INVALID)\b", message)
+    code = category.group(0) if category else None
+    if code in ("SKILLS_ACTOR_DENIED", "SKILLS_SCOPE_DENIED"):
+        return response(403, {"code": "SKILLS_FORBIDDEN", "error": "Owner or profile capability is unavailable."})
+    if code in ("SKILLS_CONFLICT", "SKILLS_EXPLICIT_REMAP_REQUIRED"):
+        return response(409, {"code": "SKILLS_CONFLICT", "error": "Inventory or dictionary changed. Keep the saved request and reload before deciding how to continue."})
+    if code == "SKILLS_NOT_FOUND":
+        return response(404, {"code": code, "error": "Skill is unavailable."})
+    if code:
+        return response(400, {"code": "SKILLS_INVALID", "error": "Assessment does not match the skill category or remap contract."})
+    if write:
+        return response(503, {"code": "SKILLS_UNCONFIRMED", "error": "Save could not be confirmed. Retry only the same retained request."})
+    return read_failure(error)
+
+
+def skills_bounded(body, offset):
+    # Paginate actual returned history/assessment rows rather than dropping evidence.
+    # Each complete history row (including its original remap set) is retained.
+    result = dict(body)
+    while True:
+        payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        if len(payload.encode("utf-8")) <= MAX_BODY:
+            return response(200, payload)
+        key = "previousAssessments" if "previousAssessments" in result else "items"
+        rows = result.get(key)
+        if not isinstance(rows, list) or len(rows) <= 1:
+            raise ValueError("Skill entry exceeds response bound")
+        result[key] = rows[:-1]
+        result["nextOffset"] = offset + len(result[key])
+
+
+def read_skills(event, client):
+    if not authorized(event):
+        return response(403, {"error": "Owner access required"})
+    query = event.get("queryStringParameters") or {}
+    try:
+        if set(query) - {"view", "profile", "action", "offset", "limit", "skillId", "vacancyId", "sourceId"} or query.get("view") != "skills":
+            raise ValueError("Invalid query fields")
+        scope = query.get("profile", "alex-de")
+        action = query.get("action", "inventory")
+        if scope not in SKILL_SCOPES or action not in ("inventory", "demand", "assessment", "history", "card"):
+            raise ValueError("Invalid scope or action")
+        args = {"offset": integer(query.get("offset", "0"), 0, 1024 if action == "card" else MAX_OFFSET), "limit": integer(query.get("limit", "20"), 1, MAX_PAGE)}
+        if action in ("assessment", "history"):
+            args["skillId"] = skills_uuid(query["skillId"])
+        elif "skillId" in query:
+            raise ValueError("Unexpected skill identity")
+        if action == "card":
+            if scope == "ALL": raise ValueError("Comparison requires one profile")
+            args["vacancyId"] = integer(query["vacancyId"], 1, 9007199254740991)
+            args["sourceId"] = integer(query["sourceId"], 1, 9007199254740991)
+        elif "vacancyId" in query or "sourceId" in query:
+            raise ValueError("Unexpected vacancy identity")
+    except (ValueError, KeyError, TypeError):
+        return response(400, {"code": "SKILLS_INVALID", "error": "Choose a supported skills scope, action and page."})
+    try:
+        records = client.execute_statement(resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
+            database="job_agent", sql=SKILLS_READ_SQL, parameters=[parameter("issuer", session_context(event)["issuer"]),
+                parameter("subject", owner_subject(event)), parameter("scope", scope), parameter("action", action),
+                parameter("args", json.dumps(args)), parameter("legacy_owner", os.environ.get("LEGACY_FEEDBACK_OWNER_SUB", ""))]).get("records", [])
+        if len(records) != 1:
+            raise ValueError("Missing skills result")
+        body = json.loads(cell_value(records[0][0]))
+        body.update(scope=scope, action=action, offset=args["offset"])
+        if action in ("inventory", "demand"):
+            for item in body.get("items", []):
+                if isinstance(item.get("assessment"), dict):
+                    # Full original remap sets are fetched only in assessment/history.
+                    item["assessment"] = {key: value for key, value in item["assessment"].items() if key != "from"}
+        return skills_bounded(body, args["offset"])
+    except Exception as error:
+        return skills_error(error)
+
+
+def write_skills(event, client):
+    if not authorized(event):
+        return response(403, {"error": "Owner access required"})
+    try:
+        data = skills_write_input(event)
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        return response(400, {"code": "SKILLS_INVALID", "error": "Choose valid assessment fields and an explicit remap set."})
+    if os.environ.get("PAGE_FEEDBACK_ENABLED") != "true":
+        return response(403, {"code": "SKILLS_FORBIDDEN", "error": "Assessment writes are disabled."})
+    try:
+        result = client.execute_statement(resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_FEEDBACK_SECRET_ARN"],
+            database="job_agent", sql=SKILLS_WRITE_SQL, parameters=[parameter("issuer", session_context(event)["issuer"]),
+                parameter("subject", owner_subject(event)), parameter("scope", data["profile"]), parameter("request", data["requestId"]),
+                parameter("expected", data["expectedRevision"]), parameter("skill", data["skillId"]), parameter("payload", json.dumps(data["payload"]))])
+        records = result.get("records", [])
+        if len(records) != 1:
+            raise ValueError("Unconfirmed save")
+        saved = json.loads(cell_value(records[0][0]))
+        if (saved.get("saved") is not True or saved.get("requestId") != data["requestId"]
+                or saved.get("skillId") != data["skillId"] or saved.get("payload") != data["payload"]):
+            raise ValueError("Unconfirmed payload")
+        skills_uuid(saved["revision"])
+        return response(200 if saved.get("replayed") else 201, saved)
+    except Exception as error:
+        return skills_error(error, write=True)
+
+
+def write_page_request(event, client):
+    try:
+        body = event.get("body")
+        if not event.get("isBase64Encoded") and isinstance(body, str) and len(body.encode("utf-8")) <= 16000:
+            data = skills_json(body)
+            if isinstance(data, dict) and data.get("action") == "skills_inventory":
+                return write_skills(event, client)
+    except (ValueError, TypeError, UnicodeError):
+        return response(400, {"error": "Invalid request fields"})
+    return write_feedback(event, client)
+
+
 def handler(event, _context):
     path = event.get("rawPath", "/")
     if path == "/":
@@ -1691,6 +1929,10 @@ def handler(event, _context):
         if not authorized(event):
             return response(403, {"error": "Owner access required"})
         return read_source_report(event, boto3.client("rds-data"))
+    if path == "/vacancies" and (event.get("queryStringParameters") or {}).get("view") == "skills":
+        if not authorized(event):
+            return response(403, {"error": "Owner access required"})
+        return read_skills(event, boto3.client("rds-data"))
     if path == "/vacancies" and (event.get("queryStringParameters") or {}).get("history") == "decisions":
         return read_feedback_history(event, boto3.client("rds-data"))
     if path == "/vacancies":
@@ -1704,5 +1946,5 @@ def handler(event, _context):
     if path == "/feedback" and event.get("requestContext", {}).get("http", {}).get("method") == "POST":
         if not authorized(event):
             return response(403, {"error": "Owner access required"})
-        return write_feedback(event, boto3.client("rds-data"))
+        return write_page_request(event, boto3.client("rds-data"))
     return response(404, {"error": "Not found"})

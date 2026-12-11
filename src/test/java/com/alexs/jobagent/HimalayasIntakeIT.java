@@ -123,6 +123,7 @@ class HimalayasIntakeIT {
                 var result=intake.run();
                 assertEquals(2,result.created());assertEquals(0,result.failed());
                 assertEquals(2,count("vacancies"));assertEquals(2,count("source_items"));
+                assertEquals(2,count("skill_public_requirements"));
                 assertEquals(1,count("source_item_facts"));
                 assertEquals(1,count("vacancies WHERE title='Java next posting'"));
                 assertTrue(jdbc.queryForObject("SELECT octet_length(facts::text) FROM source_item_facts",Integer.class)<=64000);

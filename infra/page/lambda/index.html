@@ -8,7 +8,8 @@
   <header><div class="brand"><img src="/?asset=brand-icon" width="40" height="40" alt=""><p>Job Agent AI <span>Vacancy review</span></p></div>
   <nav id="site-navigation" aria-label="Job Agent" hidden><a id="show-vacancies" href="#vacancies">Vacancies</a>
     <a id="show-source-report" href="#source-report">Source Report</a>
-    <a id="show-market-analysis" href="#market-analysis">Market Analysis</a></nav>
+    <a id="show-market-analysis" href="#market-analysis">Market Analysis</a>
+    <a id="show-skills" href="#skills">Skills</a></nav>
   <button id="signin">Sign in</button>
   <button id="signout" hidden>Sign out</button></header>
   <section id="welcome"><h1>Your vacancy review, in one place</h1><p>Browse stored opportunities and keep your decisions across web and Telegram.</p></section>
@@ -144,6 +145,24 @@
       <p>Advertised geography does not establish permission to work there. Skill trends are unavailable because
         skill evidence was not collected comparably across these months.</p>
     </div>
+  </section>
+  <section id="skills-view" aria-labelledby="skills-heading" hidden>
+    <h1 id="skills-heading">Skills inventory</h1>
+    <p>Assess your inventory in demand order. It is shared across your profiles, private to your account.
+      Demand is the selected sample of Interested vacancies, not the whole job market.</p>
+    <div class="skills-controls">
+      <label for="skills-scope">Sample profile<select id="skills-scope"><option value="alex-de">Germany</option><option value="alex-at">Austria</option><option value="ALL">All profiles — distinct vacancy union</option></select></label>
+      <label for="skills-mode">View<select id="skills-mode"><option value="inventory">Inventory in demand order</option><option value="demand">Repeated demand — at least two Interested vacancies</option></select></label>
+      <button id="skills-reload" type="button">Reload skills</button>
+    </div>
+    <p>Standalone source mentions, negated requirements and display-only competencies do not count as requirement demand.
+      Missing or partial evidence can omit requirements. No historical text is scanned to fill these gaps.</p>
+    <p id="skills-state" role="status" tabindex="-1"></p>
+    <p id="skills-freshness" role="status">Inventory saves immediately. Comparisons refresh after a successful existing evening batch (weekdays, Europe/Berlin); delays can extend across weekends or failures.</p>
+    <section id="skills-pending" aria-labelledby="skills-pending-heading" hidden><h2 id="skills-pending-heading">Retained assessment request</h2><p id="skills-pending-state" role="status"></p><div id="skills-pending-controls"></div></section>
+    <div id="skills-results"></div>
+    <nav class="pagination" aria-label="Skills pages"><button id="skills-previous" type="button" hidden>Previous skills</button><button id="skills-next" type="button" hidden>Next skills</button></nav>
+    <section id="skills-editor" aria-labelledby="skills-editor-heading" hidden></section>
   </section>
 </main>
 <script src="/read-recovery.js"></script>

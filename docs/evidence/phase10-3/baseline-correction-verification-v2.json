@@ -1,0 +1,114 @@
+{
+  "scope": "Phase 10.3 B baseline/review correction; synthetic only; B incomplete",
+  "date": "2026-12-11 Europe/Berlin",
+  "branch": "codex/phase10-3-dictionary-matching",
+  "committedBase": "24ce0895b8e2dd8da039f16e0498efcd48861f65",
+  "executionDirectory": "/private/tmp/job-agent-phase10-3-b-work",
+  "privateEvidenceDirectory": "/private/tmp/job-agent-phase10-3-baseline-fixes",
+  "corpusSha256": "99629a948b49a6d77fc737a27a551eb3a98d4fc9bd660b41fffec90a5dca6133",
+  "preservedBeforeOutputSha256": "60ee6286e5f9c5c025c10e79e20f5cdcfe65e2318f85ad387b0c8d14d5971829",
+  "afterOutputSha256": "dddeaa1965039dff27ca1e0029e8665ce0bc77f416c92791012720d7d75efaa1",
+  "harnessChanged": false,
+  "whitespaceCorrection": "First whitespace check found an extra blank line at V51 EOF; removed after tests. Only trailing whitespace changed; no SQL semantics or measured Java source changed.",
+  "sourceAndTestSha256": {
+    "src/main/java/com/alexs/jobagent/evaluation/requirements/service/DictionaryRequirementScanner.java": "8a166889d125683ce9eaf0cb9f7b6be1d6d7a5b1ffd0f225de55eacb9e6faf4e",
+    "src/main/java/com/alexs/jobagent/evaluation/requirements/service/RequirementLexicons.java": "3c1d062cfcac42a45a7fa74f36358301c65029004c79b6bfa93fc7e6f3ee3131",
+    "src/main/java/com/alexs/jobagent/evaluation/requirements/service/RequirementsPolicy.java": "11e42836acae781e801815bbd60dcd6e76888eb73fd270080af7f7ead3de3e43",
+    "src/main/java/com/alexs/jobagent/skills/repository/SkillComparisonRepository.java": "26d937e165cca0c9f911db73d236a45a557eb341df29c7734fedb2e0b7d67111",
+    "src/main/java/com/alexs/jobagent/skills/repository/SkillEvidenceRepository.java": "f3cc8d5fbb4b8b5e0a6e452b507f707597ac6063593dfb90dfadf4bcf13f6448",
+    "src/main/java/com/alexs/jobagent/skills/service/SkillCaptureService.java": "5c40e7bf2d1363f824dfe7cf0ecd24dd69d481f2e716bedaa0cf1b1f3832927a",
+    "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "ec79eaaf4aa3e8a9bdece0cba9f40510c2f1e0cf25e261295aff946122d68382",
+    "src/test/java/com/alexs/jobagent/evaluation/requirements/RequirementsBContractTest.java": "e96459ce374f0581da0740bb66a3828c6e4dcbe2181454c5b6b5494e284eb2f1",
+    "infra/page/test_sql_integration.py": "892af69ef5c062088e073c5fb24343397f28e5468e0891afd3ed41c6f5b68481",
+    "src/test/java/com/alexs/jobagent/BatchStartupIT.java": "9e990fee3d71be2b020b85de28878ca9eb6144da6f591ad0b8d1f70c13cb3e98",
+    "src/test/java/com/alexs/jobagent/GreenhouseIngestionIT.java": "0af6fe274e86cafc7f395d0a907bea16b0f4976692595fa7c36ebdb4ac1e948a",
+    "src/test/java/com/alexs/jobagent/LeverIngestionIT.java": "3b9c261ba99f247aa6dffa5311373bf1ec569b996784a237aec7c1178b322b07",
+    "src/test/java/com/alexs/jobagent/OutboxIT.java": "8b28e0d2077ee90f328d330a03fbe080ed3f8edccbf408f285d58a7f9cc80792",
+    "src/test/java/com/alexs/jobagent/OutboxMigrationIT.java": "e234d17ca58d78be5813d53dadbb113cdfb00e500409b883664a87f5be89290a",
+    "src/test/java/com/alexs/jobagent/RuleEvaluationIT.java": "00870c8f09051b89ee6b07e69dfbbdd05fad18e9a18def1203d797f57e1292cc",
+    "src/test/java/com/alexs/jobagent/SyntheticIngestionIT.java": "7da38b654aaa531ca53df71fb6d15f1832a8f7ffa8093d99e25a3eac6d88d2b6",
+    "src/main/resources/db/migration/V51__corrected_dictionary_interpretation.sql": "034925f56e99ed1a5791e949c6fad8c9ca7bd355e270172cf3e07c41f6198e38",
+    "src/test/java/com/alexs/jobagent/evaluation/requirements/RequirementsBaselineCorrectionTest.java": "eaf17ba128373fcde792cb46c944f6b4143ee0143faee465a80dd047c2099e74"
+  },
+  "runs": [
+    {
+      "log": "sdk-import.log",
+      "command": "PYTHONDONTWRITEBYTECODE=1 /private/tmp/job-agent-working-message-evidence/sdk-venv/bin/python -c \"from infra.page.test_sql_integration import SqlIntegrationTest; print(\"Real SDK SQL harness import OK\")\"",
+      "result": "PASS; real SDK, no stub"
+    },
+    {
+      "log": "images.log",
+      "command": "docker image inspect postgres:17.11-alpine testcontainers/ryuk:0.14.0 softwaremill/elasticmq-native:1.7.1 --format '{{.RepoTags}} {{.Id}}'",
+      "result": "PASS; all existing"
+    },
+    {
+      "log": "pure-1.log",
+      "command": "./mvnw -o -B -Dtest=RequirementsBaselineCorrectionTest,DictionaryRequirementScannerTest,RequirementMatcherTest,RequirementsContractTest,RequirementsBContractTest,SkillDictionaryTest,DictionaryBaselineMetricsTest test",
+      "result": "FAIL: 70 tests, 1 failure + 1 error; general experience misclassified under preferred scope and von Vorteil not admitted",
+      "correction": "Changed scanner admission/experience handling, no label adjustment"
+    },
+    {
+      "log": "pure-2.log",
+      "command": "./mvnw -o -B -Dtest=RequirementsBaselineCorrectionTest,DictionaryRequirementScannerTest,RequirementMatcherTest,RequirementsBContractTest test",
+      "result": "PASS: 48; no later production change"
+    },
+    {
+      "log": "sql-main-1.log",
+      "command": "PYTHONDONTWRITEBYTECODE=1 JOB_AGENT_TEST_NO_PULL=1 /private/tmp/job-agent-working-message-evidence/sdk-venv/bin/python -m unittest infra.page.test_sql_integration.SqlIntegrationTest.test_skills_baseline_policy_versions_and_stale_reader infra.page.test_sql_integration.SqlIntegrationTest.test_skills_public_evidence_versions_and_capture_floor infra.page.test_sql_integration.SqlIntegrationTest.test_skills_demand_profile_union_decisions_and_legacy",
+      "result": "ENVIRONMENT FAILURE: sandbox Docker run rejected; zero tests executed"
+    },
+    {
+      "log": "sql-main-2.log",
+      "command": "PYTHONDONTWRITEBYTECODE=1 JOB_AGENT_TEST_NO_PULL=1 /private/tmp/job-agent-working-message-evidence/sdk-venv/bin/python -m unittest infra.page.test_sql_integration.SqlIntegrationTest.test_skills_baseline_policy_versions_and_stale_reader infra.page.test_sql_integration.SqlIntegrationTest.test_skills_public_evidence_versions_and_capture_floor infra.page.test_sql_integration.SqlIntegrationTest.test_skills_demand_profile_union_decisions_and_legacy",
+      "result": "PASS: 3; outside sandbox, --pull=never"
+    },
+    {
+      "log": "sql-reverse-1.log",
+      "command": "PYTHONDONTWRITEBYTECODE=1 JOB_AGENT_TEST_NO_PULL=1 /private/tmp/job-agent-working-message-evidence/sdk-venv/bin/python -m unittest infra.page.test_sql_integration.SqlIntegrationTest.test_skills_demand_profile_union_decisions_and_legacy infra.page.test_sql_integration.SqlIntegrationTest.test_skills_public_evidence_versions_and_capture_floor infra.page.test_sql_integration.SqlIntegrationTest.test_skills_baseline_policy_versions_and_stale_reader",
+      "result": "PASS: 3; --pull=never"
+    },
+    {
+      "log": "integration-1.log",
+      "command": "TESTCONTAINERS_PULL_POLICY=com.alexs.jobagent.LocalImagesOnlyPullPolicy TESTCONTAINERS_RYUK_CONTAINER_IMAGE=testcontainers/ryuk:0.14.0 ./mvnw -o -B -Dtest=SkillsPipelineIT,SyntheticIngestionIT,LeverIngestionIT,OutboxMigrationIT,OutboxIT,GreenhouseIngestionIT,RuleEvaluationIT -Dit.test=BatchStartupIT verify",
+      "result": "FAIL: 102 tests, 2 new fixture errors; six other classes (92 tests) passed; BatchStartupIT not reached",
+      "correction": "Use valid numeric synthetic Greenhouse IDs"
+    },
+    {
+      "log": "integration-2.log",
+      "command": "TESTCONTAINERS_PULL_POLICY=com.alexs.jobagent.LocalImagesOnlyPullPolicy TESTCONTAINERS_RYUK_CONTAINER_IMAGE=testcontainers/ryuk:0.14.0 ./mvnw -o -B -Dtest=SkillsPipelineIT -Dit.test=BatchStartupIT verify",
+      "result": "PASS: SkillsPipelineIT 10, BatchStartupIT 21"
+    },
+    {
+      "log": "pipeline-final-1.log",
+      "command": "TESTCONTAINERS_PULL_POLICY=com.alexs.jobagent.LocalImagesOnlyPullPolicy TESTCONTAINERS_RYUK_CONTAINER_IMAGE=testcontainers/ryuk:0.14.0 ./mvnw -o -B '-Dtest=SkillsPipelineIT#correctedInterpretationPersistsMentionsAndExcludesThemFromDemandAndCoverage' test",
+      "result": "FAIL: strengthened fixture violates review_feedback_context; DB validation preserved",
+      "correction": "Use valid legacy feedback with the explicit existing legacy-owner predicate"
+    },
+    {
+      "log": "pipeline-final-2.log",
+      "command": "TESTCONTAINERS_PULL_POLICY=com.alexs.jobagent.LocalImagesOnlyPullPolicy TESTCONTAINERS_RYUK_CONTAINER_IMAGE=testcontainers/ryuk:0.14.0 ./mvnw -o -B '-Dtest=SkillsPipelineIT#correctedInterpretationPersistsMentionsAndExcludesThemFromDemandAndCoverage' test",
+      "result": "PASS: 1"
+    },
+    {
+      "log": "baseline-after-1.log",
+      "command": "./mvnw -o -B -Dtest=DictionarySyntheticBaselineTest -Drequirements.baseline.base=24ce0895b8e2dd8da039f16e0498efcd48861f65 -Drequirements.baseline.output=/private/tmp/job-agent-phase10-3-baseline-fixes/measurement-after.json test",
+      "result": "PASS: 1, zero execution errors, no remaining/new measured differences"
+    }
+  ],
+  "whitespace": [
+    {
+      "scope": "exact changed/new files in isolated workspace",
+      "result": "PASS",
+      "files": 22,
+      "command": "git diff --no-index --check /dev/null <each scoped file>"
+    }
+  ],
+  "preservation": "V1-V50, frozen corpus/annotations/before-output/harness, owner documents and unrelated A+B work unchanged; prior finding/checkpoint records appended only",
+  "postTransferVerification": "Full actual worktree tracked/untracked whitespace and preservation are recorded in the handoff and private transfer-verification.json",
+  "notRun": [
+    "unrelated website/Telegram/session suites; missing jwt limitation unchanged",
+    "frozen-v3 pilot suites",
+    "real gold/provider/model/performance acceptance",
+    "AWS/production/deployment/commit/push/PR"
+  ]
+}

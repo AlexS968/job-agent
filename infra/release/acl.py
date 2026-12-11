@@ -12,6 +12,7 @@ def contracts():
         import prepare_reader as reader
         import prepare_feedback as writer
         import prepare_telegram_worker as worker
+        import skills_permissions as skills
     finally:sys.path.remove(directory)
     entries=[]
     def function(role, signature):
@@ -19,12 +20,27 @@ def contracts():
         entries.append({'check':f"has_function_privilege('{role}','{signature}','EXECUTE')",
                         'grant':f'GRANT EXECUTE ON FUNCTION {signature} TO {role}'})
     def columns(role, table, names, privilege):
-        require(re.fullmatch('[a-z_]+',table) and privilege in ('SELECT','INSERT'),'ACL_COLUMN_INVALID')
+        require(re.fullmatch('[a-z_]+',table) and privilege in ('SELECT','INSERT','UPDATE'),'ACL_COLUMN_INVALID')
         for name in sorted(set(names)):
             require(re.fullmatch('[a-z_]+',name),'ACL_COLUMN_INVALID')
             entries.append({'check':f"has_column_privilege('{role}','public.{table}','{name}','{privilege}')",
                             'grant':f'GRANT {privilege} ({name}) ON public.{table} TO {role}'})
     for f in worker.FUNCTIONS:function(worker.ROLE,f)
+    function(reader.ROLE,skills.READER_FUNCTION)
+    function(writer.ROLE,skills.WRITER_FUNCTION)
+    for grant in skills.APP_GRANTS:
+        matched=re.fullmatch(r'GRANT (SELECT|INSERT|UPDATE) \(([^)]+)\) ON public\.([a-z_]+) TO job_agent_app;',grant)
+        if matched:
+            columns('job_agent_app',matched[3],tuple(c.strip() for c in matched[2].split(',')),matched[1])
+        elif grant.startswith('GRANT EXECUTE ON FUNCTION '):
+            function('job_agent_app',grant.removeprefix('GRANT EXECUTE ON FUNCTION ').removesuffix(' TO job_agent_app;'))
+        else:
+            matched=re.fullmatch(r'GRANT DELETE ON ([a-z_.,]+) TO job_agent_app;',grant)
+            require(matched is not None,'SKILLS_ACL_CONTRACT_INVALID')
+            for table in matched[1].split(','):
+                require(re.fullmatch(r'public\.[a-z_]+',table),'SKILLS_ACL_TABLE_INVALID')
+                entries.append({'check':f"has_table_privilege('job_agent_app','{table}','DELETE')",
+                                'grant':f'GRANT DELETE ON {table} TO job_agent_app'})
     reason=('public.review_reason_set(text,jsonb)','public.review_reasons_valid(text,text,jsonb)')
     for role in (reader.ROLE,writer.ROLE,'job_agent_app'):
         for f in reason:function(role,f)
@@ -39,5 +55,8 @@ def contracts():
 
 def query(entries):
     # Both expressions and grants originate in trusted committed contracts, not source data.
+    from ..page import skills_permissions as skills
+    boundary = skills.execution_boundary_sql()
     return "SELECT json_object_agg(name,allowed)::text FROM (VALUES "+','.join(
-        "('"+digest(e['grant'].encode())[:16]+"',"+e['check']+")" for e in entries)+') checks(name,allowed)'
+        "('"+digest(e['grant'].encode())[:16]+"',"+e['check']+")" for e in entries)+\
+        ",('skills_execution_boundary',("+boundary+"))) checks(name,allowed)"
