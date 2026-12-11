@@ -51,8 +51,9 @@ public final class DictionaryRequirementScanner {
             boolean scoped = section != null || lexicons.requirementStatement(line) || explicitSkills || RequirementLexicons.bullet(line) && dictionary.resolve(payload).isPresent() || RequirementLexicons.section(line.replaceFirst(":.*$", "")) != Strength.UNKNOWN
                     || RequirementLexicons.strengthCue(line);
             if (!scoped) { incomplete = true; continue; }
-            payload = payload.replaceFirst("(?iu)^(?:experience with|experience in|kenntnisse in|erfahrung mit|erfahrung in) +", "")
-                    .replaceFirst("(?iu) +(?:required|preferred|erforderlich)$", "").strip();
+            payload = RequirementLexicons.stripSpacedSuffix(payload.replaceFirst(
+                    "(?iu)^(?:experience with|experience in|kenntnisse in|erfahrung mit|erfahrung in) +", ""),
+                    "required", "preferred", "erforderlich").strip();
             boolean technologyList = explicitSkills || section != null && RequirementLexicons.normalized(section.text()).contains("skills");
             NodeDTO node = RequirementLexicons.experienceStatement(line) && !lexicons.skillHit(line)
                     ? prose(line, quote, section) : expression(payload, quote, section, technologyList);
@@ -124,7 +125,7 @@ public final class DictionaryRequirementScanner {
                 return nested;
             }
             // Strength suffixes belong to individual operands, not to the whole expression.
-            token = token.replaceFirst("(?iu) +(?:required|preferred|erforderlich|wünschenswert)$", "").strip();
+            token = RequirementLexicons.stripSpacedSuffix(token, "required", "preferred", "erforderlich", "wünschenswert").strip();
             var id = dictionary.resolve(token);
             if (id.isEmpty() && (!technicalList || !simpleTerm(token))) throw new IllegalArgumentException("UNRECOGNIZED_PROSE");
             Kind kind = id.map(dictionary::definition).map(SkillDictionary.DefinitionDTO::kind).orElse(Kind.TECHNOLOGY);
@@ -160,9 +161,21 @@ public final class DictionaryRequirementScanner {
     }
     private static boolean simpleTerm(String term) {
         String clean = RequirementLexicons.normalized(term);
-        if (clean.matches(".*-(?:kenntnisse[n]?|erfahrung).*" ) || clean.matches(".* [0-9].*") || clean.matches(".* [abc][12]$") || !SIMPLE_TERM.matcher(term).matches() || clean.split(" +").length > 3) return false;
+        if (!SIMPLE_TERM.matcher(term).matches() || clean.contains("-kenntnisse") || clean.contains("-erfahrung")
+                || spaceFollowedByDigit(clean) || trailingLanguageLevel(clean) || clean.split(" +").length > 3) return false;
         for (String word : clean.split(" +")) if (PROSE.contains(word)) return false;
         return true;
+    }
+    private static boolean spaceFollowedByDigit(String text) {
+        for (int i = 1; i < text.length(); i++) {
+            if (text.charAt(i - 1) == ' ' && text.charAt(i) >= '0' && text.charAt(i) <= '9') return true;
+        }
+        return false;
+    }
+    private static boolean trailingLanguageLevel(String text) {
+        int end = text.length();
+        return end >= 3 && text.charAt(end - 3) == ' ' && "abc".indexOf(text.charAt(end - 2)) >= 0
+                && (text.charAt(end - 1) == '1' || text.charAt(end - 1) == '2');
     }
     private record Hit(int start, int end, String name, Kind kind) { }
     private NodeDTO prose(String line, QuoteDTO quote, QuoteDTO section) {
@@ -173,7 +186,7 @@ public final class DictionaryRequirementScanner {
                 int end = found + alias.length(); from = end;
                 if (!view.boundary(found, end)) continue;
                 if (Set.of("go", "r", "c", "spring").contains(alias)
-                        && !RequirementLexicons.normalized(line).matches(".*(?:programming|language|framework|kenntnisse|erfahrung).*")) continue;
+                        && !RequirementLexicons.containsOnSingleLine(RequirementLexicons.normalized(line), "programming", "language", "framework", "kenntnisse", "erfahrung")) continue;
                 int left = view.start(found), right = view.end(end);
                 hits.add(new Hit(left, right, line.substring(left, right), dictionary.definition(entry.getValue()).kind()));
                 if (hits.size() > RequirementsPolicy.MAX_CHILDREN * 16) return null;

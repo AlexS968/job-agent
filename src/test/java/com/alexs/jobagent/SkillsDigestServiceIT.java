@@ -57,6 +57,39 @@ class SkillsDigestServiceIT {
         assertEquals("DEFERRED",service(true).afterBatch(now));verifyNoInteractions(provider,sqs);
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM synthetic_digest_probe",Integer.class));
     }
+    private SkillsDigestRepository returning(String payload) {
+        return new SkillsDigestRepository(jdbc) {
+            @Override public String next() {
+                assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+                jdbc.update("INSERT INTO synthetic_digest_probe(id) VALUES(1)");
+                return payload;
+            }
+            @Override public void queued(String id,String token,String outcome) {
+                fail("Non-READY preparation must not acknowledge a queue submission");
+            }
+        };
+    }
+    @Test void unavailableOrMalformedPreparationRollsBackBeforeAnyQueueCall() {
+        for (String payload : java.util.Arrays.asList(null, "{")) {
+            probe=returning(payload);
+            assertEquals("DEFERRED",service(true).afterBatch(now.plusSeconds(1440)));
+            assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM synthetic_digest_probe",Integer.class));
+        }
+        verifyNoInteractions(provider,sqs);
+    }
+    @Test void realJsonNullMissingAndNonReadyNodesKeepExistingOutcomeContract() {
+        record PreparationCase(String payload, String outcome) { }
+        for (var sample : java.util.List.of(new PreparationCase("null", ""),
+                new PreparationCase("", ""), new PreparationCase("{}", ""),
+                new PreparationCase("{\"outcome\":\"DISABLED\"}", "DISABLED"),
+                new PreparationCase("{\"outcome\":\"DEFERRED\"}", "DEFERRED"))) {
+            jdbc.execute("TRUNCATE synthetic_digest_probe");
+            probe=returning(sample.payload());
+            assertEquals(sample.outcome(),service(true).afterBatch(now.plusSeconds(1440)),sample.payload());
+            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM synthetic_digest_probe",Integer.class));
+        }
+        verifyNoInteractions(provider,sqs);
+    }
     @Test void preparationCommitsBeforeExternalSqsAndQueueAcknowledgementIsSeparate() {
         when(sqs.sendMessage(any(SendMessageRequest.class))).thenAnswer(call->{
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());

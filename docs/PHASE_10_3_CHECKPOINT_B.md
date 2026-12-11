@@ -1625,3 +1625,150 @@ V55, real owner-labelled gold, R4, recall dispositions, BUG-001/003 observations
 checkpoint-C and digest activation/live acceptance forward unchanged. Digest stays
 disabled. No production/AWS/provider/Ollama, collection, live Telegram, dependency
 installation, deployment, Terraform, commit, push or PR creation occurred.
+
+## PR #120 Sonar reliability correction — 2026-12-11
+
+### Source, scope and issue disposition
+
+Verified branch `codex/phase10-3-dictionary-matching`, clean starting tree and HEAD
+`9e8d8cccf50416945658b1a37b2eb569c727ef17`. The owner supplied CI run 48845356715
+and the nine reliability issue keys below: build/tests and Terraform passed;
+Sonar's new_reliability_rating failed while its reported coverage was 85.2%.
+Those are supplied prior-analysis observations, not results from this local fix.
+No remote Sonar/CI rerun, suppression, exclusion or gate change was performed.
+
+| Issue key / original source | Correction |
+| --- | --- |
+| AaJmXGs78tUiKWfrACYM — scanner:55, java:S8786 | Replace unanchored space/suffix replaceFirst with a literal suffix check and one backwards ASCII-space scan. Preserve Unicode simple case matching and final Java line-terminator handling. |
+| AaJmXGs78tUiKWfrACYN — scanner:127, java:S8786 | Reuse that operation for operand-local strength suffixes, including wünschenswert; replacement still applies only at the original suffix boundary. |
+| AaJmXGs78tUiKWfrACYO — scanner:163, java:S8786 | Shared simpleTerm condition: replace whole-string wildcard searches with literal German-compound checks, explicit space/digit scan and fixed terminal language-level checks. The existing bounded SIMPLE_TERM validation runs first. |
+| AaJmXGs78tUiKWfrACYP — scanner:163, java:S8786 | Same original condition as ACYO; all three whole-string matches on that line are replaced, without guessing which issue column identifies which subexpression. |
+| AaJmXGs78tUiKWfrACYQ — scanner:176, java:S8786 | Ambiguous short-alias context uses finite substring checks after a single line-terminator scan, retaining the old whole-string-dot semantics. |
+| AaJmXGs48tUiKWfrACXz — lexicons:34, java:S8786 | Replace greedy nominal-heading expression with bounded literal-prefix checks and a single separator walk. The finite tasks/responsibilities prefix retains its original regex word boundary through lookingAt; no wildcard/repeated-start search remains. |
+| AaJmXGs48tUiKWfrACX0 — lexicons:206, java:S8786 | Linear single-line year/jahre substring detection preserves the existing conservative full-quote unresolved-constraint fallback. |
+| AaJmXGs48tUiKWfrACX1 — lexicons:209, java:S8786 | Same operation for version/latest/aktuelle fallback evidence. |
+| AaJmXGt88tUiKWfrACY1 — SkillsDigestService:42, java:S2583 | Guard TransactionTemplate's nullable API result with requireNonNull, then branch once on the extracted preparation outcome. Remove the redundant null condition/ternary; retain parsing inside the transaction. |
+
+### Behavior and transaction evidence
+
+No production text is clipped. Existing input/quote/name/depth bounds remain
+unchanged. Literal searches have a fixed number of fixed-size needles; heading
+suffix tests are constant-size at each separator, so repeated-start regex searches
+are avoided. No possessive/atomic/CANON_EQ workaround is added.
+
+NFC normalization and original UTF-16 evidence remain unchanged. regionMatches
+provides the suffix/heading literals' Unicode simple-case comparisons; the original
+finite prefix regex preserves its word-boundary behavior. Tests cover Kelvin-K,
+dotless-i, composed/decomposed umlauts, ASCII versus non-ASCII spaces, CRLF and
+Java Unicode line terminators, accepted/rejected nominal heading tails, EN/DE
+requirements, operand strength, short-alias context and unsupported simple terms.
+Whole-string-dot replacements retain their original rejection of internal regex
+line terminators. Existing AND/OR, negation, version/years/language, remap and
+incomplete-state tests remain passing. No policy/version identifiers changed:
+this is an equivalent algorithm correction, not new extraction or matching policy.
+
+The digest callback is still `json.readTree(repository.next())` inside
+TransactionTemplate.execute. Jackson returns a node or throws; JSON null/missing
+nodes are not Java null. The outer nullable transaction API guard safely falls
+through the existing RuntimeException-to-DEFERRED handling if violated. READY
+continues preparation/commit before external SQS; non-READY returns its existing
+outcome before obtaining a client. Real PostgreSQL transaction tests confirm:
+
+- Java-null repository input and malformed JSON defer and roll back the synthetic
+  preparation write; no SQS/client access occurs.
+- JSON `null`, empty input and `{}` retain the existing empty-outcome/node behavior
+  and committed preparation; this task does not add schema/status normalization.
+- DISABLED/DEFERRED non-READY outcomes return unchanged without queue submission.
+- READY, missing/lost acknowledgements, queue uncertainty and separate completion
+  continue through the existing tests. No transport retry or delivery enablement.
+
+The new adversarial checks exercise matching/nonmatching inputs up to the existing
+100,000-character bound and use a generous 10-second runaway guard, not a
+millisecond benchmark. They do **not** close the broader R4 performance gate.
+
+### Execution history and final-edit coverage
+
+Evidence directory: `/private/tmp/job-agent-sonar-reliability/`.
+The owner approved one focused offline command group; exact args/environment and
+outcomes are in `run_checks.py`, `results.json`, `final-affected-results.json` and
+`final-contracts-results.json`, with their complete logs retained.
+
+1. Initial focused invocation: **85/85 passed**, 11 classes, zero failures/errors/
+   skips. Includes the real SkillsDigestServiceIT transaction class (**7/7**) with
+   mocked SQS and an explicit frozen-baseline measurement.
+   Source tree: `9a41bcbf3f6abda518972482b977d6f2ccab4e8a011e7a3dd4b3dab0eefcb170`.
+2. Final scope cleanup removed an unnecessary colon-tail refactor (the original
+   unreported expression remains unchanged) and added a direct simple-term/short-
+   alias regression. No failed test or annotation adjustment motivated this cleanup.
+3. On final measured source, scanner/reliability/baseline-correction/measurement
+   classes: **36/36 passed**. The baseline was explicitly repeated after the final
+   measured-code change; the first generated result is retained privately as
+   `baseline-round1.json`, not substituted for the final measurement.
+4. Remaining affected pure matcher/validator/B/negation/dictionary/metrics classes:
+   **43/43 passed**, on the same final source. No redundant database/digest rerun:
+   SkillsDigestService, its repository, transaction configuration and IT source
+   are byte-identical to their passing first run and do not use scanner/lexicon
+   logic in these paths.
+
+These are separately identified invocations, not one invented clean 86-case run.
+No check failed or was blocked/skipped. No unrelated website/Telegram/full Java,
+SQL migration suite or remote analysis was repeated. PostgreSQL/Ryuk are existing
+local images with actual LocalImagesOnlyPullPolicy, Maven offline; no image or
+package download, real SQS/provider/AWS request or model execution occurred.
+
+Final measured input tree (602 files):
+`2335c768236f0b0fc7d97ae9f281908f4063b5dd50ffb28fc3d505cf130ec79e`.
+Code/build/test/config identity:
+`aeb0c748574a68c5e41d920a893449e119817a673b43f16fbc8308c9380a9e5c`.
+`final-tested-source.json` records bytes/modes; both owner and isolated copies
+matched before/after runs. Generated evidence and this append are recorded as
+post-execution additions in `final-handoff-receipt.json`; no later code edit is
+claimed covered by an earlier result.
+
+### Frozen baseline comparison and changed files
+
+New retained measurement:
+`docs/evidence/phase10-3/sonar-reliability-baseline.json`.
+Reference `b01-b06-frozen-baseline.json`, the original corpus/annotations and all
+historical measurements are unchanged. `baseline-comparison.json` records an exact
+comparison: **all 32 fixture records identical**, both aggregate result objects
+identical, zero execution errors. Only committedBase and sourceSha256 metadata
+changed; measured source changes are exactly scanner and lexicons, and all final
+recorded measured-source hashes match the final code.
+
+| Measurement | Before | After |
+| --- | --- | --- |
+| Skill TP / FP / FN | 44 / 0 / 0 | 44 / 0 / 0 |
+| Group TP / FP / FN | 34 / 0 / 0 | 34 / 0 / 0 |
+| Constraint TP / FP / FN | 9 / 0 / 0 | 9 / 0 / 0 |
+| Pipeline root outcomes | 31/31 | 31/31 |
+| Annotated-input root outcomes | 31/31 | 31/31 |
+| False / unsupported REQUIRED | 0 / 0 | 0 / 0 |
+| False COVERED, both paths | 0 | 0 |
+
+The new six-case reliability test class is separate from the frozen 32 fixtures.
+This remains development-informed synthetic evidence, not independent gold or
+real-world acceptance. No dictionary additions or expected-label tuning occurred.
+
+Changed files: DictionaryRequirementScanner.java, RequirementLexicons.java,
+SkillsDigestService.java, SkillsDigestServiceIT.java; new
+`src/test/java/com/alexs/jobagent/evaluation/requirements/service/RequirementRegexReliabilityTest.java`;
+the new measurement above; this existing checkpoint append. All other original
+files, V1–V55, primary ingestion/evaluation identities, frozen-v3, ACLs and the
+ordering correction are preserved. Final receipt includes exact changed paths,
+source identities and preservation. `git diff --check` plus final-newline/trailing-
+whitespace checks cover all seven changed/new UTF-8 files with zero issues.
+
+### Affected review and remaining gates
+
+Request independent affected review of the nine issue-key corrections, literal/
+regex equivalence (Unicode, terminal boundaries and offsets), bounded algorithms,
+digest transaction/null behavior and final measurement evidence. Do not reopen
+unrelated maintainability findings or the whole A+B audit.
+
+No local claim that Sonar cleared the issues: PR CI/Sonar must confirm them after
+the agreed owner commit/push workflow on the same branch/PR. B remains open, as do
+release artifact/image security, N-05/N-06, real owner-labelled gold, R4, recall
+limits, BUG-001/003 observations, C and digest activation/live acceptance. Digest
+stays disabled; no production, collection/history work, deployment, Terraform,
+image publication, commit, push or PR creation occurred.

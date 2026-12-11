@@ -31,7 +31,7 @@ public final class RequirementLexicons {
     private static final List<String> LANGUAGE_LEVELS = List.of("A1", "A2", "B1", "B2", "C1", "C2");
     private static final Pattern TITLE_HEADING = Pattern.compile("[\\p{L}\\p{M}][\\p{L}\\p{M}\\p{N}'’ &/()?!-]{0,119}");
     // Finite nominal heading forms may contain a technology name; a skill hit is not a requirement cue.
-    private static final Pattern OTHER_HEADING = Pattern.compile("(?iu)^(?:(?:your|our) (?:tasks|responsibilities)\\b.*|(?:deine|ihre|unsere) aufgaben\\b.*|(?:our .+ )?tech(?:nology)? stack(?:[ /&(-].*)?|what we offer(?:[ /&(-].*)?|was wir bieten(?:[ /&(-].*)?|why join us[?!]?)$");
+    private static final Pattern OTHER_PREFIX = Pattern.compile("(?iu)^(?:(?:your|our) (?:tasks|responsibilities)\\b|(?:deine|ihre|unsere) aufgaben\\b)");
     private static final Pattern EXPERIENCE_STATEMENT = Pattern.compile("(?iu)^(?:experience|knowledge|erfahrung|kenntnisse)\\s+.+");
     private static final Pattern EXPERIENCE_WORD = Pattern.compile("(?iu)\\b(?:experience|knowledge|erfahrung|kenntnisse[n]?)\\b");
     private static final Pattern BULLET = Pattern.compile("^(?:[-*•]|[0-9]{1,3}[.)])\\s+.*");
@@ -53,7 +53,62 @@ public final class RequirementLexicons {
         String line = text.strip();
         if (section(line) != Strength.UNKNOWN) return true;
         if (bullet(line)) return false;
-        return OTHER_SECTIONS.contains(normalized(line).replaceFirst(":$", "")) || OTHER_HEADING.matcher(line).matches() || line.endsWith(":");
+        return OTHER_SECTIONS.contains(normalized(line).replaceFirst(":$", "")) || otherHeading(line) || line.endsWith(":");
+    }
+    private static boolean lineTerminator(char value) {
+        return value == '\n' || value == '\r' || value == '\u0085' || value == '\u2028' || value == '\u2029';
+    }
+    private static boolean singleLine(String text) {
+        for (int i = 0; i < text.length(); i++) if (lineTerminator(text.charAt(i))) return false;
+        return true;
+    }
+    // Equivalent to whole-string dot searches: do not cross Java regex line terminators.
+    static boolean containsOnSingleLine(String text, String... words) {
+        if (!singleLine(text)) return false;
+        for (String word : words) if (text.contains(word)) return true;
+        return false;
+    }
+    private static boolean tailHeading(String text, int start, String prefix) {
+        int end = start + prefix.length();
+        return end <= text.length() && text.regionMatches(true, start, prefix, 0, prefix.length())
+                && (end == text.length() || " /&(-".indexOf(text.charAt(end)) >= 0);
+    }
+    static boolean otherHeading(String text) {
+        if (!singleLine(text)) return false;
+        if (OTHER_PREFIX.matcher(text).lookingAt()) return true;
+        if (tailHeading(text, 0, "tech stack") || tailHeading(text, 0, "technology stack")
+                || tailHeading(text, 0, "what we offer") || tailHeading(text, 0, "was wir bieten")) return true;
+        if (text.equalsIgnoreCase("why join us") || text.equalsIgnoreCase("why join us?")
+                || text.equalsIgnoreCase("why join us!")) return true;
+        if (!text.regionMatches(true, 0, "our ", 0, 4)) return false;
+        // The former 'our .+ ' requires at least one body character before the separator.
+        for (int separator = 5; separator < text.length(); separator++) {
+            if (text.charAt(separator) == ' ' && (tailHeading(text, separator + 1, "tech stack")
+                    || tailHeading(text, separator + 1, "technology stack"))) return true;
+        }
+        return false;
+    }
+    private static int contentEnd(String text) {
+        int end = text.length();
+        if (end > 0 && lineTerminator(text.charAt(end - 1))) {
+            end--;
+            if (text.charAt(end) == '\n' && end > 0 && text.charAt(end - 1) == '\r') end--;
+        }
+        return end;
+    }
+    // Preserve replaceFirst's '$' behavior, including a final CRLF/Unicode terminator.
+    static String stripSpacedSuffix(String text, String... suffixes) {
+        int end = contentEnd(text);
+        for (String suffix : suffixes) {
+            int start = end - suffix.length();
+            if (start > 0 && text.charAt(start - 1) == ' '
+                    && text.regionMatches(true, start, suffix, 0, suffix.length())) {
+                int left = start - 1;
+                while (left > 0 && text.charAt(left - 1) == ' ') left--;
+                return text.substring(0, left) + text.substring(end);
+            }
+        }
+        return text;
     }
     public boolean heading(String text) {
         String line = text.strip();
@@ -203,10 +258,10 @@ public final class RequirementLexicons {
             result.add(new ConstraintDTO(ConstraintKind.VERSION, new QuoteDTO(quote.start() + version.start(1), quote.start() + version.end(1), version.group(1))));
         }
         String text = normalized(quote.text());
-        if (text.matches(".*(?:years?|jahre[n]?).*") && result.stream().noneMatch(c -> c.kind() == ConstraintKind.YEARS)) {
+        if (containsOnSingleLine(text, "year", "jahre") && result.stream().noneMatch(c -> c.kind() == ConstraintKind.YEARS)) {
             result.add(new ConstraintDTO(ConstraintKind.YEARS, quote));
         }
-        if (text.matches(".*(?:version|latest|aktuelle).*" ) && result.stream().noneMatch(c -> c.kind() == ConstraintKind.VERSION)) {
+        if (containsOnSingleLine(text, "version", "latest", "aktuelle") && result.stream().noneMatch(c -> c.kind() == ConstraintKind.VERSION)) {
             result.add(new ConstraintDTO(ConstraintKind.VERSION, quote));
         }
         // Every captured constraint remains visible; overflow is explicitly incomplete upstream.

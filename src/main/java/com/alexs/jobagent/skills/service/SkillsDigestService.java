@@ -1,6 +1,7 @@
 package com.alexs.jobagent.skills.service;
 
 import java.net.URI;
+import java.util.Objects;
 import java.time.*;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,8 +39,11 @@ public class SkillsDigestService {
             URI uri=URI.create(queue);
             if(!"https".equals(uri.getScheme())||uri.getHost()==null||!uri.getHost().matches("sqs\\.[a-z0-9-]+\\.amazonaws\\.com")
                 ||uri.getUserInfo()!=null||uri.getPort()!=-1||uri.getRawQuery()!=null||uri.getFragment()!=null||!uri.getPath().endsWith(".fifo"))return "CONFIGURATION_REQUIRED";
-            JsonNode job=tx(deadline).execute(status->json.readTree(repository.next()));
-            if(job==null||!job.path("outcome").asText().equals("READY"))return job==null?"DEFERRED":job.path("outcome").asText();
+            // Jackson returns a node (including JSON null/missing), or throws inside the transaction.
+            // Guard TransactionTemplate's nullable API contract without a redundant null branch.
+            JsonNode job=Objects.requireNonNull(tx(deadline).execute(status->json.readTree(repository.next())));
+            String preparation=job.path("outcome").asText();
+            if(!"READY".equals(preparation))return preparation;
             if(!time(deadline,12))return "DEFERRED";
             SqsClient client=clients.getIfAvailable();if(client==null)return "CONFIGURATION_REQUIRED";
             String result="UNCERTAIN";
