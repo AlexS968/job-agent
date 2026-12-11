@@ -1,0 +1,136 @@
+{
+  "fixture": "infra/page/tests/fixtures/comparison.json",
+  "website": {
+    "summary": [
+      "Current skills comparison",
+      "Required: Covered 1 · Gap 1 · Needs assessment 0 · Related evidence only 0",
+      "Preferred: Covered 0 · Gap 0 · Needs assessment 0 · Related evidence only 1",
+      "Strength unknown: Covered 0 · Gap 0 · Needs assessment 1 · Related evidence only 0",
+      "Partial or incomplete evidence — this is not coverage of every vacancy requirement."
+    ],
+    "detailsText": "Current skills comparison Required: Covered 1 · Gap 1 · Needs assessment 0 · Related evidence only 0 Preferred: Covered 0 · Gap 0 · Needs assessment 0 · Related evidence only 1 Strength unknown: Covered 0 · Gap 0 · Needs assessment 1 · Related evidence only 0 Partial or incomplete evidence — this is not coverage of every vacancy requirement. 1. ALL of the following (AND) · Required · Gap  2. Java <&> · Required · Covered Within group 1; parent groups may be on an earlier detail page. Source: Java version 17 required <script> … [excerpt shortened] Condition (VERSION): version 17 Assessed level: GOOD  3. Kotlin · Required · Gap Within group 1; parent groups may be on an earlier detail page. Source: Kotlin required Assessed level: NONE  4. ANY alternative (OR) · Preferred · Related evidence only  5. Spring · Preferred · Related evidence only Within group 4; parent groups may be on an earlier detail page. Source: Spring or alternatives Related skill evidence does not establish direct coverage. 6. Temporal · Strength unknown · Needs assessment Source: Temporal experience Assessment or comparable evidence is still needed. 7. Docker · Source mention / display only — excluded from requirement counts Source: Tasks: Docker  Stored comparison details were shortened; evidence may be incomplete.",
+    "scope": "Synthetic actual renderer with test DOM; not browser/physical-phone layout acceptance"
+  },
+  "telegram": {
+    "en": {
+      "text": "Search profile: Germany · For review\nVacancy 2 of 10\nWithout a decision: 4\n<b>Skills comparison</b>: Current\nRequired: Covered 1 · Gap 1 · Unassessed 0 · Related only 0\nPreferred: Covered 0 · Gap 0 · Unassessed 0 · Related only 1\nStrength unknown: Covered 0 · Gap 0 · Unassessed 1 · Related only 0\nPartial evidence; not every vacancy requirement is covered.\n1. ALL (AND) · Required · Gap\n2. Java &lt;&amp;&gt; · Required · Covered · Group 1\nSource: Java version 17 required &lt;script&gt; …\nCondition: VERSION · version 17\nYour assessment: Good\n3. Kotlin · Required · Gap · Group 1\nSource: Kotlin required\nYour assessment: None\n4. ANY (OR) · Preferred · Related only\n5. Spring · Preferred · Related only · Group 4\nSource: Spring or alternatives\n6. Temporal · Strength unknown · Unassessed\nSource: Temporal experience\n7. Docker · Source mention / display only\nSource: Tasks: Docker\n<a href=\"https://example.test\">More comparison evidence on the website; details shortened.</a>\n<a href=\"https://example.test/1\">Java &lt;&amp;&gt;</a>\nEligibility to work from your country needs clarification\nSource: HIMALAYAS · Saved decision: No decision",
+      "parse_mode": "HTML",
+      "reply_markup": {
+        "inline_keyboard": [
+          [
+            {
+              "text": "Open posting ↗",
+              "url": "https://example.test/1"
+            }
+          ],
+          [
+            {
+              "text": "Collapse",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          [
+            {
+              "text": "← Back",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "text": "Next →",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          [
+            {
+              "text": "Menu",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        ]
+      },
+      "link_preview_options": {
+        "is_disabled": true
+      },
+      "protect_content": false
+    },
+    "de": {
+      "text": "Suchprofil: Deutschland · Zur Prüfung\nStelle 2 von 10\nOhne Entscheidung: 4\n<b>Kompetenzvergleich</b>: Aktuell\nErforderlich: Abgedeckt 1 · Lücke 1 · Unbewertet 0 · Nur verwandt 0\nBevorzugt: Abgedeckt 0 · Lücke 0 · Unbewertet 0 · Nur verwandt 1\nStärke unbekannt: Abgedeckt 0 · Lücke 0 · Unbewertet 1 · Nur verwandt 0\nTeilbelege; keine vollständige Abdeckung aller Anforderungen.\n1. ALLE (AND) · Erforderlich · Lücke\n2. Java &lt;&amp;&gt; · Erforderlich · Abgedeckt · Gruppe 1\nQuelle: Java version 17 required &lt;script&gt; …\nBedingung: VERSION · version 17\nIhre Einschätzung: Gut\n3. Kotlin · Erforderlich · Lücke · Gruppe 1\nQuelle: Kotlin required\nIhre Einschätzung: Keine\n4. EINE Alternative (OR) · Bevorzugt · Nur verwandt\n5. Spring · Bevorzugt · Nur verwandt · Gruppe 4\nQuelle: Spring or alternatives\n6. Temporal · Stärke unbekannt · Unbewertet\nQuelle: Temporal experience\n7. Docker · Quellenerwähnung / nur Anzeige\nQuelle: Tasks: Docker\n<a href=\"https://example.test\">Weitere Vergleichsbelege auf der Website; Details gekürzt.</a>\n<a href=\"https://example.test/1\">Java &lt;&amp;&gt;</a>\nZulässigkeit der Arbeit aus Ihrem Land muss geklärt werden\nQuelle: HIMALAYAS · Gespeicherte Entscheidung: Keine Entscheidung",
+      "parse_mode": "HTML",
+      "reply_markup": {
+        "inline_keyboard": [
+          [
+            {
+              "text": "Anzeige öffnen ↗",
+              "url": "https://example.test/1"
+            }
+          ],
+          [
+            {
+              "text": "Einklappen",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          [
+            {
+              "text": "← Zurück",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "text": "Weiter →",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          [
+            {
+              "text": "Menü",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        ]
+      },
+      "link_preview_options": {
+        "is_disabled": true
+      },
+      "protect_content": false
+    },
+    "ru": {
+      "text": "Профиль поиска: Германия · К рассмотрению\nВакансия 2 из 10\nБез решения: 4\n<b>Сравнение навыков</b>: Актуально\nОбязательно: Покрыто 1 · Пробел 1 · Не оценено 0 · Только смежное 0\nЖелательно: Покрыто 0 · Пробел 0 · Не оценено 0 · Только смежное 1\nВажность неизвестна: Покрыто 0 · Пробел 0 · Не оценено 1 · Только смежное 0\nДанные неполны; это не покрытие всех требований вакансии.\n1. ВСЕ (AND) · Обязательно · Пробел\n2. Java &lt;&amp;&gt; · Обязательно · Покрыто · Группа 1\nИсточник: Java version 17 required &lt;script&gt; …\nУсловие: VERSION · version 17\nВаша оценка: Хороший\n3. Kotlin · Обязательно · Пробел · Группа 1\nИсточник: Kotlin required\nВаша оценка: Нет\n4. ЛЮБОЕ (OR) · Желательно · Только смежное\n5. Spring · Желательно · Только смежное · Группа 4\nИсточник: Spring or alternatives\n6. Temporal · Важность неизвестна · Не оценено\nИсточник: Temporal experience\n7. Docker · Упоминание источника / без оценки\nИсточник: Tasks: Docker\n<a href=\"https://example.test\">Больше доказательств на сайте; детали сокращены.</a>\n<a href=\"https://example.test/1\">Java &lt;&amp;&gt;</a>\nДопустимость работы из вашей страны нужно уточнить\nИсточник: HIMALAYAS · Сохранённое решение: Нет решения",
+      "parse_mode": "HTML",
+      "reply_markup": {
+        "inline_keyboard": [
+          [
+            {
+              "text": "Открыть вакансию ↗",
+              "url": "https://example.test/1"
+            }
+          ],
+          [
+            {
+              "text": "Свернуть",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          [
+            {
+              "text": "← Назад",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "text": "Далее →",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          [
+            {
+              "text": "Меню",
+              "callback_data": "c:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        ]
+      },
+      "link_preview_options": {
+        "is_disabled": true
+      },
+      "protect_content": false
+    }
+  }
+}

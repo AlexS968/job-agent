@@ -1,0 +1,73 @@
+-- Additive review corrections. No immutable capture, source, assessment or historical cache is rewritten.
+ALTER TABLE public.skill_digest_deliveries DROP CONSTRAINT skill_digest_deliveries_status_check;
+ALTER TABLE public.skill_digest_deliveries ADD CONSTRAINT skill_digest_deliveries_status_check
+ CHECK(status IN('PENDING','PREPARED','QUEUED','QUEUE_UNCERTAIN','CLAIMED','SENDING','SENT','UNCERTAIN','FAILED','CANCELLED','DISABLED'));
+DO $fix$
+DECLARE signature text; definition text; old text; replacement text;
+BEGIN
+ signature:='public.skills_inventory_write(text,text,text,uuid,uuid,uuid,jsonb)';
+ old:=$old$WHERE EXISTS(SELECT FROM public.account_actor_for_cognito(p_issuer,p_subject,p_profile,'DECIDE') actor WHERE actor.feedback_namespace=ns)$old$;replacement:=$new$WHERE public.skills_actor(p_issuer,p_subject,p_profile,'DECIDE')=ns$new$;
+ definition:=pg_get_functiondef(signature::regprocedure);
+ IF (length(definition)-length(replace(definition,old,'')))/length(old)<>1 THEN RAISE EXCEPTION 'V54_CONTRACT_MISMATCH: %',signature;END IF;
+ EXECUTE replace(definition,old,replacement);
+ IF strpos(pg_get_functiondef(signature::regprocedure),replacement)=0 THEN RAISE EXCEPTION 'V54_POSTCONDITION: %',signature;END IF;
+ signature:='public.skills_card_json(text,text,bigint)';
+ old:=$old$dictionary-scanner-b-v2/rendered-text-b-v1$old$;replacement:=$new$dictionary-scanner-b-v2/rendered-text-b-v2$new$;
+ definition:=pg_get_functiondef(signature::regprocedure);
+ IF (length(definition)-length(replace(definition,old,'')))/length(old)<>1 THEN RAISE EXCEPTION 'V54_CONTRACT_MISMATCH: %',signature;END IF;
+ EXECUTE replace(definition,old,replacement);
+ IF strpos(pg_get_functiondef(signature::regprocedure),replacement)=0 THEN RAISE EXCEPTION 'V54_POSTCONDITION: %',signature;END IF;
+ signature:='public.skills_digest_candidates(text)';
+ old:=$old$dictionary-scanner-b-v2/rendered-text-b-v1$old$;replacement:=$new$dictionary-scanner-b-v2/rendered-text-b-v2$new$;
+ definition:=pg_get_functiondef(signature::regprocedure);
+ IF (length(definition)-length(replace(definition,old,'')))/length(old)<>1 THEN RAISE EXCEPTION 'V54_CONTRACT_MISMATCH: %',signature;END IF;
+ EXECUTE replace(definition,old,replacement);
+ IF strpos(pg_get_functiondef(signature::regprocedure),replacement)=0 THEN RAISE EXCEPTION 'V54_POSTCONDITION: %',signature;END IF;
+ signature:='public.skills_digest_next()';
+ old:=$old$SELECT * INTO a FROM public.agent_accounts WHERE role='OWNER' AND state='ACTIVE' FOR UPDATE;$old$;replacement:=$new$-- This product admits one owner only; the schema also enforces agent_accounts_one_owner.
+ IF (SELECT count(*) FROM public.agent_accounts WHERE role='OWNER')>1 THEN RAISE EXCEPTION 'SKILLS_DIGEST_SINGLE_OWNER_REQUIRED';END IF;
+ SELECT * INTO a FROM public.agent_accounts WHERE role='OWNER' AND state='ACTIVE' FOR UPDATE;$new$;
+ definition:=pg_get_functiondef(signature::regprocedure);
+ IF (length(definition)-length(replace(definition,old,'')))/length(old)<>1 THEN RAISE EXCEPTION 'V54_CONTRACT_MISMATCH: %',signature;END IF;
+ EXECUTE replace(definition,old,replacement);
+ IF strpos(pg_get_functiondef(signature::regprocedure),replacement)=0 THEN RAISE EXCEPTION 'V54_POSTCONDITION: %',signature;END IF;
+ signature:='public.skills_digest_next()';
+ old:=$old$status IN('PREPARED','QUEUED','CLAIMED','SENDING')$old$;replacement:=$new$status IN('PREPARED','QUEUED','QUEUE_UNCERTAIN','CLAIMED','SENDING')$new$;
+ definition:=pg_get_functiondef(signature::regprocedure);
+ IF (length(definition)-length(replace(definition,old,'')))/length(old)<>1 THEN RAISE EXCEPTION 'V54_CONTRACT_MISMATCH: %',signature;END IF;
+ EXECUTE replace(definition,old,replacement);
+ IF strpos(pg_get_functiondef(signature::regprocedure),replacement)=0 THEN RAISE EXCEPTION 'V54_POSTCONDITION: %',signature;END IF;
+ signature:='public.skills_digest_next()';
+ old:=$old$UPDATE public.skill_digest_queue_attempts SET outcome='UNCERTAIN',completed_at=statement_timestamp() WHERE delivery_id=d.id AND outcome IS NULL;$old$;replacement:=$new$UPDATE public.skill_digest_queue_attempts SET outcome='UNCERTAIN',completed_at=statement_timestamp() WHERE delivery_id=d.id AND outcome IS NULL;
+ IF FOUND THEN UPDATE public.skill_digest_deliveries SET queue_outcome='UNCERTAIN',status='QUEUE_UNCERTAIN' WHERE id=d.id;END IF;$new$;
+ definition:=pg_get_functiondef(signature::regprocedure);
+ IF (length(definition)-length(replace(definition,old,'')))/length(old)<>1 THEN RAISE EXCEPTION 'V54_CONTRACT_MISMATCH: %',signature;END IF;
+ EXECUTE replace(definition,old,replacement);
+ IF strpos(pg_get_functiondef(signature::regprocedure),replacement)=0 THEN RAISE EXCEPTION 'V54_POSTCONDITION: %',signature;END IF;
+ signature:='public.skills_digest_queued(uuid,uuid,text)';
+ old:=$old$status=CASE WHEN status='PREPARED' AND p_outcome<>'FAILED' THEN 'QUEUED' ELSE status END$old$;replacement:=$new$status=CASE WHEN status IN('PREPARED','QUEUED','QUEUE_UNCERTAIN') THEN CASE p_outcome WHEN 'CONFIRMED' THEN 'QUEUED' WHEN 'UNCERTAIN' THEN 'QUEUE_UNCERTAIN' ELSE 'PREPARED' END ELSE status END$new$;
+ definition:=pg_get_functiondef(signature::regprocedure);
+ IF (length(definition)-length(replace(definition,old,'')))/length(old)<>1 THEN RAISE EXCEPTION 'V54_CONTRACT_MISMATCH: %',signature;END IF;
+ EXECUTE replace(definition,old,replacement);
+ IF strpos(pg_get_functiondef(signature::regprocedure),replacement)=0 THEN RAISE EXCEPTION 'V54_POSTCONDITION: %',signature;END IF;
+ signature:='public.skills_digest_dispatch(jsonb,text)';
+ old:=$old$WHEN 'QUEUED' THEN 'PENDING'$old$;replacement:=$new$WHEN 'QUEUED' THEN 'PENDING' WHEN 'QUEUE_UNCERTAIN' THEN 'PENDING'$new$;
+ definition:=pg_get_functiondef(signature::regprocedure);
+ IF (length(definition)-length(replace(definition,old,'')))/length(old)<>1 THEN RAISE EXCEPTION 'V54_CONTRACT_MISMATCH: %',signature;END IF;
+ EXECUTE replace(definition,old,replacement);
+ IF strpos(pg_get_functiondef(signature::regprocedure),replacement)=0 THEN RAISE EXCEPTION 'V54_POSTCONDITION: %',signature;END IF;
+ signature:='public.skills_digest_dispatch(jsonb,text)';
+ old:=$old$d.status IN('PREPARED','QUEUED')$old$;replacement:=$new$d.status IN('PREPARED','QUEUED','QUEUE_UNCERTAIN')$new$;
+ definition:=pg_get_functiondef(signature::regprocedure);
+ IF (length(definition)-length(replace(definition,old,'')))/length(old)<>1 THEN RAISE EXCEPTION 'V54_CONTRACT_MISMATCH: %',signature;END IF;
+ EXECUTE replace(definition,old,replacement);
+ IF strpos(pg_get_functiondef(signature::regprocedure),replacement)=0 THEN RAISE EXCEPTION 'V54_POSTCONDITION: %',signature;END IF;
+ signature:='public.skills_digest_cancel(uuid)';
+ old:=$old$status IN('PREPARED','QUEUED','CLAIMED')$old$;replacement:=$new$status IN('PREPARED','QUEUED','QUEUE_UNCERTAIN','CLAIMED')$new$;
+ definition:=pg_get_functiondef(signature::regprocedure);
+ IF (length(definition)-length(replace(definition,old,'')))/length(old)<>1 THEN RAISE EXCEPTION 'V54_CONTRACT_MISMATCH: %',signature;END IF;
+ EXECUTE replace(definition,old,replacement);
+ IF strpos(pg_get_functiondef(signature::regprocedure),replacement)=0 THEN RAISE EXCEPTION 'V54_POSTCONDITION: %',signature;END IF;
+END $fix$;
+-- New comparisons use corrected negation partitions; old captures/caches remain stored and stale.
+UPDATE public.skills_config SET policy_version='matching-b-v3' WHERE singleton;

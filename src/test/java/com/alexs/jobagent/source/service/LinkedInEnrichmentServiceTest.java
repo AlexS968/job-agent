@@ -20,7 +20,7 @@ class LinkedInEnrichmentServiceTest {
     private final LinkedInEnrichmentRepository ledger=mock(LinkedInEnrichmentRepository.class);
     private LinkedInEnrichmentService service(MockEnvironment env) {
         return new LinkedInEnrichmentService(new LinkedInEnrichmentConfig(env),gateway,ledger,null,null,null,null,null,null,null,
-                Clock.fixed(NOW,ZoneOffset.UTC),new JsonMapper(),mock(PlatformTransactionManager.class),null);
+                Clock.fixed(NOW,ZoneOffset.UTC),new JsonMapper(),mock(PlatformTransactionManager.class),null,mock(com.alexs.jobagent.skills.service.SkillCaptureService.class));
     }
     private static MockEnvironment enabled() {
         return new MockEnvironment().withProperty("jobagent.linkedin-enrichment.enabled","true")

@@ -145,13 +145,66 @@ public class LeverSourceAdapter implements LeverPostingSource {
                     throw new IllegalArgumentException("Invalid Lever lists");
                 }
                 result.add(new LeverListingDTO(id, title, location, workplace, description,
-                        hostedUrl, applyUrl, posting));
+                        hostedUrl, applyUrl, posting, skillsCaptureInput(posting,description)));
             }
             return List.copyOf(result);
         } catch (RuntimeException malformed) {
             throw new IOException("Malformed Lever response", malformed);
         }
     }
+
+    /** Parse supplementary fields once, separately from the unchanged primary description contract. */
+    static com.alexs.jobagent.source.dto.SkillsCaptureInputDTO skillsCaptureInput(JsonNode posting,String description) {
+        try {
+            var result=new StringBuilder();
+            String opening=description;
+            if(opening==null) {
+                String plain=captureField(posting.get("descriptionPlain"));
+                opening=plain==null?null:org.jsoup.nodes.Entities.escape(plain).replace("\n","<br>");
+            }
+            appendCapture(result,opening);
+            appendLists(result,posting.get("lists"));
+            String closing=captureField(posting.get("additional"));
+            if(closing==null) {
+                String plain=captureField(posting.get("additionalPlain"));
+                closing=plain==null?null:org.jsoup.nodes.Entities.escape(plain).replace("\n","<br>");
+            }
+            if(closing!=null&&!closing.isBlank()) {
+                appendCapture(result,"<div>");appendCapture(result,closing);appendCapture(result,"</div>");
+            }
+            return com.alexs.jobagent.source.dto.SkillsCaptureInputDTO.content(result.isEmpty()?null:result.toString());
+        } catch(CaptureSizeException tooLarge) {
+            return com.alexs.jobagent.source.dto.SkillsCaptureInputDTO.oversized();
+        } catch(IllegalArgumentException unavailable) {
+            return com.alexs.jobagent.source.dto.SkillsCaptureInputDTO.unavailable();
+        }
+    }
+    private static void appendLists(StringBuilder result,JsonNode lists) {
+        if(lists==null||lists.isNull())return;
+        if(!lists.isArray())throw new IllegalArgumentException("Invalid Lever lists");
+        for(JsonNode list:lists) {
+            if(!list.isObject())throw new IllegalArgumentException("Invalid Lever list");
+            String heading=captureField(list.get("text"));
+            if(heading!=null&&!heading.isBlank()) {
+                appendCapture(result,"<h3>");appendCapture(result,org.jsoup.nodes.Entities.escape(heading));
+                if(!heading.endsWith(":"))appendCapture(result,":");appendCapture(result,"</h3>");
+            }
+            String content=captureField(list.get("content"));
+            if(content!=null) {appendCapture(result,"<ul>");appendCapture(result,content);appendCapture(result,"</ul>");}
+        }
+    }
+    private static String captureField(JsonNode value) {
+        if(value==null||value.isNull())return null;
+        if(!value.isTextual())throw new IllegalArgumentException("Invalid Lever supplementary field");
+        if(value.asText().length()>com.alexs.jobagent.source.dto.SkillsCaptureInputDTO.MAX_CONTENT_CHARACTERS)throw new CaptureSizeException();
+        return value.asText();
+    }
+    private static void appendCapture(StringBuilder result,String value) {
+        if(value==null)return;
+        if(value.length()>com.alexs.jobagent.source.dto.SkillsCaptureInputDTO.MAX_CONTENT_CHARACTERS-result.length())throw new CaptureSizeException();
+        result.append(value);
+    }
+    private static final class CaptureSizeException extends IllegalArgumentException { }
 
     static void validateSite(LeverSiteDTO site) {
         if (site == null || !("global".equals(site.region()) || "eu".equals(site.region()))

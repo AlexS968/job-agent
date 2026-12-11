@@ -29,17 +29,21 @@ public class ScheduledBatchService {
     private final EvaluationService evaluations;
     private final GmailCutoverService gmail;
     private final Clock clock;
+    private final com.alexs.jobagent.skills.service.SkillsRefreshService skills;
+    private final com.alexs.jobagent.skills.service.SkillsDigestService digest;
     private final com.alexs.jobagent.source.service.LinkedInEnrichmentService enrichment;
 
     public ScheduledBatchService(ScheduledBatchRepository repository, BatchPipelineService pipeline,
                                  EvaluationService evaluations, GmailCutoverService gmail, Clock clock,
-                                 com.alexs.jobagent.source.service.LinkedInEnrichmentService enrichment) {
+                                 com.alexs.jobagent.source.service.LinkedInEnrichmentService enrichment, com.alexs.jobagent.skills.service.SkillsRefreshService skills, com.alexs.jobagent.skills.service.SkillsDigestService digest) {
         this.repository = repository;
         this.pipeline = pipeline;
         this.evaluations = evaluations;
         this.gmail = gmail;
         this.clock = clock;
         this.enrichment = enrichment;
+        this.skills = skills;
+        this.digest = digest;
     }
 
     /** One Berlin-date slot for collection and both profile sweeps. */
@@ -73,6 +77,18 @@ public class ScheduledBatchService {
         } catch (RuntimeException failure) {
             markInvocationFailed(date);
             throw failure;
+        }
+        // Primary work is durably complete before supplementary work starts.
+        try { LOGGER.info("Skills refresh: {}",skills.refreshUntil(deadline)); }
+        catch(RuntimeException failure) { preserveCancellation(failure);LOGGER.warn("SKILLS_REFRESH_DEFERRED"); }
+        try { LOGGER.info("Skills digest: {}",digest.afterBatch(deadline)); }
+        catch(RuntimeException failure) { preserveCancellation(failure);LOGGER.warn("SKILLS_DIGEST_DEFERRED"); }
+    }
+
+    private static void preserveCancellation(RuntimeException failure) {
+        if(Thread.currentThread().isInterrupted()||failure instanceof java.util.concurrent.CancellationException)throw failure;
+        for(Throwable cause=failure;cause!=null;cause=cause.getCause()) {
+            if(cause instanceof InterruptedException) {Thread.currentThread().interrupt();throw failure;}
         }
     }
 

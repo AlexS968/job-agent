@@ -141,7 +141,7 @@ class DatabaseStartupTest(unittest.TestCase):
 class SqlIntegrationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.container = f"job-agent-page-it-{__import__('os').getpid()}"
+        cls.container = f"job-agent-page-it-{cls.__name__.lower()}-{__import__('os').getpid()}"
         pull_option = ["--pull=never"] if os.environ.get("JOB_AGENT_TEST_NO_PULL") == "1" else []
         subprocess.run(["docker", "run", "--rm", "-d", *pull_option, "--name", cls.container,
                         "-e", "POSTGRES_PASSWORD=synthetic-test-only", "postgres:17.11-alpine"],
@@ -158,7 +158,8 @@ class SqlIntegrationTest(unittest.TestCase):
             create_database(cls.container)
             for migration in sorted((ROOT / "src/main/resources/db/migration").glob("V*.sql"),
                                     key=lambda p: int(p.name.split("__")[0][1:])):
-                cls.sql(migration.read_text())
+                if int(migration.name.split("__")[0][1:]) <= getattr(cls, "migration_ceiling", float("inf")):
+                    cls.sql(migration.read_text())
         except Exception:
             subprocess.run(["docker", "stop", cls.container], capture_output=True)
             raise
@@ -177,6 +178,750 @@ class SqlIntegrationTest(unittest.TestCase):
         if result.returncode:
             raise AssertionError(result.stderr[:1000])
         return result.stdout.strip().splitlines()
+
+    @staticmethod
+    def skills_api_statement(write=False, **values):
+        # Execute the exact exported production statement with synthetic bound parameters.
+        statement=page.SKILLS_WRITE_SQL if write else page.SKILLS_READ_SQL
+        bindings=dict(issuer='https://cognito-idp.us-east-1.amazonaws.com/synthetic',subject='c1-owner',
+                      scope='alex-de',action='inventory',args='{}',legacy_owner='c1-owner')
+        bindings.update(values)
+        return re.sub(r'(?<!:):([a-z_]+)',lambda match:"'"+str(bindings[match[1]]).replace("'","''")+"'",statement)
+
+    @staticmethod
+    def skills_payload(**changes):
+        payload=dict(level='GOOD',years=3,version='17',languageLevel=None,qualificationConfirmed=None,
+                     evidence='Synthetic owner evidence',dictionaryVersion='dictionary-b-v1',**{'from':[]})
+        payload.update(changes)
+        return json.dumps(payload)
+
+    def test_skills_website_api_retry_history_and_remap(self):
+        skill='78efb7c7-e1dd-4cfe-ae1f-a886914b2138';zero='00000000-0000-0000-0000-000000000000'
+        save=self.skills_api_statement(True,request='11111111-1111-4111-8111-111111111111',expected=zero,skill=skill,payload=self.skills_payload())
+        history=self.skills_api_statement(action='history',args=json.dumps(dict(skillId=skill)))
+        rows=self.sql(self.skills_fixture()+"SET LOCAL ROLE job_agent_feedback_writer;"+save+";"+save+";RESET ROLE;SET LOCAL ROLE job_agent_page_reader;"+history+";RESET ROLE;SELECT count(*) FROM review_feedback;ROLLBACK;")
+        first,again,saved=json.loads(rows[0]),json.loads(rows[1]),json.loads(rows[2])
+        self.assertTrue(first['saved']);self.assertTrue(again['replayed']);self.assertEqual(first['revision'],again['revision'])
+        self.assertEqual(1,len(saved['items']));self.assertEqual('Synthetic owner evidence',saved['items'][0]['payload']['evidence']);self.assertEqual('0',rows[3])
+        target='dddddddd-dddd-4ddd-8ddd-000000000001';sibling='dddddddd-dddd-4ddd-8ddd-000000000002'
+        # A reviewed split fixture retains the old identity and requires independent target confirmation.
+        initial=save+';'
+        query=self.skills_api_statement(action='assessment',args=json.dumps(dict(skillId=target)))
+        mapped=self.skills_api_statement(True,request='22222222-2222-4222-8222-222222222222',expected='EXPECTED',skill=target,payload=self.skills_payload(level='BASIC',**{'from':[skill]}))
+        rows=self.sql(self.skills_fixture()+initial+f"""
+UPDATE skill_dictionary SET active=false WHERE id='{skill}';
+INSERT INTO skill_dictionary(id,name,kind,aliases,active,created_version,lineage)
+VALUES('{target}','Split target A','TECHNOLOGY','["Split target A"]',true,'dictionary-b-v1','[{{"from":"{skill}","action":"SPLIT"}}]'),
+ ('{sibling}','Split target B','TECHNOLOGY','["Split target B"]',true,'dictionary-b-v1','[{{"from":"{skill}","action":"SPLIT"}}]');
+SET LOCAL ROLE job_agent_page_reader;
+"""+query+";RESET ROLE;"+"""
+DO $$DECLARE result jsonb;statement text;BEGIN
+ statement:=$statement$"""+mapped+"""$statement$;
+ statement:=replace(statement,'EXPECTED',(SELECT revision::text FROM skill_inventory_heads WHERE namespace='c1-owner'));
+ SET LOCAL ROLE job_agent_feedback_writer;
+ EXECUTE statement INTO result;
+ IF result->'payload'->>'level'<>'BASIC' THEN RAISE EXCEPTION 'confirmed level not preserved';END IF;
+END $$;
+RESET ROLE;
+SELECT count(*) FROM skill_inventory_current;
+SELECT count(*) FROM skill_inventory_current WHERE skill_id='"""+sibling+"""';
+SELECT count(*) FROM skill_assessments;
+ROLLBACK;
+""")
+        remap=json.loads(rows[1]);self.assertEqual([skill],remap['remapFrom']);self.assertEqual('GOOD',remap['previousAssessments'][0]['assessment']['level'])
+        self.assertEqual(['2','0','2'],rows[2:])
+
+        # A true two-input merge exposes conflicting old levels and requires both identities.
+        go='79450b9b-d157-46f5-80a5-faa913798458'
+        second=self.skills_api_statement(True,request='33333333-3333-4333-8333-333333333333',expected='EXPECTED',skill=go,payload=self.skills_payload(level='EXCELLENT'))
+        merged=self.skills_api_statement(True,request='44444444-4444-4444-8444-444444444444',expected='EXPECTED',skill=target,payload=self.skills_payload(level='BASIC',**{'from':sorted([skill,go])}))
+        missing=self.skills_api_statement(True,request='55555555-5555-4555-8555-555555555555',expected='EXPECTED',skill=target,payload=self.skills_payload(level='BASIC',**{'from':[skill]}))
+        rows=self.sql(self.skills_fixture()+save+";"+"""
+DO $$DECLARE revision text;statement text;result text;BEGIN
+ SELECT h.revision::text INTO revision FROM skill_inventory_heads h WHERE namespace='c1-owner';
+ statement:=replace($query$"""+second+"""$query$,'EXPECTED',revision);
+ SET LOCAL ROLE job_agent_feedback_writer;EXECUTE statement INTO result;
+END$$;RESET ROLE;
+UPDATE skill_dictionary SET active=false WHERE id IN('"""+skill+"','"+go+"""');
+INSERT INTO skill_dictionary(id,name,kind,aliases,active,created_version,lineage)
+VALUES('"""+target+"""','Merged target','TECHNOLOGY','["Merged target"]',true,'dictionary-b-v1',
+ '"""+json.dumps([{'from':skill,'action':'MERGE'},{'from':go,'action':'MERGE'}])+"""');
+SET LOCAL ROLE job_agent_page_reader;
+"""+query+";RESET ROLE;"+"""
+DO $$DECLARE revision text;statement text;result text;BEGIN
+ SELECT h.revision::text INTO revision FROM skill_inventory_heads h WHERE namespace='c1-owner';
+ SET LOCAL ROLE job_agent_feedback_writer;
+ statement:=replace($query$"""+missing+"""$query$,'EXPECTED',revision);
+ BEGIN EXECUTE statement INTO result;RAISE EXCEPTION 'partial merge accepted';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_EXPLICIT_REMAP_REQUIRED' THEN RAISE;END IF;END;
+ statement:=replace($query$"""+merged+"""$query$,'EXPECTED',revision);EXECUTE statement INTO result;
+END$$;RESET ROLE;
+SELECT count(*) FROM skill_assessments;
+SELECT count(*) FROM skill_inventory_current;
+ROLLBACK;
+""")
+        previous=json.loads(rows[1])['previousAssessments']
+        self.assertEqual({'GOOD','EXCELLENT'},{item['assessment']['level'] for item in previous})
+        self.assertEqual(['3','3'],rows[2:])
+
+    def test_skills_website_api_permissions_and_revocation(self):
+        read=self.skills_api_statement()
+        save=self.skills_api_statement(True,request='11111111-1111-4111-8111-111111111111',expected='00000000-0000-0000-0000-000000000000',skill='78efb7c7-e1dd-4cfe-ae1f-a886914b2138',payload=self.skills_payload())
+        # Actual definer functions remain authoritative when the website foundation flag is off.
+        checks=[]
+        for statement in [self.skills_api_statement(subject='another-owner'),self.skills_api_statement(scope='ALL')]:
+            checks.append("BEGIN EXECUTE $checked$"+statement+"$checked$ INTO ignored;RAISE EXCEPTION 'unauthorized read accepted';EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT IN('SKILLS_ACTOR_DENIED','SKILLS_SCOPE_DENIED') THEN RAISE;END IF;END;")
+        rows=self.sql(self.skills_fixture()+"""
+UPDATE account_profile_grants SET can_decide=false WHERE profile_id='alex-de';
+UPDATE account_profile_grants SET expires_at=now()-interval '1 second' WHERE profile_id='alex-at';
+SET LOCAL ROLE job_agent_page_reader;
+"""+read+";DO $$DECLARE ignored text;BEGIN "+''.join(checks)+"END$$;RESET ROLE;SET LOCAL ROLE job_agent_feedback_writer;DO $$DECLARE ignored text;BEGIN BEGIN EXECUTE $checked$"+save+"$checked$ INTO ignored;RAISE EXCEPTION 'unauthorized write accepted';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_ACTOR_DENIED' THEN RAISE;END IF;END;END$$;RESET ROLE;SELECT count(*) FROM skill_assessments;ROLLBACK;")
+        self.assertIn('items',json.loads(rows[0]));self.assertEqual('0',rows[1])
+
+    def test_skills_website_api_demand_and_response_bounds(self):
+        skill='78efb7c7-e1dd-4cfe-ae1f-a886914b2138'
+        dense=self.skills_payload(evidence='技'*170,**{'from':[str(uuid.uuid4()) for _ in range(256)]})
+        read=self.skills_api_statement(action='history',args=json.dumps(dict(skillId=skill,limit=20,offset=0)))
+        rows=self.sql(self.skills_fixture()+"""
+INSERT INTO skill_inventory_heads(namespace) VALUES('c1-owner'),('another-owner');
+INSERT INTO skill_assessments(namespace,request_id,request_hash,skill_id,previous_revision,revision,payload,remap_from)
+SELECT 'c1-owner',gen_random_uuid(),repeat('a',64),'"""+skill+"""','00000000-0000-0000-0000-000000000000',gen_random_uuid(),
+ '"""+dense.replace("'","''")+"""'::jsonb,ARRAY(SELECT value::uuid FROM jsonb_array_elements_text('"""+dense.replace("'","''")+"""'::jsonb->'from')) FROM generate_series(1,20);
+INSERT INTO skill_assessments(namespace,request_id,request_hash,skill_id,previous_revision,revision,payload)
+VALUES('another-owner',gen_random_uuid(),repeat('b',64),'"""+skill+"""','00000000-0000-0000-0000-000000000000',gen_random_uuid(),'{"level":"EXCELLENT","evidence":"Another owner private note"}');
+SET LOCAL ROLE job_agent_page_reader;
+"""+read+";ROLLBACK;")
+        body=json.loads(rows[0]);self.assertEqual(20,len(body['items']));self.assertNotIn('Another owner',rows[0])
+        bounded=page.skills_bounded(body,0);returned=json.loads(bounded['body'])
+        self.assertLessEqual(len(bounded['body'].encode()),64000);self.assertEqual(len(returned['items']),returned['nextOffset'])
+        self.assertEqual(json.loads(dense),returned['items'][0]['payload']);self.assertEqual(json.loads(dense)['from'],returned['items'][0]['remapFrom'])
+
+    def test_skills_website_api_concurrent_save(self):
+        # A disposable DB in the existing local container avoids committing shared-fixture TRUNCATE.
+        database='skills_site_'+uuid.uuid4().hex[:12]
+        subprocess.run(['docker','exec',self.container,'createdb','-U','postgres',database],check=True,capture_output=True)
+        command=['docker','exec','-i',self.container,'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1','-U','postgres','-d',database]
+        def execute(statement,checked=True):
+            result=subprocess.run(command,input=statement,text=True,capture_output=True,timeout=30)
+            if checked and result.returncode:self.fail(result.stderr[:1000])
+            return result
+        before_roles=set(self.sql("SELECT rolname FROM pg_roles WHERE rolname IN('job_agent_app','job_agent_page_reader','job_agent_feedback_writer');"))
+        try:
+            migrations=sorted((ROOT/'src/main/resources/db/migration').glob('V*.sql'),key=lambda p:int(p.name.split('__')[0][1:]))
+            execute('\n'.join(p.read_text() for p in migrations))
+            execute(self.skills_fixture()+'COMMIT;')
+            skill='78efb7c7-e1dd-4cfe-ae1f-a886914b2138';zero='00000000-0000-0000-0000-000000000000'
+            def race(requests,expected):
+                results=[None,None];barrier=threading.Barrier(2)
+                def save(index):
+                    barrier.wait(timeout=5)
+                    statement=self.skills_api_statement(True,request=requests[index],expected=expected,skill=skill,payload=self.skills_payload())
+                    results[index]=execute('BEGIN;SET LOCAL ROLE job_agent_feedback_writer;'+statement+';COMMIT;',False)
+                threads=[threading.Thread(target=save,args=(i,)) for i in range(2)]
+                for thread in threads:thread.start()
+                for thread in threads:thread.join(timeout=35)
+                self.assertTrue(all(result is not None for result in results))
+                return results
+            identity=str(uuid.uuid4());replays=race([identity,identity],zero)
+            self.assertEqual([0,0],[r.returncode for r in replays]);self.assertEqual('1',execute('SELECT count(*) FROM skill_assessments;').stdout.strip())
+            revision=execute("SELECT revision FROM skill_inventory_heads WHERE namespace='c1-owner';").stdout.strip()
+            results=race([str(uuid.uuid4()),str(uuid.uuid4())],revision)
+            self.assertEqual(1,sum(r.returncode==0 for r in results));self.assertTrue(any('SKILLS_CONFLICT' in r.stderr for r in results))
+            self.assertEqual('2',execute('SELECT count(*) FROM skill_assessments;').stdout.strip())
+            self.assertEqual('0',execute('SELECT count(*) FROM review_feedback;').stdout.strip())
+        finally:
+            subprocess.run(['docker','exec',self.container,'dropdb','--force','-U','postgres',database],check=True,capture_output=True)
+            for role in sorted({'job_agent_app','job_agent_page_reader','job_agent_feedback_writer'}-before_roles):
+                self.sql('DROP ROLE '+role+';')
+
+    def skills_fixture(self):
+        # Execute exactly the migration's role-conditional production grant block,
+        # since these local roles are created after the migration harness.
+        migration = (ROOT / "src/main/resources/db/migration/V50__dictionary_skill_inventory.sql").read_text()
+        grants = "DO $grants$" + migration.split("DO $grants$", 1)[1]
+        digest=(ROOT/"src/main/resources/db/migration/V53__disabled_skills_digest.sql").read_text()
+        grants += "DO $acl$"+digest.split("DO $acl$",1)[1]
+        return self.c1_fixture(isolate_vacancies=True) + self.c1_vacancies() + """
+DO $$ DECLARE r text; BEGIN
+ FOREACH r IN ARRAY ARRAY['job_agent_app','job_agent_page_reader','job_agent_feedback_writer'] LOOP
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=r) THEN EXECUTE format('CREATE ROLE %I NOLOGIN NOINHERIT',r); END IF;
+ EXECUTE format('GRANT USAGE ON SCHEMA public TO %I',r);
+ END LOOP;
+END $$;
+""" + grants
+
+    def test_skills_inventory_history_remap_and_owner_permissions(self):
+        rows=self.sql(self.skills_fixture()+"""
+CREATE TEMP TABLE skill_payload AS SELECT jsonb_build_object('level','GOOD','years',3,'version','17',
+ 'languageLevel',NULL,'qualificationConfirmed',NULL,'evidence','Synthetic owner confirmation','from','[]'::jsonb,
+ 'dictionaryVersion','dictionary-b-v1') p;
+GRANT SELECT ON skill_payload TO job_agent_feedback_writer;
+SET LOCAL ROLE job_agent_feedback_writer;
+DO $$ DECLARE a jsonb;b jsonb;BEGIN
+ a:=public.skills_inventory_write('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de',
+ '11111111-1111-4111-8111-111111111111','00000000-0000-0000-0000-000000000000','78efb7c7-e1dd-4cfe-ae1f-a886914b2138',(SELECT p FROM skill_payload));
+ b:=public.skills_inventory_write('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de',
+ '11111111-1111-4111-8111-111111111111','00000000-0000-0000-0000-000000000000','78efb7c7-e1dd-4cfe-ae1f-a886914b2138',(SELECT p FROM skill_payload));
+ IF b->>'replayed'<>'true' OR a->>'revision'<>b->>'revision' OR b->'payload'<>(SELECT p FROM skill_payload) THEN RAISE EXCEPTION 'exact retry mismatch';END IF;
+ BEGIN
+  PERFORM public.skills_inventory_write('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de',
+  '11111111-1111-4111-8111-111111111111','00000000-0000-0000-0000-000000000000','78efb7c7-e1dd-4cfe-ae1f-a886914b2138',(SELECT p||'{"level":"BASIC"}' FROM skill_payload));
+  RAISE EXCEPTION 'different payload accepted';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_CONFLICT' THEN RAISE;END IF;END;
+ BEGIN PERFORM 1 FROM public.skill_assessments;RAISE EXCEPTION 'writer table access';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+END $$;
+RESET ROLE;
+SELECT count(*) FROM skill_assessments;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT jsonb_array_length(public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-at','history',
+ '{"skillId":"78efb7c7-e1dd-4cfe-ae1f-a886914b2138"}')->'items');
+DO $$BEGIN
+ BEGIN PERFORM 1 FROM public.agent_accounts;RAISE EXCEPTION 'reader account access';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ BEGIN PERFORM public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','another-owner','alex-de','inventory','{}');
+ RAISE EXCEPTION 'other owner accepted';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_ACTOR_DENIED' THEN RAISE;END IF;END;
+END $$;
+RESET ROLE;
+UPDATE account_profile_grants SET can_decide=false WHERE profile_id='alex-de';
+SET LOCAL ROLE job_agent_feedback_writer;
+DO $$BEGIN
+ BEGIN PERFORM public.skills_inventory_write('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de',
+ gen_random_uuid(),'00000000-0000-0000-0000-000000000000','78efb7c7-e1dd-4cfe-ae1f-a886914b2138',(SELECT p FROM skill_payload));
+ RAISE EXCEPTION 'revoked decide accepted';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_ACTOR_DENIED' THEN RAISE;END IF;END;
+END $$;
+RESET ROLE;
+-- Simulate a reviewed dictionary merge; no implicit level migration.
+INSERT INTO skill_dictionary(id,name,kind,aliases,active,created_version,lineage)
+VALUES('dddddddd-dddd-4ddd-8ddd-000000000001','Merged Java','TECHNOLOGY','["Merged Java"]',true,'dictionary-b-v1',
+ '[{"from":"78efb7c7-e1dd-4cfe-ae1f-a886914b2138","action":"MERGE"}]');
+UPDATE account_profile_grants SET can_decide=true WHERE profile_id='alex-de';
+SET LOCAL ROLE job_agent_feedback_writer;
+DO $$DECLARE revision uuid;payload jsonb;BEGIN
+ -- Browser obtains its expected revision and old evidence through skills_read, never direct tables.
+ RESET ROLE;
+ SELECT h.revision INTO revision FROM skill_inventory_heads h WHERE namespace='c1-owner';
+ SELECT p INTO payload FROM skill_payload;
+ SET LOCAL ROLE job_agent_feedback_writer;
+ BEGIN PERFORM public.skills_inventory_write('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de',
+ gen_random_uuid(),revision,'dddddddd-dddd-4ddd-8ddd-000000000001',payload);
+ RAISE EXCEPTION 'missing remap accepted';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_EXPLICIT_REMAP_REQUIRED' THEN RAISE;END IF;END;
+ PERFORM public.skills_inventory_write('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de',
+ gen_random_uuid(),revision,'dddddddd-dddd-4ddd-8ddd-000000000001',payload||'{"from":["78efb7c7-e1dd-4cfe-ae1f-a886914b2138"]}');
+END $$;
+RESET ROLE;
+SELECT count(*) FROM skill_assessments;
+SELECT count(*) FROM skill_inventory_current;
+ROLLBACK;
+""")
+        self.assertEqual(['1','1','2','2'], rows)
+
+    def test_skills_demand_profile_union_decisions_and_legacy(self):
+        rows=self.sql(self.skills_fixture()+"""
+INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version)
+SELECT id,content_digest,'Required skills: Java',repeat('f',64),'READY','synthetic' FROM source_items WHERE id IN(88001,88002);
+INSERT INTO skill_public_facts(source_id,skill_id,dictionary_version,strength_version,constraint_version,strength,role,evidence)
+SELECT id,'78efb7c7-e1dd-4cfe-ae1f-a886914b2138','dictionary-b-v1','strength-en-de-b-v2','constraints-en-de-b-v2','REQUIRED','REQUIREMENT','{}'
+FROM source_items WHERE id IN(88001,88002);
+INSERT INTO review_feedback(request_id,vacancy_id,evaluation_id,profile_id,profile_version,vacancy_revision,owner_decision)
+SELECT gen_random_uuid(),v.id,e.id,e.profile_id,e.profile_version,e.vacancy_revision,'INTERESTED'
+FROM vacancies v JOIN vacancy_evaluations e ON e.vacancy_id=v.id WHERE v.id IN(88001,88002);
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','ALL','demand','{}','c1-owner')->>'sample';
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','ALL','demand','{}','c1-owner')->'items'->0->>'interested';
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','demand','{}','c1-owner')->>'sample';
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','ALL','demand','{}','wrong-owner')->>'sample';
+RESET ROLE;
+UPDATE account_profile_grants SET expires_at=now()-interval '1 second' WHERE profile_id='alex-at';
+SET LOCAL ROLE job_agent_page_reader;
+DO $$BEGIN BEGIN PERFORM public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','ALL','demand','{}','c1-owner');
+ RAISE EXCEPTION 'expired union access';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_SCOPE_DENIED' THEN RAISE;END IF;END;END $$;
+ROLLBACK;
+""")
+        self.assertEqual(['2','2','2','0'],rows)
+
+    def test_skills_public_evidence_versions_and_capture_floor(self):
+        rows=self.sql(self.skills_fixture()+"""
+INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version,document,derived_dictionary,derived_strength,derived_constraints)
+VALUES(88001,repeat('a',64),'Required skills: Java',repeat('f',64),'READY','dictionary-scanner-b-v2/rendered-text-b-v2','{"extractionVersion":"dictionary-scanner-b-v2"}','dictionary-b-v1','strength-en-de-b-v2','constraints-en-de-b-v2');
+INSERT INTO skill_comparisons(namespace,profile_id,source_id,inventory_revision,dictionary_version,policy_version,strength_version,constraint_version,result)
+VALUES('c1-owner','alex-de',88001,'00000000-0000-0000-0000-000000000000','dictionary-b-v1','matching-b-v3','strength-en-de-b-v2','constraints-en-de-b-v2',
+ '{"summary":{},"items":[],"additionalRequirementsUnknown":true,"status":"PARTIAL"}');
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001}')->>'state';
+RESET ROLE;
+INSERT INTO skill_inventory_heads(namespace,revision) VALUES('c1-owner',gen_random_uuid());
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001}')->>'state';
+RESET ROLE;
+DO $$BEGIN
+ BEGIN UPDATE skill_public_requirements SET source_text='changed' WHERE source_id=88001;RAISE EXCEPTION 'raw mutated';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_RAW_IMMUTABLE' THEN RAISE;END IF;END;
+ BEGIN UPDATE skill_public_requirements SET document='{"changed":true}' WHERE source_id=88001;RAISE EXCEPTION 'document mutated';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_RAW_IMMUTABLE' THEN RAISE;END IF;END;
+END $$;
+SELECT count(*) FROM skills_refresh_scopes();
+SELECT has_function_privilege('job_agent_page_reader','skills_inventory_write(text,text,text,uuid,uuid,uuid,jsonb)','EXECUTE');
+SELECT has_column_privilege('job_agent_app','skill_public_requirements','source_text','UPDATE');
+ROLLBACK;
+""")
+        self.assertEqual(['CURRENT','PENDING','2','f','f'],rows)
+
+    def test_skills_baseline_policy_versions_and_stale_reader(self):
+        rows = self.sql(self.skills_fixture() + """
+INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version,document,derived_dictionary,derived_strength,derived_constraints)
+VALUES(88001,repeat('a',64),'Required skills: Java',repeat('f',64),'READY','dictionary-scanner-b-v1/rendered-text-b-v1',
+ '{"extractionVersion":"dictionary-scanner-b-v1"}','dictionary-b-v1','strength-en-de-b-v1','constraints-en-de-b-v1');
+INSERT INTO skill_comparisons(namespace,profile_id,source_id,inventory_revision,dictionary_version,policy_version,strength_version,constraint_version,result)
+VALUES('c1-owner','alex-de',88001,'00000000-0000-0000-0000-000000000000','dictionary-b-v1','matching-b-v1','strength-en-de-b-v1','constraints-en-de-b-v1',
+ '{"summary":{"REQUIRED":{"COVERED":1}},"items":[],"additionalRequirementsUnknown":false,"status":"COMPLETE"}');
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001}')->>'state';
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001}') ? 'summary';
+SELECT has_table_privilege(current_user,'skill_public_requirements','SELECT');
+RESET ROLE;
+SELECT policy_version||'/'||strength_version||'/'||constraint_version FROM skills_config;
+SELECT document->>'extractionVersion' FROM skill_public_requirements WHERE source_id=88001;
+SELECT policy_version FROM skill_comparisons WHERE source_id=88001;
+ROLLBACK;
+""")
+        self.assertEqual(['STALE', 'f', 'f',
+                          'matching-b-v3/strength-en-de-b-v2/constraints-en-de-b-v2',
+                          'dictionary-scanner-b-v1', 'matching-b-v1'], rows)
+
+    def comparison_fixture(self):
+        return self.skills_fixture()+self.comparison_rows()
+
+    def comparison_rows(self):
+        value=json.loads((ROOT/'infra/page/tests/fixtures/comparison.json').read_text())
+        value.pop('state');value.pop('sourceId');value.pop('inventoryRevision');value.pop('dictionaryVersion');value.pop('nextOffset');value['status']=value.pop('sourceStatus')
+        return """
+INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version,document,derived_dictionary,derived_strength,derived_constraints)
+SELECT id,content_digest,'Required skills: Java',repeat('f',64),'READY','dictionary-scanner-b-v2/rendered-text-b-v2','{"extractionVersion":"dictionary-scanner-b-v2"}','dictionary-b-v1','strength-en-de-b-v2','constraints-en-de-b-v2'
+FROM source_items WHERE id IN(88001,88002);
+INSERT INTO skill_comparisons(namespace,profile_id,source_id,inventory_revision,dictionary_version,policy_version,strength_version,constraint_version,result)
+SELECT 'c1-owner',p,id,'00000000-0000-0000-0000-000000000000','dictionary-b-v1','matching-b-v3','strength-en-de-b-v2','constraints-en-de-b-v2',__COMPARISON__::jsonb
+FROM source_items CROSS JOIN(VALUES('alex-de'),('alex-at')) profiles(p) WHERE id IN(88001,88002);
+""".replace('__COMPARISON__',"'"+json.dumps(value).replace("'","''")+"'")
+
+    def test_skills_comparison_shared_projection_and_runtime_access(self):
+        query=page.COMPARISONS_SQL
+        bindings=dict(issuer='https://cognito-idp.us-east-1.amazonaws.com/synthetic',subject='c1-owner',profile='alex-de',action='card_summary',items=json.dumps([dict(vacancy=88001,source=88001)]),legacy_owner='')
+        for key in sorted(bindings,key=len,reverse=True):query=query.replace(':'+key,"'"+bindings[key].replace("'","''")+"'")
+        batch=self.sql(self.comparison_fixture()+"SET LOCAL ROLE job_agent_page_reader;"+query+";ROLLBACK;")
+        self.assertEqual('CURRENT',json.loads(batch[0])['88001']['state'])
+        self.assertNotIn('items',json.loads(batch[0])['88001'])
+        rows=self.sql(self.comparison_fixture()+"""
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88001,"sourceId":88001}')::text;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001,"sourceId":88001,"limit":2}')::text;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-at','card_summary','{"vacancyId":88001}')::text;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001,"sourceId":1}')->>'state';
+SELECT has_function_privilege(current_user,'skills_comparison_view(text,text,bigint,boolean,integer,integer,integer)','EXECUTE');
+ROLLBACK;
+""")
+        compact,detail,at=map(json.loads,rows[:3]);self.assertEqual('CURRENT',compact['state']);self.assertNotIn('items',compact)
+        self.assertEqual(compact['summary'],detail['summary']);self.assertEqual(compact['summary'],at['summary'])
+        self.assertEqual(2,len(detail['items']));self.assertEqual(2,detail['nextOffset']);self.assertTrue(detail['detailsTruncated'])
+        self.assertEqual(['CONTEXT_CHANGED','f'],rows[3:])
+
+    def test_skills_comparison_freshness_revocation_and_account_isolation(self):
+        rows=self.sql(self.comparison_fixture()+"""
+DO $$DECLARE a uuid;BEGIN
+ INSERT INTO agent_accounts(role,feedback_namespace) VALUES('TESTER','another-owner') RETURNING id INTO a;
+ INSERT INTO account_external_identities(account_id,provider,issuer,subject) VALUES(a,'COGNITO','https://cognito-idp.us-east-1.amazonaws.com/synthetic','another-owner');
+ INSERT INTO account_profile_grants(account_id,profile_id,can_browse,can_decide,expires_at) VALUES(a,'alex-de',true,true,now()+interval '1 hour');
+END $$;
+INSERT INTO skill_inventory_heads(namespace,revision) VALUES('c1-owner',gen_random_uuid());
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88001}')->>'state';
+RESET ROLE;
+DELETE FROM skill_inventory_heads;
+UPDATE skill_comparisons SET policy_version='old';
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001}')->>'state';
+RESET ROLE;
+UPDATE skill_comparisons SET policy_version='matching-b-v3';
+UPDATE skill_public_requirements SET derived_strength='old';
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001}')->>'state';
+DO $$BEGIN BEGIN PERFORM public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','another-owner','alex-de','card_summary','{"vacancyId":88001}');RAISE EXCEPTION 'leak';
+EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_ACTOR_DENIED' THEN RAISE;END IF;END;END $$;
+RESET ROLE;
+UPDATE skill_public_requirements SET derived_strength='strength-en-de-b-v2';
+UPDATE source_items SET content_digest=repeat('b',64) WHERE id=88001;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001}')->>'state';
+RESET ROLE;
+UPDATE account_profile_grants SET can_browse=false,can_decide=false WHERE profile_id='alex-de';
+SET LOCAL ROLE job_agent_page_reader;
+DO $$BEGIN BEGIN PERFORM public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88001}');RAISE EXCEPTION 'revoked leak';
+EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_ACTOR_DENIED' THEN RAISE;END IF;END;END $$;
+ROLLBACK;
+""")
+        self.assertEqual(['PENDING','PENDING','STALE','STALE'],rows)
+
+    def test_skills_comparison_dense_detail_and_telegram_screen(self):
+        rows=self.sql(self.comparison_fixture()+"""
+UPDATE skill_comparisons SET result=jsonb_set(result,'{items}',(SELECT jsonb_agg(jsonb_build_object('index',n,'parent',NULL,'name','Java','sourceExcerpt',repeat('😀Пример<&>',30),'constraints','[]'::jsonb,'displayOnly',false,'strength','REQUIRED','outcome','COVERED')) FROM generate_series(0,200)n));
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001,"limit":20}')::text;
+RESET ROLE;
+-- 1024 small flat nodes fit the existing persisted-cache byte bound; do not enlarge it for this test.
+UPDATE skill_comparisons SET result=jsonb_set(result,'{items}',(SELECT jsonb_agg(
+ CASE WHEN n%17=0 THEN jsonb_build_object('index',n,'parent',NULL,'operator','AND','childCount',least(16,1023-n),'strength','REQUIRED','outcome','COVERED','displayOnly',false)
+ ELSE jsonb_build_object('index',n,'parent',n-n%17,'name','Java','sourceExcerpt','Java','strength','REQUIRED','outcome','COVERED','displayOnly',false) END
+ ) FROM generate_series(0,1023)n));
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001,"offset":1020,"limit":20}')::text;
+RESET ROLE;
+DO $$BEGIN PERFORM public.telegram_browse_process((SELECT p FROM c1_request)||jsonb_build_object('update_id',90003,'kind','MENU'));END $$;
+UPDATE telegram_browse_navigation SET view='CARD',vacancy_id=88001,context_hash=(public.telegram_review_card('alex-de','c1-owner',9223372036854775807,NULL,88001,'NORMAL')->>'contextHash'),expanded=true;
+SELECT public.telegram_review_screen((SELECT id FROM agent_accounts WHERE feedback_namespace='c1-owner'),
+ public.telegram_review_card('alex-de','c1-owner',9223372036854775807,NULL,88001,'NORMAL'))::text;
+UPDATE account_profile_grants SET can_browse=false,can_decide=false WHERE profile_id='alex-de';
+SELECT public.telegram_review_screen((SELECT id FROM agent_accounts WHERE feedback_namespace='c1-owner'),
+ jsonb_build_object('reviewContext',jsonb_build_object('source',88001),'sourceFacts','{}'::jsonb,'comparison',jsonb_build_object('state','CURRENT','summary',jsonb_build_object('REQUIRED',jsonb_build_object('COVERED',999))))) #> '{card,comparison}' IS NULL;
+ROLLBACK;
+""")
+        detail,last,screen=map(json.loads,rows[:3]);self.assertEqual('t',rows[3]);self.assertEqual(4,len(last['items']));self.assertIsNone(last['nextOffset']);self.assertLessEqual(len(json.dumps(detail,ensure_ascii=False).encode()),26000)
+        self.assertIsNotNone(detail['nextOffset']);self.assertEqual('CARD',screen['view']);self.assertLessEqual(len(json.dumps(screen,ensure_ascii=False).encode()),32000)
+        self.assertEqual('CURRENT',screen['card']['comparison']['state'])
+        self.assertEqual(detail['summary'],screen['card']['comparison']['summary'])
+
+    def test_review_b03_all_scope_save_cas_retry_and_grants(self):
+        save=self.skills_api_statement(True,scope='ALL',request='11111111-1111-4111-8111-111111111111',expected='00000000-0000-0000-0000-000000000000',skill='78efb7c7-e1dd-4cfe-ae1f-a886914b2138',payload=self.skills_payload())
+        rows=self.sql(self.skills_fixture()+"SET LOCAL ROLE job_agent_feedback_writer;"+save+";"+save+";RESET ROLE;SELECT count(*) FROM skill_assessments;ROLLBACK;")
+        self.assertTrue(json.loads(rows[0])['saved']);self.assertTrue(json.loads(rows[1])['replayed']);self.assertEqual('1',rows[2])
+        for change in ("can_decide=false", "revoked_at=statement_timestamp()", "expires_at=statement_timestamp()-interval '1 second'"):
+            # Exact production write statement under the runtime role; a failed write rolls back its head/history.
+            script=self.skills_fixture()+"UPDATE account_profile_grants SET "+change+" WHERE profile_id='alex-at';SET LOCAL ROLE job_agent_feedback_writer;"
+            script+="DO $deny$BEGIN BEGIN PERFORM ("+save+");RAISE EXCEPTION 'unauthorized ALL save';EXCEPTION WHEN raise_exception THEN IF SQLERRM NOT IN('SKILLS_ACTOR_DENIED','SKILLS_SCOPE_DENIED') THEN RAISE;END IF;END;END $deny$;RESET ROLE;SELECT count(*) FROM skill_assessments;ROLLBACK;"
+            self.assertEqual(['0'],self.sql(script))
+        changed=save.replace('"GOOD"','"BASIC"')
+        rows=self.sql(self.skills_fixture()+"SET LOCAL ROLE job_agent_feedback_writer;"+save+";DO $conflict$BEGIN BEGIN PERFORM ("+changed+");RAISE EXCEPTION 'missing conflict';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_CONFLICT' THEN RAISE;END IF;END;END $conflict$;RESET ROLE;SELECT count(*) FROM skill_assessments;ROLLBACK;")
+        self.assertEqual('1',rows[-1])
+
+    def test_review_b04_queue_uncertain_is_not_queued_or_delivered(self):
+        rows=self.sql(self.digest_fixture()+"""
+UPDATE skills_config SET digest_enabled=true;
+SET LOCAL ROLE job_agent_app;
+SELECT pg_temp.digest_prepare();
+SELECT public.skills_digest_queued((SELECT(job->>'id')::uuid FROM digest_state),(SELECT(job->>'queue_claim')::uuid FROM digest_state),'UNCERTAIN') IS NULL;
+RESET ROLE;
+SELECT status,queue_outcome FROM skill_digest_deliveries;
+SELECT count(*) FROM skill_digest_notices WHERE state='SENT';
+SELECT indexdef LIKE '%UNIQUE%' FROM pg_indexes WHERE indexname='agent_accounts_one_owner';
+DO $one$BEGIN BEGIN INSERT INTO agent_accounts(role,feedback_namespace) VALUES('OWNER','second-owner');RAISE EXCEPTION 'second owner admitted';
+ EXCEPTION WHEN unique_violation THEN NULL;END;END $one$;
+SET LOCAL ROLE job_agent_telegram_worker;
+SELECT pg_temp.digest_step('process')->>'outcome';
+SELECT pg_temp.digest_step('claim')->>'outcome';
+SELECT pg_temp.digest_step('reconcile','{"step":"ARM"}')->>'outcome';
+SELECT pg_temp.digest_step('complete','{"result":"AMBIGUOUS","message":null}')->>'outcome';
+RESET ROLE;
+SELECT status,queue_outcome FROM skill_digest_deliveries;
+ROLLBACK;
+""")
+        self.assertEqual(['READY','f','QUEUE_UNCERTAIN|UNCERTAIN','0','t','READY','CLAIMED','ARMED','UNCERTAIN','UNCERTAIN|UNCERTAIN'],rows)
+
+    def test_stored_comparison_receipt_rejects_changed_source_and_evaluation_context(self):
+        grants=';'.join('GRANT EXECUTE ON FUNCTION '+f+' TO job_agent_telegram_worker' for f in telegram_worker_prep.FUNCTIONS)+';'
+        rows=self.sql(self.c2_fixture()+self.comparison_rows()+"""
+DO $$BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_telegram_worker') THEN CREATE ROLE job_agent_telegram_worker NOLOGIN NOINHERIT;END IF;END$$;
+GRANT USAGE ON SCHEMA public TO job_agent_telegram_worker;
+"""+grants+"""
+-- Actual process writes a pending receipt containing the pre-change private comparison.
+SELECT pg_temp.c2_click('DETAILS',false);
+CREATE TEMP TABLE saved_receipt AS SELECT r.screen,r.fingerprint,(r.screen#>>'{card,vacancyId}')::bigint vacancy,
+ (r.screen#>>'{card,reviewContext,source}')::bigint source,r.screen#>>'{card,contextHash}' context
+ FROM telegram_browse_receipts r WHERE r.update_id=(SELECT(p->>'update_id')::bigint FROM c2_state);
+SELECT screen#>>'{card,comparison,state}' FROM saved_receipt;
+SELECT screen#>>'{card,comparison,sourceId}'=source::text FROM saved_receipt;
+-- Simulate one later, genuinely changed source and its new evaluation/input; keep the old snapshot immutable.
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT 88003,'himalayas','stored-new','himalayas','stored-new','https://example.test/changed',statement_timestamp(),'{"locationRestrictions":["Germany","Austria"]}','himalayas-search-v1','v1',repeat('b',64),repeat('b',64);
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) SELECT vacancy,88003 FROM saved_receipt;
+UPDATE vacancies SET content_digest=repeat('b',64),title='Changed Java Engineer' WHERE id=(SELECT vacancy FROM saved_receipt);
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ SELECT vacancy,88003,repeat('b',64),'https://example.test/changed' FROM saved_receipt ON CONFLICT(vacancy_id) DO UPDATE SET source_item_id=excluded.source_item_id,input_fingerprint=excluded.input_fingerprint;
+INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy)
+ SELECT e.vacancy_id,88003,repeat('b',64),e.profile_id,e.profile_version,e.criteria_hash,e.policy_version,e.decision,e.preference_rank,e.role_classification,e.reasons,e.unknowns,e.evidence,'https://example.test/changed',e.country_eligibility,e.country_evidence_policy
+ FROM vacancy_evaluations e JOIN saved_receipt old ON old.vacancy=e.vacancy_id AND old.source=e.source_item_id;
+SELECT public.telegram_review_card('alex-de','c1-owner',9223372036854775807,NULL,vacancy,'ALL')->>'contextHash'<>context FROM saved_receipt;
+-- The old source comparison can still be valid for its immutable text/current inventory; it must not authorize the changed card.
+SELECT skills_comparison_view('c1-owner','alex-de',source)->>'state' FROM saved_receipt;
+GRANT SELECT ON c2_state TO job_agent_telegram_worker;
+SET LOCAL ROLE job_agent_telegram_worker;
+CREATE TEMP TABLE rejected_claim AS SELECT public.telegram_browse_claim((SELECT p FROM c2_state)) result;
+SELECT result->>'outcome',result?'screen' FROM rejected_claim;
+RESET ROLE;
+SELECT r.state,r.screen=old.screen,r.fingerprint=old.fingerprint FROM telegram_browse_receipts r CROSS JOIN saved_receipt old WHERE r.update_id=(SELECT(p->>'update_id')::bigint FROM c2_state);
+SELECT count(*) FROM review_feedback;
+ROLLBACK;
+""")
+        self.assertEqual(['OK','CURRENT','t','t','CURRENT','STALE|f','FAILED_PERMANENT|t|t','0'],rows)
+
+    def test_review_b05_two_sources_website_and_telegram_identity(self):
+        query=self.website_query('CURRENT',owner='c1-owner',legacy='')
+        website="SELECT comparison_source FROM ("+query+") actual WHERE vacancy_id=88001;"
+        sql=self.comparison_fixture()+self.website_grants()+"""
+UPDATE vacancy_sources SET vacancy_id=88001 WHERE source_item_id=88002;
+
+UPDATE vacancy_evaluations SET source_item_id=88002 WHERE vacancy_id=88001;
+UPDATE source_items SET fetched_at=statement_timestamp()-interval '1 day' WHERE id=88002;
+SELECT count(*) FROM vacancy_evaluation_inputs WHERE vacancy_id=88001;
+SELECT list_mode FROM public.telegram_selection('alex-de','c1-owner',88001);
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ VALUES(88001,88002,repeat('a',64),'https://example.test/2') ON CONFLICT(vacancy_id) DO UPDATE SET source_item_id=excluded.source_item_id,input_fingerprint=excluded.input_fingerprint;
+SET LOCAL ROLE job_agent_page_reader;
+"""+website+"""
+SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88001,"sourceId":88002}')->>'sourceId';
+RESET ROLE;
+SELECT public.telegram_review_card('alex-de','c1-owner',9223372036854775807,NULL,88001,'NORMAL')#>>'{reviewContext,source}';
+UPDATE source_items SET content_digest=repeat('b',64) WHERE id=88002;
+
+UPDATE vacancy_evaluations SET source_item_id=88001 WHERE vacancy_id=88001;
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ VALUES(88001,88001,repeat('a',64),'https://example.test/1') ON CONFLICT(vacancy_id) DO UPDATE SET source_item_id=excluded.source_item_id,input_fingerprint=excluded.input_fingerprint;
+SET LOCAL ROLE job_agent_page_reader;
+"""+website+"""
+SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88001,"sourceId":88002}')->>'state';
+SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88001,"sourceId":88001}')->>'sourceId';
+RESET ROLE;
+SELECT public.telegram_review_card('alex-de','c1-owner',9223372036854775807,NULL,88001,'NORMAL')#>>'{reviewContext,source}';
+ROLLBACK;
+"""
+        self.assertEqual(['0','ASSESSMENT','88002','88002','88002','88001','CONTEXT_CHANGED','88001','88001'],self.sql(sql))
+
+    def digest_fixture(self):
+        grants=';'.join('GRANT EXECUTE ON FUNCTION '+f+' TO job_agent_telegram_worker' for f in telegram_worker_prep.FUNCTIONS)+';'
+        return self.comparison_fixture()+"""
+DO $$BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_telegram_worker') THEN CREATE ROLE job_agent_telegram_worker NOLOGIN NOINHERIT;END IF;END $$;
+GRANT USAGE ON SCHEMA public TO job_agent_telegram_worker;
+"""+grants+"""
+INSERT INTO skill_public_facts(source_id,skill_id,dictionary_version,strength_version,constraint_version,strength,role,evidence)
+SELECT id,'78efb7c7-e1dd-4cfe-ae1f-a886914b2138','dictionary-b-v1','strength-en-de-b-v2','constraints-en-de-b-v2','REQUIRED','REQUIREMENT','{}'
+FROM source_items WHERE id IN(88001,88002);
+INSERT INTO review_feedback(request_id,vacancy_id,evaluation_id,profile_id,profile_version,vacancy_revision,owner_decision,
+ owner_subject,source_item_id,context_version,context_hash,review_context)
+SELECT gen_random_uuid(),v.id,(card->'reviewContext'->>'evaluation')::bigint,p.profile_id,
+ card->'reviewContext'->>'profileVersion',card->'reviewContext'->>'revision','INTERESTED','c1-owner',
+ (card->'reviewContext'->>'source')::bigint,'review-v1',card->>'contextHash',card->'reviewContext'
+FROM vacancies v CROSS JOIN evaluation_profiles p
+CROSS JOIN LATERAL(SELECT public.telegram_review_card(p.profile_id,'c1-owner',9223372036854775807,NULL,v.id,'NORMAL') card) c
+WHERE v.id IN(88001,88002) AND p.profile_version='selection-v1';
+CREATE TEMP TABLE digest_state(job jsonb,p jsonb,c jsonb);
+INSERT INTO digest_state VALUES(NULL,NULL,NULL);
+GRANT SELECT,UPDATE ON digest_state TO job_agent_app,job_agent_telegram_worker;
+CREATE FUNCTION pg_temp.digest_prepare() RETURNS text LANGUAGE plpgsql AS $$DECLARE j jsonb;BEGIN
+ j:=public.skills_digest_next();UPDATE digest_state SET job=j;
+ IF j->>'outcome'='READY' THEN UPDATE digest_state SET p=(j->>'body')::jsonb||jsonb_build_object('bot_id','123'),c=NULL; END IF;
+ RETURN j->>'outcome';END $$;
+CREATE FUNCTION pg_temp.digest_step(op text,extra jsonb DEFAULT '{}') RETURNS jsonb LANGUAGE plpgsql AS $$DECLARE q jsonb;r jsonb;BEGIN
+ SELECT p||extra INTO q FROM digest_state;
+ IF op IN('reconcile','complete') THEN q:=q||jsonb_build_object('claim',(SELECT c->>'claim' FROM digest_state));END IF;
+ EXECUTE format('SELECT public.telegram_browse_%I($1)',op) INTO r USING q;
+ IF op='claim' AND r->>'outcome'='CLAIMED' THEN UPDATE digest_state SET c=r;END IF;
+ RETURN r;END $$;
+"""
+
+    def test_skills_digest_eligibility_novelty_disabled(self):
+        rows=self.sql(self.digest_fixture()+"""
+SET LOCAL ROLE job_agent_app;
+SELECT pg_temp.digest_prepare();
+RESET ROLE;
+SELECT count(*) FROM skill_digest_deliveries;
+SELECT count(*),max(observations),max(jsonb_array_length(profiles)) FROM skills_digest_candidates('c1-owner');
+UPDATE skill_public_facts SET role='MENTION' WHERE source_id=88001;
+SELECT count(*) FROM skills_digest_candidates('c1-owner');
+UPDATE skill_public_facts SET role='REQUIREMENT';
+UPDATE skill_comparisons SET policy_version='old';
+SELECT count(*) FROM skills_digest_candidates('c1-owner');
+UPDATE skills_config SET digest_enabled=true;
+SELECT count(*) FROM skills_digest_candidates('another-owner');
+UPDATE skill_public_facts SET role='MENTION';
+UPDATE skill_comparisons SET policy_version='matching-b-v3';
+SET LOCAL ROLE job_agent_app;
+SELECT pg_temp.digest_prepare();
+SELECT has_any_column_privilege(current_user,'skill_digest_deliveries','SELECT'),has_any_column_privilege(current_user,'skill_digest_deliveries','INSERT');
+RESET ROLE;
+UPDATE skill_public_facts SET role='REQUIREMENT';
+UPDATE skill_comparisons SET policy_version='old';
+SET LOCAL ROLE job_agent_app;
+SELECT pg_temp.digest_prepare();
+RESET ROLE;
+UPDATE skill_comparisons SET policy_version='matching-b-v3';
+SET LOCAL ROLE job_agent_app;
+SELECT pg_temp.digest_prepare();
+RESET ROLE;
+SELECT cardinality(skills),jsonb_array_length(payload->'items') FROM skill_digest_deliveries;
+SELECT count(*) FROM skill_digest_notices WHERE state='SENT';
+-- Recover a lost queue acknowledgement after the operational lease, retaining job/generation.
+CREATE TEMP TABLE lost_queue AS SELECT job old FROM digest_state;
+UPDATE skill_digest_deliveries SET queue_until=statement_timestamp()-interval '1 second';
+SET LOCAL ROLE job_agent_app;
+SELECT pg_temp.digest_prepare();
+RESET ROLE;
+SELECT job->>'id'=old->>'id',job->>'generation'=old->>'generation',job->>'queue_claim'<>old->>'queue_claim' FROM digest_state,lost_queue;
+SELECT outcome FROM skill_digest_queue_attempts WHERE claim=((SELECT old FROM lost_queue)->>'queue_claim')::uuid;
+-- A queued wake-up is never a Telegram delivery.
+SET LOCAL ROLE job_agent_app;
+SELECT public.skills_digest_queued((SELECT(job->>'id')::uuid FROM digest_state),(SELECT(job->>'queue_claim')::uuid FROM digest_state),'CONFIRMED') IS NULL;
+RESET ROLE;
+SELECT status FROM skill_digest_deliveries;
+CREATE TEMP TABLE original_notice AS SELECT epoch FROM skill_digest_notices;
+SELECT skills_inventory_write('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de',gen_random_uuid(),'00000000-0000-0000-0000-000000000000','78efb7c7-e1dd-4cfe-ae1f-a886914b2138',
+ '{"level":"GOOD","years":null,"version":null,"languageLevel":null,"qualificationConfirmed":null,"evidence":"Synthetic owner assessment","from":[],"dictionaryVersion":"dictionary-b-v1"}')->>'saved';
+UPDATE skill_comparisons SET inventory_revision=(SELECT revision FROM skill_inventory_heads WHERE namespace='c1-owner');
+SELECT count(*) FROM skills_digest_candidates('c1-owner');
+SELECT skills_inventory_write('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de',gen_random_uuid(),(SELECT revision FROM skill_inventory_heads WHERE namespace='c1-owner'),'78efb7c7-e1dd-4cfe-ae1f-a886914b2138',
+ '{"level":"NOT_ASSESSED","years":null,"version":null,"languageLevel":null,"qualificationConfirmed":null,"evidence":"","from":[],"dictionaryVersion":"dictionary-b-v1"}')->>'saved';
+UPDATE skill_comparisons SET inventory_revision=(SELECT revision FROM skill_inventory_heads WHERE namespace='c1-owner');
+SELECT count(*),bool_and(epoch>(SELECT epoch FROM original_notice)) FROM skills_digest_candidates('c1-owner');
+ROLLBACK;
+""")
+        self.assertEqual(['DISABLED','0','1|2|2','0','0','0','EMPTY','f|f','NOT_READY','READY','1|1','0','READY','t|t|t','UNCERTAIN','f','QUEUED','true','0','true','1|t'],rows)
+
+    def test_skills_digest_claim_uncertain_audit_and_exact_completion(self):
+        rows=self.sql(self.digest_fixture()+"""
+UPDATE skills_config SET digest_enabled=true;
+CREATE TEMP TABLE nav_before AS SELECT to_jsonb(n) j FROM telegram_browse_navigation n;
+SET LOCAL ROLE job_agent_app;
+SELECT pg_temp.digest_prepare();
+RESET ROLE;
+SET LOCAL ROLE job_agent_telegram_worker;
+SELECT pg_temp.digest_step('process')->>'outcome';
+SELECT pg_temp.digest_step('claim')->>'outcome';
+SELECT pg_temp.digest_step('claim')->>'outcome';
+SELECT pg_temp.digest_step('reconcile','{"step":"ARM"}')->>'outcome';
+SELECT pg_temp.digest_step('reconcile','{"step":"ARM"}')->>'outcome';
+SELECT pg_temp.digest_step('complete','{"result":"AMBIGUOUS","message":null}')->>'outcome';
+SELECT pg_temp.digest_step('process')->>'outcome';
+SELECT pg_temp.digest_step('complete','{"result":"AMBIGUOUS","message":null}')->>'outcome';
+SELECT has_table_privilege(current_user,'skill_digest_deliveries','SELECT');
+SELECT has_function_privilege(current_user,'skills_digest_resolve(uuid,uuid,uuid,text,text,bigint)','EXECUTE');
+RESET ROLE;
+SELECT count(*) FROM skill_digest_notices WHERE state='HELD';
+CREATE TEMP TABLE old_request AS SELECT p||jsonb_build_object('claim',c->>'claim','result','DELIVERED','message',900) p,c->>'claim' claim,job->>'id' id FROM digest_state;
+DO $$DECLARE args record;r jsonb;BEGIN
+ SELECT * INTO args FROM old_request;
+ r:=public.skills_digest_resolve('11111111-1111-4111-8111-111111111111',args.id::uuid,args.claim::uuid,'CONFIRMED_NOT_SENT','synthetic authoritative non-send evidence');
+ IF r IS DISTINCT FROM public.skills_digest_resolve('11111111-1111-4111-8111-111111111111',args.id::uuid,args.claim::uuid,'CONFIRMED_NOT_SENT','synthetic authoritative non-send evidence') THEN RAISE EXCEPTION 'resolution replay'; END IF;
+ BEGIN PERFORM public.skills_digest_resolve('11111111-1111-4111-8111-111111111111',args.id::uuid,args.claim::uuid,'CONFIRMED_NOT_SENT','changed evidence');RAISE EXCEPTION 'missing conflict';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_DIGEST_RESOLUTION_CONFLICT' THEN RAISE;END IF;END;
+END $$;
+SELECT count(*) FROM skill_digest_resolutions;
+SELECT public.telegram_browse_complete((SELECT p FROM old_request))->>'outcome';
+SET LOCAL ROLE job_agent_app;
+SELECT pg_temp.digest_prepare();
+RESET ROLE;
+SET LOCAL ROLE job_agent_telegram_worker;
+SELECT pg_temp.digest_step('claim')->>'outcome';
+SELECT pg_temp.digest_step('reconcile','{"step":"ARM"}')->>'outcome';
+SELECT pg_temp.digest_step('complete','{"result":"DELIVERED","message":901}')->>'outcome';
+SELECT pg_temp.digest_step('complete','{"result":"DELIVERED","message":901}')->>'outcome';
+SELECT pg_temp.digest_step('complete','{"result":"DELIVERED","message":902}')->>'outcome';
+RESET ROLE;
+SELECT count(*) FROM skill_digest_notices WHERE state='SENT';
+SELECT count(*) FROM skill_digest_send_days;
+SELECT public.skills_digest_next()->>'outcome';
+-- Simulate only the passage to a later local day, retaining the completed notice.
+UPDATE skill_digest_deliveries SET berlin_day=berlin_day-1;
+UPDATE skill_digest_send_days SET berlin_day=berlin_day-1;
+SELECT public.skills_digest_next()->>'outcome';
+SELECT coalesce((SELECT jsonb_agg(to_jsonb(n)) FROM telegram_browse_navigation n),'[]')=
+ coalesce((SELECT jsonb_agg(j) FROM nav_before),'[]');
+ROLLBACK;
+""")
+        self.assertEqual(['READY','READY','CLAIMED','BUSY','ARMED','BUSY','UNCERTAIN','UNCERTAIN','UNCERTAIN','f','f','1','1','STALE','READY','CLAIMED','ARMED','SENT','SENT','CONFLICT','1','1','DAILY_LIMIT','EMPTY','t'],rows)
+
+    def test_skills_digest_expiry_revocation_and_runtime_fencing(self):
+        rows=self.sql(self.digest_fixture()+"""
+UPDATE skills_config SET digest_enabled=true;
+SELECT pg_temp.digest_prepare();
+SELECT pg_temp.digest_step('claim')->>'outcome';
+UPDATE account_profile_grants SET can_browse=false,can_decide=false WHERE profile_id='alex-de';
+SELECT pg_temp.digest_step('reconcile','{"step":"ARM"}')->>'outcome';
+SELECT count(*) FROM skill_digest_send_days;
+SELECT count(*) FROM skill_digest_notices WHERE state='RELEASED';
+TRUNCATE skill_digest_deliveries CASCADE;
+UPDATE account_profile_grants SET can_browse=true,can_decide=true;
+SELECT pg_temp.digest_prepare();
+SELECT pg_temp.digest_step('claim')->>'outcome';
+CREATE TEMP TABLE prior_claim AS SELECT c->>'claim' old FROM digest_state;
+UPDATE skill_digest_deliveries SET claim_until=statement_timestamp()-interval '1 second';
+SELECT pg_temp.digest_step('process')->>'outcome';
+SELECT pg_temp.digest_step('claim')->>'outcome';
+SELECT(c->>'claim')<>(SELECT old FROM prior_claim) FROM digest_state;
+SELECT public.telegram_browse_reconcile((SELECT p||jsonb_build_object('claim',(SELECT old FROM prior_claim),'step','ARM') FROM digest_state))->>'outcome';
+SELECT pg_temp.digest_step('reconcile','{"step":"ARM"}')->>'outcome';
+UPDATE skill_digest_deliveries SET claim_until=statement_timestamp()-interval '1 second';
+SELECT pg_temp.digest_step('process')->>'outcome';
+SELECT pg_temp.digest_step('claim')->>'outcome';
+SELECT count(*) FROM skill_digest_notices WHERE state='HELD';
+SELECT count(*) FROM skill_digest_notices WHERE state='SENT';
+SET LOCAL ROLE job_agent_telegram_worker;
+SELECT has_function_privilege(current_user,'skills_digest_next()','EXECUTE');
+RESET ROLE;
+SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
+ AND has_function_privilege('job_agent_telegram_worker',p.oid,'EXECUTE');
+SELECT public.skills_digest_resolve(gen_random_uuid(),(SELECT (job->>'id')::uuid FROM digest_state),
+ (SELECT (c->>'claim')::uuid FROM digest_state),'CONFIRMED_DELIVERED','synthetic authoritative delivered evidence',903)->>'resolved';
+SELECT status||':'||delivered_message_id FROM skill_digest_deliveries;
+SELECT count(*) FROM skill_digest_notices WHERE state='SENT';
+UPDATE account_profile_grants SET expires_at=statement_timestamp()-interval '1 second';
+SELECT count(*) FROM skills_digest_candidates('c1-owner');
+SELECT skills_digest_fresh((SELECT (job->>'id')::uuid FROM digest_state));
+UPDATE account_profile_grants SET expires_at=NULL;
+UPDATE account_external_identities SET state='REVOKED',revoked_at=statement_timestamp() WHERE provider='TELEGRAM';
+SELECT skills_digest_fresh((SELECT (job->>'id')::uuid FROM digest_state));
+-- Confirmed non-execution may recover; permanent rejection releases the notice without claiming delivery.
+UPDATE account_external_identities SET state='ACTIVE',revoked_at=NULL WHERE provider='TELEGRAM';
+TRUNCATE skill_digest_deliveries CASCADE;
+SELECT pg_temp.digest_prepare();
+SET LOCAL ROLE job_agent_telegram_worker;
+SELECT pg_temp.digest_step('claim')->>'outcome';
+SELECT pg_temp.digest_step('reconcile','{"step":"ARM"}')->>'outcome';
+SELECT pg_temp.digest_step('complete','{"result":"PROVEN_NOT_DELIVERED","message":null}')->>'outcome';
+RESET ROLE;
+SELECT count(*) FROM skill_digest_send_days;
+SET LOCAL ROLE job_agent_telegram_worker;
+SELECT pg_temp.digest_step('process')->>'outcome';
+SELECT pg_temp.digest_step('claim')->>'outcome';
+SELECT pg_temp.digest_step('reconcile','{"step":"ARM"}')->>'outcome';
+SELECT pg_temp.digest_step('complete','{"result":"PERMANENT","message":null}')->>'outcome';
+RESET ROLE;
+SELECT count(*) FROM skill_digest_notices WHERE state='SENT';
+SELECT count(*) FROM skill_digest_notices WHERE state='RELEASED';
+ROLLBACK;
+""")
+        self.assertEqual(['READY','CLAIMED','STALE','0','1','READY','CLAIMED','READY','CLAIMED','t','BUSY','ARMED','UNCERTAIN','UNCERTAIN','1','0','f','8','true','SENT:903','1','0','f','f','READY','CLAIMED','ARMED','PENDING','0','READY','CLAIMED','ARMED','FAILED','0','1'],rows)
+
+    def test_skills_digest_concurrent_preparation_and_claim(self):
+        before_roles=set(self.sql("SELECT rolname FROM pg_roles WHERE rolname IN('job_agent_app','job_agent_page_reader','job_agent_feedback_writer','job_agent_telegram_worker')"))
+        database='digest_race_'+uuid.uuid4().hex[:12]
+        def execute(statement):
+            return subprocess.run(['docker','exec','-i',self.container,'psql','-X','-q','-At','-v','ON_ERROR_STOP=1','-U','postgres','-d',database],input=statement,text=True,capture_output=True)
+        self.sql('CREATE DATABASE '+database)
+        try:
+            migrations=sorted((ROOT/'src/main/resources/db/migration').glob('V*.sql'),key=lambda p:int(p.name.split('__')[0][1:]))
+            setup=execute('\n'.join(p.read_text() for p in migrations));self.assertEqual(0,setup.returncode,setup.stderr[:1000])
+            seeded=execute(self.digest_fixture()+"UPDATE skills_config SET digest_enabled=true;COMMIT;");self.assertEqual(0,seeded.returncode,seeded.stderr[:1000])
+            def race(statement):
+                results=[None,None];barrier=threading.Barrier(2)
+                def run(index):barrier.wait();results[index]=execute(statement)
+                threads=[threading.Thread(target=run,args=(i,)) for i in range(2)]
+                for t in threads:t.start()
+                for t in threads:t.join(timeout=30)
+                self.assertTrue(all(r is not None for r in results));self.assertTrue(all(r.returncode==0 for r in results),[r.stderr for r in results]);return [json.loads(r.stdout.strip()) for r in results]
+            prepared=race('SET ROLE job_agent_app;SELECT public.skills_digest_next()::text;')
+            self.assertEqual(['BUSY','READY'],sorted(x['outcome'] for x in prepared))
+            chosen=next(x for x in prepared if x['outcome']=='READY');payload=json.loads(chosen['body']);payload['bot_id']='123'
+            claims=race("SET ROLE job_agent_telegram_worker;SELECT public.telegram_browse_claim('"+json.dumps(payload)+"'::jsonb)::text;")
+            self.assertEqual(['BUSY','CLAIMED'],sorted(x['outcome'] for x in claims));self.assertEqual('1',execute('SELECT count(*) FROM skill_digest_deliveries;').stdout.strip())
+        finally:
+            self.sql('DROP DATABASE '+database+' WITH(FORCE)')
+            for role in sorted({'job_agent_app','job_agent_page_reader','job_agent_feedback_writer','job_agent_telegram_worker'}-before_roles):
+                self.sql('DROP ROLE '+role)
 
     def c1_fixture(self, isolate_vacancies=False):
         # Every mutation, including role/ACL changes in these tests, rolls back
@@ -3024,6 +3769,121 @@ ROLLBACK;
         self.assertEqual("NOT_FOUND", rows[2])
         self.assertEqual("0", rows[3])
 
+    def check_skills_execution_boundaries(self, sql):
+        from infra.page import skills_permissions as skills
+        from infra.release.acl import contracts, query
+        migration = (ROOT / "src/main/resources/db/migration/V55__skills_execution_boundaries.sql").read_text()
+        signatures = ",".join("('%s')" % signature for signature, _ in skills.EXECUTION_CONTRACT)
+        roles = ("job_agent_app", "job_agent_page_reader", "job_agent_feedback_writer",
+                 "job_agent_telegram_worker")
+        setup = "BEGIN;"
+        for role in roles:
+            setup += ("DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='%s') "
+                      "THEN CREATE ROLE %s NOLOGIN; END IF; END $$;" % (role, role))
+        setup += """
+CREATE ROLE skills_acl_parent NOLOGIN;
+ALTER ROLE job_agent_page_reader INHERIT;
+GRANT skills_acl_parent TO job_agent_page_reader;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO skills_acl_parent;
+CREATE FUNCTION public.skills_acl_unrelated_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1';
+"""
+        # Simulate both named/default and PUBLIC grants without touching production roles.
+        setup += """DO $seed$ DECLARE item record; BEGIN
+ FOR item IN SELECT * FROM (VALUES """ + signatures + """) signatures(signature) LOOP
+  EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO PUBLIC,skills_acl_parent,job_agent_app,job_agent_page_reader,job_agent_feedback_writer',item.signature);
+ END LOOP; END $seed$;"""
+        for signature in telegram_worker_prep.FUNCTIONS:
+            setup += f"GRANT EXECUTE ON FUNCTION {signature} TO job_agent_telegram_worker;"
+        # Intended callers retain EXECUTE, never authority to delegate it.
+        for signature, caller in skills.EXECUTION_CONTRACT:
+            if caller:
+                setup += f"GRANT EXECUTE ON FUNCTION {signature} TO {caller} WITH GRANT OPTION;"
+        setup += "SELECT has_function_privilege('job_agent_page_reader','public.telegram_browse_process(jsonb)','EXECUTE');"
+        # N-04: V55 itself must preserve callers, before any operator/release repair.
+        required_callers = (
+            ("job_agent_app", "public.skills_refresh_scopes()"),
+            ("job_agent_app", "public.skills_digest_next()"),
+            ("job_agent_app", "public.skills_digest_queued(uuid,uuid,text)"),
+            ("job_agent_page_reader", "public.skills_read(text,text,text,text,jsonb,text)"),
+            ("job_agent_feedback_writer", "public.skills_inventory_write(text,text,text,uuid,uuid,uuid,jsonb)"),
+        )
+        caller_check = "SELECT " + ",".join(
+            f"has_function_privilege('{role}','{signature}','EXECUTE')"
+            for role, signature in required_callers) + ";"
+        statements = setup + migration + caller_check + skills.execution_boundary_sql() + ";"
+        for role in roles[:3]:
+            statements += f"SET LOCAL ROLE {role};"
+            for operation in ("process", "reconcile", "claim", "complete"):
+                statements += f"""DO $$ BEGIN
+ BEGIN PERFORM public.telegram_browse_{operation}('{{}}');
+  RAISE EXCEPTION 'UNEXPECTED_WRAPPER_ACCESS';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ END $$;"""
+            statements += "RESET ROLE;"
+        statements += "SET LOCAL ROLE job_agent_telegram_worker;"
+        for operation in ("process", "reconcile", "claim", "complete"):
+            # Invalid synthetic envelopes are rejected by the real authorized entry points.
+            statements += f"SELECT public.telegram_browse_{operation}('{{}}')->>'outcome';"
+        statements += "RESET ROLE;"
+        # Execute the actual release grant list and its post-install boundary query.
+        entries = contracts()
+        for entry in entries:
+            statements += entry['grant'] + ";"
+        statements += query(entries) + ";"
+        statements += "SELECT " + ",".join(
+            f"has_function_privilege('job_agent_telegram_worker','{signature}','EXECUTE')"
+            for signature in telegram_worker_prep.FUNCTIONS) + ";"
+        statements += """
+SELECT has_function_privilege('skills_acl_parent','public.skills_acl_unrelated_probe()','EXECUTE'),
+ pg_has_role('job_agent_page_reader','skills_acl_parent','MEMBER'),
+ EXISTS(SELECT FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+  WHERE a.grantee='skills_acl_parent'::regrole AND a.privilege_type='EXECUTE');
+"""
+        statements += "GRANT EXECUTE ON FUNCTION public.telegram_browse_process(jsonb) TO skills_acl_parent;"
+        statements += query(entries) + ";"
+        statements += migration + skills.execution_boundary_sql() + ";ROLLBACK;"
+        rows = sql(statements)
+        self.assertEqual('t|t|t|t|t', rows.pop(1))
+        self.assertTrue(all(json.loads(rows.pop(6)).values()))
+        self.assertFalse(json.loads(rows.pop(-2))['skills_execution_boundary'])
+        self.assertEqual(['t', 't', 'INVALID', 'INVALID', 'INVALID', 'INVALID',
+                          '|'.join(['t'] * 8), 't|t|t', 't'], rows)
+
+    def test_skills_execution_boundaries_fresh_and_parent_grants(self):
+        self.check_skills_execution_boundaries(self.sql)
+
+    def test_skills_execution_boundaries_upgrade_and_fail_closed(self):
+        # The exact prior definitions come from V1–V54, not a copied approximation.
+        class PriorSchemaFixture(SqlIntegrationTest):
+            migration_ceiling = 54
+        PriorSchemaFixture.setUpClass()
+        self.addCleanup(PriorSchemaFixture.tearDownClass)
+        self.check_skills_execution_boundaries(PriorSchemaFixture.sql)
+        migration = (ROOT / "src/main/resources/db/migration/V55__skills_execution_boundaries.sql").read_text()
+        for mode, expected in (("membership", "V55_INHERITED_EXECUTE"),
+                               ("ownership", "V55_UNEXPECTED_RUNTIME_OWNER")):
+            with self.subTest(mode=mode):
+                setup = """BEGIN;
+CREATE ROLE job_agent_telegram_worker NOLOGIN;
+CREATE ROLE job_agent_page_reader NOLOGIN INHERIT;
+GRANT EXECUTE ON FUNCTION public.telegram_browse_process(jsonb) TO job_agent_telegram_worker;
+"""
+                if mode == "membership":
+                    setup += "GRANT job_agent_telegram_worker TO job_agent_page_reader;"
+                else:
+                    setup += "ALTER FUNCTION public.telegram_browse_process(jsonb) OWNER TO job_agent_page_reader;"
+                script = setup + """DO $test$ BEGIN
+ BEGIN
+ EXECUTE $apply$""" + migration + """$apply$;
+ RAISE EXCEPTION 'EXPECTED_MIGRATION_FAILURE';
+ EXCEPTION WHEN raise_exception THEN
+ IF SQLERRM NOT LIKE '""" + expected + """%' THEN RAISE; END IF;
+ END;
+ END $test$;
+SELECT has_function_privilege('job_agent_page_reader','public.telegram_browse_process(jsonb)','EXECUTE');
+ROLLBACK;"""
+                self.assertEqual(['t'], PriorSchemaFixture.sql(script))
+
     def test_telegram_inherited_defaults_are_revoked_at_migration(self):
         database = f"telegram_acl_{__import__('os').getpid()}"
         roles = ("job_agent_app", "job_agent_page_reader", "job_agent_feedback_writer")
@@ -3619,6 +4479,12 @@ ROLLBACK;
     def test_unified_list_uses_exact_input_identity_and_matching_source_status_counts(self):
         fixture = """
 BEGIN;
+SET LOCAL client_min_messages=warning;
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_page_reader') THEN
+  CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+ END IF;
+END $$;
 TRUNCATE vacancies, source_items, employers, evaluation_profiles RESTART IDENTITY CASCADE;
 INSERT INTO employers(id,source_namespace,external_id,name) OVERRIDING SYSTEM VALUE
 VALUES (701,'synthetic-fixture','owner','Synthetic Employer');
@@ -3660,7 +4526,9 @@ VALUES (701,701,repeat('b',64),'alex-de','v1',repeat('e',64),'rules-linkedin-loc
                 sql = sql.replace(":" + key, str(value) if isinstance(value, int) else "'" + value + "'")
             return "SET LOCAL ROLE job_agent_page_reader; " + sql + "; RESET ROLE;\n"
 
-        grants = ";\n".join(reader.GRANTS)
+        grants = ";\n".join((*reader.GRANTS,
+            "GRANT SELECT (" + ", ".join(feedback.READ_COLUMNS) +
+            ") ON public.review_feedback TO job_agent_page_reader"))
         statements = [query(), query(status="SHORTLIST"), query(source="LINKEDIN"),
                       query(source="HIMALAYAS"), query(limit=1), query(limit=1, offset=1),
                       query(profile="alex-at", source="LINKEDIN")]
@@ -3941,7 +4809,15 @@ INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash) VALUES
         self.assertEqual(['f|f|f'],self.sql("SET ROLE job_agent_page_reader; SELECT has_column_privilege(current_user,'source_items','raw_payload','SELECT'),has_column_privilege(current_user,'source_observation_facts','facts','SELECT'),has_table_privilege(current_user,'review_feedback','INSERT'); RESET ROLE;"))
 
     def test_current_profiles_sources_pagination_and_reader_permissions(self):
-        self.sql("""
+        # Ownership/grant installation requires a pristine cluster-wide role namespace.
+        class IsolatedReaderFixture(SqlIntegrationTest):
+            pass
+        IsolatedReaderFixture.setUpClass()
+        self.addCleanup(IsolatedReaderFixture.tearDownClass)
+        self.check_current_profiles_sources_pagination(IsolatedReaderFixture.sql)
+
+    def check_current_profiles_sources_pagination(self, sql):
+        sql("""
 INSERT INTO employers(source_namespace,external_id,name) VALUES
  ('greenhouse:demo','e1','Synthetic Employer'),('synthetic','e2','Fixture');
 INSERT INTO vacancies(employer_id,source_namespace,listing_id,title,location,content_digest)
@@ -3978,47 +4854,47 @@ UPDATE vacancy_evaluations SET country_eligibility = 'CONFIRMED'
  WHERE (vacancy_id = 1 AND profile_id = 'alex-de') OR (vacancy_id = 2 AND profile_id = 'alex-at');
 CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
 """)
-        before = json.loads(self.sql(reader.ROLE_STATE_SQL + ";")[0])
+        before = json.loads(sql(reader.ROLE_STATE_SQL + ";")[0])
         reader.validate_role(before)
         self.assertEqual([], before["selectedColumns"])
-        self.sql("CREATE ROLE job_agent_migrator LOGIN; GRANT USAGE ON SCHEMA public TO job_agent_migrator;")
+        sql("CREATE ROLE job_agent_migrator LOGIN; GRANT USAGE ON SCHEMA public TO job_agent_migrator;")
         for table in reader.TABLE_COLUMNS:
             kind = "VIEW" if table in ("linkedin_enrichment_owner_status", "vacancy_date_facts") else "TABLE"
-            self.sql(f"ALTER {kind} public.{table} OWNER TO job_agent_migrator;")
+            sql(f"ALTER {kind} public.{table} OWNER TO job_agent_migrator;")
         # Match V30 ownership: the narrow status view is owned by the migrator, not the reader.
         for table in ("linkedin_enrichment_budget_checkpoints", "linkedin_enrichment_budget_reservations",
                       "linkedin_enrichment_owner_notices", "source_observation_facts"):
-            self.sql(f"ALTER TABLE public.{table} OWNER TO job_agent_migrator;")
-        self.sql("ALTER TABLE public.review_feedback OWNER TO job_agent_migrator;")
+            sql(f"ALTER TABLE public.{table} OWNER TO job_agent_migrator;")
+        sql("ALTER TABLE public.review_feedback OWNER TO job_agent_migrator;")
         # Match V41 executed by the migrator, including the projection's private helper.
-        self.sql("ALTER FUNCTION public.source_fact_text(text,integer) OWNER TO job_agent_migrator;")
-        self.sql("ALTER TABLE public.telegram_intake_boundary OWNER TO job_agent_migrator; ALTER FUNCTION public.website_vacancy_cohort(bigint) OWNER TO job_agent_migrator; ALTER FUNCTION public.telegram_new_arrival(bigint) OWNER TO job_agent_migrator;")
-        self.sql("ALTER FUNCTION public.review_reason_set(text,jsonb) OWNER TO job_agent_migrator; ALTER FUNCTION public.review_reasons_valid(text,text,jsonb) OWNER TO job_agent_migrator;")
-        self.sql("ALTER FUNCTION public.source_facts_projection(jsonb,boolean) OWNER TO job_agent_migrator;")
+        sql("ALTER FUNCTION public.source_fact_text(text,integer) OWNER TO job_agent_migrator;")
+        sql("ALTER TABLE public.telegram_intake_boundary OWNER TO job_agent_migrator; ALTER FUNCTION public.website_vacancy_cohort(bigint) OWNER TO job_agent_migrator; ALTER FUNCTION public.telegram_new_arrival(bigint) OWNER TO job_agent_migrator;")
+        sql("ALTER FUNCTION public.review_reason_set(text,jsonb) OWNER TO job_agent_migrator; ALTER FUNCTION public.review_reasons_valid(text,text,jsonb) OWNER TO job_agent_migrator;")
+        sql("ALTER FUNCTION public.source_facts_projection(jsonb,boolean) OWNER TO job_agent_migrator;")
         for grant in reader.GRANTS[:2]:
-            self.sql(grant + ";")
+            sql(grant + ";")
         for grant in reader.GRANTS[2:]:
-            self.sql("SET ROLE job_agent_migrator; " + grant + ";")
-        after = json.loads(self.sql(reader.ROLE_STATE_SQL + ";")[0])
+            sql("SET ROLE job_agent_migrator; " + grant + ";")
+        after = json.loads(sql(reader.ROLE_STATE_SQL + ";")[0])
         reader.validate_role(after)
         self.assertEqual(reader.EXPECTED_COLUMNS, set(after["selectedColumns"]))
-        self.assertEqual(set(reader.TABLE_COLUMNS), set(json.loads(self.sql(reader.OWNER_SQL + ";")[0])))
-        self.sql("SET ROLE job_agent_migrator; GRANT SELECT "
+        self.assertEqual(set(reader.TABLE_COLUMNS), set(json.loads(sql(reader.OWNER_SQL + ";")[0])))
+        sql("SET ROLE job_agent_migrator; GRANT SELECT "
                  "(id, vacancy_id, profile_id, evaluation_id, owner_decision, owner_reason, recorded_at) "
                  "ON public.review_feedback TO job_agent_page_reader;")
-        self.sql("SET ROLE job_agent_migrator; GRANT SELECT "
+        sql("SET ROLE job_agent_migrator; GRANT SELECT "
                  "(owner_subject, context_version, context_hash, owner_reasons) "
                  "ON public.review_feedback TO job_agent_page_reader;")
-        self.sql(FIXTURE_INPUTS)
+        sql(FIXTURE_INPUTS)
         def query(profile, limit, offset):
             statement = (page.SQL.replace(":profile", f"'{profile}'").replace(":limit", str(limit))
                          .replace(":source", "'ALL'").replace(":status", "'SHORTLIST'"))
             statement = statement.replace(":offset", str(offset))
-            return [row for row in self.sql("SET ROLE job_agent_page_reader; " + statement + ";")
+            return [row for row in sql("SET ROLE job_agent_page_reader; " + statement + ";")
                     if row.split("|")[1]]
         def quality(profile):
             statement = page.QUALITY_SQL.replace(":profile", f"'{profile}'")
-            return self.sql("SET ROLE job_agent_page_reader; " + statement + ";")[0].split("|")
+            return sql("SET ROLE job_agent_page_reader; " + statement + ";")[0].split("|")
         de = query("alex-de", 20, 0)
         at = query("alex-at", 20, 0)
         self.assertEqual(1, len(de))
@@ -4035,7 +4911,7 @@ CREATE ROLE job_agent_page_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NORE
         self.assertEqual(["2", "1", "1"], quality("alex-at")[:3])
         self.assertEqual("", quality("alex-de")[12])  # No previous registered profile version.
         self.assertEqual({"greenhouse-board-v1": 2}, json.loads(initial_de[23]))
-        self.sql("""
+        sql("""
 INSERT INTO employers(source_namespace,external_id,name)
  VALUES ('linkedin-unverified-job','123456','Employer unknown');
 INSERT INTO vacancies(employer_id,source_namespace,listing_id,title,content_digest)
@@ -4055,13 +4931,13 @@ INSERT INTO gmail_alert_cards(message_id,linkedin_job_id,source_item_id,vacancy_
 """)
         linkedin = page.LINKEDIN_SQL.replace(":profile", "'alex-at'").replace(":limit", "20")
         linkedin = linkedin.replace(":offset", "0")
-        observed = self.sql("SET ROLE job_agent_page_reader; " + linkedin + ";")
+        observed = sql("SET ROLE job_agent_page_reader; " + linkedin + ";")
         self.assertEqual(1, len(observed))
         self.assertIn("Java Engineer", observed[0])
         self.assertIn("GERMANY", observed[0])
         self.assertIn("Berlin, Germany", observed[0])
         self.assertNotIn("123456", "".join(quality("alex-at")))  # Not a confirmed recommendation.
-        self.sql("""
+        sql("""
 INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,
  original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
  OVERRIDING SYSTEM VALUE VALUES (1001,'linkedin:gmail','message-2:123456','linkedin','123456',
@@ -4075,11 +4951,11 @@ INSERT INTO gmail_alert_cards(message_id,linkedin_job_id,source_item_id,vacancy_
  advertised_direction,direction_evidence)
  VALUES ('message-2','123456',1001,4,'UNCHANGED','REMOTE_EUROPE','Remote Europe');
 """)
-        latest = self.sql("SET ROLE job_agent_page_reader; " + linkedin + ";")
+        latest = sql("SET ROLE job_agent_page_reader; " + linkedin + ";")
         self.assertEqual(1, len(latest))
         self.assertIn("Java Engineer", latest[0])
         self.assertIn("REMOTE_EUROPE", latest[0])
-        self.sql("""
+        sql("""
 INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,
  original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
  OVERRIDING SYSTEM VALUE VALUES (1002,'linkedin:gmail','message-3:123456','linkedin','123456',
@@ -4092,86 +4968,86 @@ INSERT INTO gmail_alert_cards(message_id,linkedin_job_id,source_item_id,vacancy_
  advertised_direction,direction_evidence)
  VALUES ('message-3','123456',1002,4,'UNCHANGED','UNKNOWN',NULL);
 """)
-        out_of_order = self.sql("SET ROLE job_agent_page_reader; " + linkedin + ";")
+        out_of_order = sql("SET ROLE job_agent_page_reader; " + linkedin + ";")
         self.assertEqual(1, len(out_of_order))
         self.assertIn("REMOTE_EUROPE", out_of_order[0])
         self.assertIn("Remote Europe", out_of_order[0])
-        self.sql("""
+        sql("""
 UPDATE gmail_alert_cards SET advertised_title='Backend Developer', advertised_employer='Synthetic employer',
  advertised_location='Belgium (Hybrid)', parsed_direction='UNKNOWN' WHERE message_id='message-2';
 """)
-        repaired = self.sql("SET ROLE job_agent_page_reader; " + linkedin + ";")
+        repaired = sql("SET ROLE job_agent_page_reader; " + linkedin + ";")
         self.assertEqual(1, len(repaired))
         for value in ("Backend Developer", "Synthetic employer", "Belgium (Hybrid)", "UNKNOWN"):
             self.assertIn(value, repaired[0])
         self.assertNotIn("REMOTE_EUROPE", repaired[0])
-        self.sql("CREATE ROLE job_agent_feedback_writer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; "
+        sql("CREATE ROLE job_agent_feedback_writer LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; "
                  "GRANT CONNECT ON DATABASE job_agent TO job_agent_feedback_writer; "
                  "GRANT USAGE ON SCHEMA public TO job_agent_feedback_writer;")
         for table, columns in feedback.WRITER_SELECT.items():
             if table == "vacancy_evaluation_inputs":
                 continue  # Reproduce the existing production writer before its column-only upgrade.
-            self.sql("SET ROLE job_agent_migrator; GRANT SELECT (" + ", ".join(columns) +
+            sql("SET ROLE job_agent_migrator; GRANT SELECT (" + ", ".join(columns) +
                      f") ON public.{table} TO job_agent_feedback_writer;")
-        self.sql("SET ROLE job_agent_migrator; GRANT INSERT (" + ", ".join(feedback.WRITER_INSERT) +
+        sql("SET ROLE job_agent_migrator; GRANT INSERT (" + ", ".join(feedback.WRITER_INSERT) +
                  ") ON public.review_feedback TO job_agent_feedback_writer; "
                  "GRANT USAGE ON SEQUENCE public.review_feedback_id_seq TO job_agent_feedback_writer;")
-        self.sql("SET ROLE job_agent_migrator; " + feedback.REASON_FUNCTION_GRANT + ";")
-        before_writer_upgrade = json.loads(self.sql(feedback.WRITER_STATE_SQL + ";")[0])
+        sql("SET ROLE job_agent_migrator; " + feedback.REASON_FUNCTION_GRANT + ";")
+        before_writer_upgrade = json.loads(sql(feedback.WRITER_STATE_SQL + ";")[0])
         feedback.validate_writer(before_writer_upgrade, complete=False)
         with self.assertRaisesRegex(RuntimeError, "SELECT grants"):
             feedback.validate_writer(before_writer_upgrade)
-        self.sql("SET ROLE job_agent_migrator; " + feedback.FINGERPRINT_GRANT + ";")
-        feedback.validate_writer(json.loads(self.sql(feedback.WRITER_STATE_SQL + ";")[0]))
-        self.assertEqual(["t|t|t|t|f|f|f"], self.sql("SELECT " + ", ".join(
+        sql("SET ROLE job_agent_migrator; " + feedback.FINGERPRINT_GRANT + ";")
+        feedback.validate_writer(json.loads(sql(feedback.WRITER_STATE_SQL + ";")[0]))
+        self.assertEqual(["t|t|t|t|f|f|f"], sql("SELECT " + ", ".join(
             f"has_column_privilege('job_agent_feedback_writer','public.vacancy_evaluation_inputs','{column}','SELECT')"
             for column in (*feedback.FINGERPRINT_COLUMNS, "original_url", "application_url", "refreshed_at")) + ";"))
-        self.sql("SET ROLE job_agent_feedback_writer; SELECT vacancy_id, source_item_id, input_fingerprint, "
+        sql("SET ROLE job_agent_feedback_writer; SELECT vacancy_id, source_item_id, input_fingerprint, "
                  "expires_at FROM public.vacancy_evaluation_inputs WHERE false;")
 
         contexts = {}
         def submit(evaluation, vacancy, profile, decision, reason, request_id=None, version="v1"):
             identity = request_id or str(uuid.uuid4())
             if (evaluation, vacancy) not in contexts:
-                actual_profile = self.sql(f"SELECT profile_id FROM vacancy_evaluations WHERE id={evaluation};")[0]
+                actual_profile = sql(f"SELECT profile_id FROM vacancy_evaluations WHERE id={evaluation};")[0]
                 context_query = page.review_context_sql(str(vacancy)).replace(":profile", "'"+actual_profile+"'")
-                found = self.sql("SET ROLE job_agent_feedback_writer; SELECT context_hash,evaluation_id FROM ("+context_query+") ctx;")[0].split("|")
+                found = sql("SET ROLE job_agent_feedback_writer; SELECT context_hash,evaluation_id FROM ("+context_query+") ctx;")[0].split("|")
                 contexts[(evaluation,vacancy)] = found[0] if found[1] == str(evaluation) else "0"*64
             statement = page.INSERT_FEEDBACK_SQL
             for name, value in {"request": f"'{identity}'", "profile": f"'{profile}'", "vacancy": str(vacancy),
                                 "context_hash": "'"+contexts[(evaluation,vacancy)]+"'",
                                 "decision": f"'{decision}'", "reason": "NULL" if reason is None else f"'{reason}'"}.items():
                 statement = statement.replace(":" + name, value)
-            self.sql("SET ROLE job_agent_feedback_writer; " + statement + ";")
+            sql("SET ROLE job_agent_feedback_writer; " + statement + ";")
             return identity
 
         request = submit(1, 1, "alex-de", "INTERESTED", None)
         submit(1, 1, "alex-de", "INTERESTED", None, request)
-        self.assertEqual(["1"], self.sql("SELECT count(*) FROM review_feedback;"))
+        self.assertEqual(["1"], sql("SELECT count(*) FROM review_feedback;"))
         submit(1, 1, "alex-at", "INTERESTED", None)  # Forged profile/evaluation combination.
-        self.assertEqual(["1"], self.sql("SELECT count(*) FROM review_feedback;"))
+        self.assertEqual(["1"], sql("SELECT count(*) FROM review_feedback;"))
         submit(1, 1, "alex-de", "NOT_INTERESTED", "TECH_STACK")
         submit(3, 2, "alex-at", "NEED_MORE_INFO", "SALARY_UNKNOWN")
-        self.assertEqual(["3"], self.sql("SELECT count(*) FROM review_feedback;"))
+        self.assertEqual(["3"], sql("SELECT count(*) FROM review_feedback;"))
         with self.assertRaisesRegex(AssertionError, "review_feedback_reason"):
-            self.sql("SET ROLE job_agent_feedback_writer; INSERT INTO review_feedback "
+            sql("SET ROLE job_agent_feedback_writer; INSERT INTO review_feedback "
                      "(request_id,vacancy_id,evaluation_id,profile_id,profile_version,"
                      "vacancy_revision,owner_decision,owner_reason) VALUES "
                      f"('{uuid.uuid4()}',1,1,'alex-de','v1',repeat('a',64),'INTERESTED','SALARY');")
-        self.assertEqual(["3"], self.sql("SELECT count(*) FROM review_feedback;"))
+        self.assertEqual(["3"], sql("SELECT count(*) FROM review_feedback;"))
         self.assertIn("NOT_INTERESTED", query("alex-de", 20, 0)[0])
         self.assertIn("NEED_MORE_INFO", query("alex-at", 20, 0)[0])
-        self.assertEqual(["false", "false", "false"], self.sql("SELECT "
+        self.assertEqual(["false", "false", "false"], sql("SELECT "
             "has_table_privilege('job_agent_page_reader','public.review_feedback','INSERT')::text, "
             "has_table_privilege('job_agent_feedback_writer','public.review_feedback','UPDATE')::text, "
             "has_column_privilege('job_agent_feedback_writer','public.source_items','raw_payload','SELECT')::text;"
             )[0].split("|"))
-        diagnostic = self.sql("SET ROLE job_agent_page_reader; " +
+        diagnostic = sql("SET ROLE job_agent_page_reader; " +
                               page.YIELD_SQL.replace(":profile", "'alex-de'")
                               .replace(":limit", "20").replace(":offset", "0") + ";")
         self.assertEqual(1, len(diagnostic))
         self.assertTrue(all("greenhouse:demo" in row for row in diagnostic))
-        self.sql("""
+        sql("""
 INSERT INTO evaluation_profiles(profile_id,profile_version,criteria_hash,first_seen_at)
  VALUES ('alex-de','v2',repeat('f',64),now() + interval '1 second');
 INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,
@@ -4191,8 +5067,8 @@ UPDATE vacancy_evaluations SET country_eligibility = 'CONFIRMED'
         self.assertEqual(["2", "1", "2", "1"], versions[14:18])
         self.assertEqual("0", versions[18])  # Feedback was not recorded for both evaluation versions.
         submit(1, 1, "alex-de", "INTERESTED", None)  # Historical v1 is no longer the displayed evaluation.
-        self.assertEqual(["3"], self.sql("SELECT count(*) FROM review_feedback;"))
-        self.sql("""
+        self.assertEqual(["3"], sql("SELECT count(*) FROM review_feedback;"))
+        sql("""
 INSERT INTO verified_source_registry(platform,region,source_id,employer_domain,employer_name,
  official_page_url,evidence_url,evidence_hash,verified_at,status,active)
  VALUES ('LEVER','global','demo','example.test','Synthetic Employer',
@@ -4218,7 +5094,7 @@ INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profi
 INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
 VALUES (1,4,repeat('d',64),'https://jobs.example.test/4');
 """)
-        shared = self.sql("SET ROLE job_agent_page_reader; " +
+        shared = sql("SET ROLE job_agent_page_reader; " +
                           page.YIELD_SQL.replace(":profile", "'alex-de'")
                           .replace(":limit", "20").replace(":offset", "0") + ";")
         self.assertEqual(2, len(shared))
@@ -4230,7 +5106,7 @@ VALUES (1,4,repeat('d',64),'https://jobs.example.test/4');
         self.assertEqual("0", rows["greenhouse:demo|alex-de"][9])
         self.assertEqual("{}", rows["greenhouse:demo|alex-de"][11])
         self.assertEqual('{"SALARY_UNKNOWN": 1}', rows["lever:global:demo|alex-de"][11])
-        austria = self.sql("SET ROLE job_agent_page_reader; " +
+        austria = sql("SET ROLE job_agent_page_reader; " +
                            page.YIELD_SQL.replace(":profile", "'alex-at'")
                            .replace(":limit", "20").replace(":offset", "0") + ";")
         at_rows = {parts[0]: parts for parts in (row.split("|") for row in austria)}
@@ -4247,7 +5123,7 @@ VALUES (1,4,repeat('d',64),'https://jobs.example.test/4');
         self.assertEqual({"SHORTLISTED": 1, "UNEVALUATED": 1}, json.loads(at_quality[3]))
         self.assertEqual("1", at_quality[6])
         self.assertEqual("1", de_quality[9])  # One cross-source vacancy, not two stored vacancies.
-        self.sql("""
+        sql("""
 INSERT INTO source_items(source_namespace,source_item_id,listing_namespace,listing_id,
  original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
  VALUES ('greenhouse:demo','s5','greenhouse:demo','l1',
@@ -4255,7 +5131,7 @@ INSERT INTO source_items(source_namespace,source_item_id,listing_namespace,listi
 INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES (1,5);
 """)
         self.assertEqual([], query("alex-de", 20, 0))  # Older source snapshot is not current.
-        overlap = self.sql("SET ROLE job_agent_page_reader; " +
+        overlap = sql("SET ROLE job_agent_page_reader; " +
                            page.YIELD_SQL.replace(":profile", "'alex-de'")
                            .replace(":limit", "20").replace(":offset", "0") + ";")
         self.assertEqual(2, len(overlap))
@@ -4263,7 +5139,7 @@ INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES (1,5);
         greenhouse = [row.split("|") for row in overlap if row.startswith("greenhouse:demo|")]
         self.assertTrue(all(row[3:5] == ["2", "2"] for row in greenhouse))
         self.assertEqual({"UNEVALUATED": 2}, json.loads(quality("alex-de")[3]))
-        self.sql("UPDATE vacancy_evaluations SET decision = 'EXCLUDED', "
+        sql("UPDATE vacancy_evaluations SET decision = 'EXCLUDED', "
                  "role_classification = 'UNMATCHED', "
                  "reasons = '[\"EXPLICIT_TITLE_EXCLUSION\"]'::jsonb, "
                  "unknowns = '[\"SALARY_UNKNOWN\"]'::jsonb "
@@ -4272,7 +5148,7 @@ INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES (1,5);
         self.assertEqual({"ROLE_UNMATCHED": 1, "UNEVALUATED": 1}, json.loads(unmatched[3]))
         self.assertEqual({"EXPLICIT_TITLE_EXCLUSION": 1}, json.loads(unmatched[4]))
         self.assertEqual({"SALARY_UNKNOWN": 1}, json.loads(unmatched[5]))
-        self.sql("""
+        sql("""
 INSERT INTO vacancies(employer_id,source_namespace,listing_id,title,location,content_digest)
 SELECT 1,'greenhouse:demo','cmp-' || n,'Synthetic Java ' || n,'Berlin',repeat('f',64)
 FROM generate_series(1,10) n;
@@ -4312,7 +5188,7 @@ WHERE v.listing_id LIKE 'cmp-%';
         self.assertEqual(["10", "10", "10"], comparable[17:20])
         self.assertEqual(["0", "10", "0"], comparable[20:23])
         comparison_sql = page.QUALITY_SQL.replace(":profile", "'alex-de'")
-        invalidated = self.sql("BEGIN; UPDATE vacancy_evaluation_inputs SET input_fingerprint=repeat('a',64) "
+        invalidated = sql("BEGIN; UPDATE vacancy_evaluation_inputs SET input_fingerprint=repeat('a',64) "
             "WHERE vacancy_id=(SELECT id FROM vacancies WHERE listing_id='cmp-1'); "
             "SET LOCAL ROLE job_agent_page_reader; " + comparison_sql + "; RESET ROLE; "
             "DELETE FROM vacancy_evaluation_inputs WHERE vacancy_id="
@@ -4324,9 +5200,9 @@ WHERE v.listing_id LIKE 'cmp-%';
         self.assertEqual(["8", "8", "8"], missing[17:20])
         self.assertEqual(["0", "8", "0"], missing[20:23])
         with self.assertRaises(AssertionError):
-            self.sql("SET ROLE job_agent_page_reader; SELECT raw_payload FROM source_items;")
+            sql("SET ROLE job_agent_page_reader; SELECT raw_payload FROM source_items;")
         with self.assertRaises(AssertionError):
-            self.sql("SET ROLE job_agent_page_reader; DELETE FROM vacancies;")
+            sql("SET ROLE job_agent_page_reader; DELETE FROM vacancies;")
 
 
     def test_owner_decisions_cover_all_assessment_states_and_exact_retries(self):

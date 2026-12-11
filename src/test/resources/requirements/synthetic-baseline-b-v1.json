@@ -1,0 +1,1389 @@
+{
+  "version": "synthetic-baseline-b-v1",
+  "provenance": "Public-safe synthetic labels authored before first baseline execution by the implementation assistant; no real owner labels or private texts.",
+  "independence": "Not independent or representative: authored with current implementation/development evidence visible. New means new exact synthetic text, not a held-out test.",
+  "labelPolicy": "Expected semantic annotations and agreed B outcomes; unsupported mixed topology is explicitly undefined. No acceptance threshold.",
+  "cases": [
+    {
+      "id": "dev-en-001",
+      "language": "EN",
+      "text": "Required skills: Go, R, C",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "synthetic-corpus-v1.json#en-001",
+      "labelRationale": "",
+      "inventory": {
+        "Go": {
+          "level": "BASIC",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "R": {
+          "level": "BASIC",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "C": {
+          "level": "BASIC",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Required skills: Go, R, C",
+          "tree": {
+            "operator": "AND",
+            "children": [
+              {
+                "name": "Go",
+                "kind": "TECHNOLOGY",
+                "quote": "Required skills: Go, R, C",
+                "section": null,
+                "strength": "REQUIRED",
+                "outcome": "COVERED",
+                "role": "REQUIREMENT",
+                "complete": true,
+                "constraints": []
+              },
+              {
+                "name": "R",
+                "kind": "TECHNOLOGY",
+                "quote": "Required skills: Go, R, C",
+                "section": null,
+                "strength": "REQUIRED",
+                "outcome": "COVERED",
+                "role": "REQUIREMENT",
+                "complete": true,
+                "constraints": []
+              },
+              {
+                "name": "C",
+                "kind": "TECHNOLOGY",
+                "quote": "Required skills: Go, R, C",
+                "section": null,
+                "strength": "REQUIRED",
+                "outcome": "COVERED",
+                "role": "REQUIREMENT",
+                "complete": true,
+                "constraints": []
+              }
+            ],
+            "strength": "REQUIRED",
+            "outcome": "COVERED",
+            "complete": true
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "dev-en-002",
+      "language": "EN",
+      "text": "Required skills: Java or Temporal",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "synthetic-corpus-v1.json#en-002",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "NONE",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Required skills: Java or Temporal",
+          "tree": {
+            "operator": "OR",
+            "children": [
+              {
+                "name": "Java",
+                "kind": "TECHNOLOGY",
+                "quote": "Required skills: Java or Temporal",
+                "section": null,
+                "strength": "REQUIRED",
+                "outcome": "GAP",
+                "role": "REQUIREMENT",
+                "complete": true,
+                "constraints": []
+              },
+              {
+                "name": "Temporal",
+                "kind": "TECHNOLOGY",
+                "quote": "Required skills: Java or Temporal",
+                "section": null,
+                "strength": "REQUIRED",
+                "outcome": "NOT_ASSESSED",
+                "role": "REQUIREMENT",
+                "complete": true,
+                "constraints": []
+              }
+            ],
+            "strength": "REQUIRED",
+            "outcome": "NOT_ASSESSED",
+            "complete": true
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "dev-de-001",
+      "language": "DE",
+      "text": "Anforderungen:\nKeine Erfahrung mit Java erforderlich",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "synthetic-corpus-v1.json#de-001",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "NONE",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Keine Erfahrung mit Java erforderlich",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Keine Erfahrung mit Java erforderlich",
+            "section": "Anforderungen:",
+            "strength": "UNKNOWN",
+            "outcome": "NOT_ASSESSED",
+            "role": "NEGATED",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "dev-en-003",
+      "language": "EN",
+      "text": null,
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "synthetic-corpus-v1.json#en-003",
+      "labelRationale": "",
+      "inventory": {},
+      "groups": []
+    },
+    {
+      "id": "dev-unknown-001",
+      "language": "EN",
+      "text": "Completely unrecognized content.",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "synthetic-corpus-v1.json#unknown-001",
+      "labelRationale": "",
+      "inventory": {},
+      "groups": []
+    },
+    {
+      "id": "dev-unicode-001",
+      "language": "EN",
+      "text": "Required skills: Café",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "synthetic-corpus-v1.json#unicode-001",
+      "labelRationale": "",
+      "inventory": {},
+      "groups": [
+        {
+          "anchor": "Required skills: Café",
+          "tree": {
+            "name": "Café",
+            "kind": "TECHNOLOGY",
+            "quote": "Required skills: Café",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "NOT_ASSESSED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "dev-en-004",
+      "language": "EN",
+      "text": "Java expert required",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "synthetic-corpus-v1.json#en-004",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Java expert required",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Java expert required",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "GAP",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": [
+              {
+                "kind": "LEVEL",
+                "quote": "expert",
+                "check": "FAILED"
+              }
+            ]
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "dev-de-002",
+      "language": "DE",
+      "text": "Anforderungen:\nJava-Kenntnisse\nSpring-Boot-Erfahrung",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "synthetic-corpus-v1.json#de-002",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "Spring Boot": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Java-Kenntnisse",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Java-Kenntnisse",
+            "section": "Anforderungen:",
+            "strength": "REQUIRED",
+            "outcome": "COVERED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        },
+        {
+          "anchor": "Spring-Boot-Erfahrung",
+          "tree": {
+            "name": "Spring-Boot",
+            "kind": "TECHNOLOGY",
+            "quote": "Spring-Boot-Erfahrung",
+            "section": "Anforderungen:",
+            "strength": "REQUIRED",
+            "outcome": "COVERED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "version-17",
+      "language": "EN",
+      "text": "Java version 17 required",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#differentVersions",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": "17",
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Java version 17 required",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Java version 17 required",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "COVERED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": [
+              {
+                "kind": "VERSION",
+                "quote": "version 17",
+                "check": "SATISFIED"
+              }
+            ]
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "version-21",
+      "language": "EN",
+      "text": "Java version 17 required",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#differentVersions",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": "21",
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Java version 17 required",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Java version 17 required",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "NOT_ASSESSED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": [
+              {
+                "kind": "VERSION",
+                "quote": "version 17",
+                "check": "UNKNOWN"
+              }
+            ]
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "years-en",
+      "language": "EN",
+      "text": "At least 3 years Java experience required",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "RequirementMatcherTest (years constraint pattern)",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": 2,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "At least 3 years Java experience required",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "At least 3 years Java experience required",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "GAP",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": [
+              {
+                "kind": "YEARS",
+                "quote": "At least 3 years",
+                "check": "FAILED"
+              }
+            ]
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "years-de",
+      "language": "DE",
+      "text": "Mindestens 2,5 Jahre Java Erfahrung erforderlich",
+      "reuse": "NEW_SYNTHETIC",
+      "reference": "Authored before baseline execution",
+      "labelRationale": "Explicit minimum years; no annualisation or inferred experience.",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": 3,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Mindestens 2,5 Jahre Java Erfahrung erforderlich",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Mindestens 2,5 Jahre Java Erfahrung erforderlich",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "COVERED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": [
+              {
+                "kind": "YEARS",
+                "quote": "Mindestens 2,5 Jahre",
+                "check": "SATISFIED"
+              }
+            ]
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "language-equal",
+      "language": "EN",
+      "text": "English C1 required",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#languageNeedsAnExplicitComparableMinimum",
+      "labelRationale": "",
+      "inventory": {
+        "English": {
+          "level": "NOT_ASSESSED",
+          "years": null,
+          "version": null,
+          "languageLevel": "C1",
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "English C1 required",
+          "tree": {
+            "name": "English",
+            "kind": "LANGUAGE",
+            "quote": "English C1 required",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "COVERED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": [
+              {
+                "kind": "LANGUAGE_LEVEL",
+                "quote": "C1",
+                "check": "SATISFIED"
+              }
+            ]
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "language-below",
+      "language": "DE",
+      "text": "Englisch C1 erforderlich",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#languageNeedsAnExplicitComparableMinimum",
+      "labelRationale": "",
+      "inventory": {
+        "English": {
+          "level": "NOT_ASSESSED",
+          "years": null,
+          "version": null,
+          "languageLevel": "B2",
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Englisch C1 erforderlich",
+          "tree": {
+            "name": "Englisch",
+            "kind": "LANGUAGE",
+            "quote": "Englisch C1 erforderlich",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "GAP",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": [
+              {
+                "kind": "LANGUAGE_LEVEL",
+                "quote": "C1",
+                "check": "FAILED"
+              }
+            ]
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "language-no-owner-cefr",
+      "language": "EN",
+      "text": "English C1 required",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#languageNeedsAnExplicitComparableMinimum",
+      "labelRationale": "",
+      "inventory": {
+        "English": {
+          "level": "EXCELLENT",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "English C1 required",
+          "tree": {
+            "name": "English",
+            "kind": "LANGUAGE",
+            "quote": "English C1 required",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "NOT_ASSESSED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": [
+              {
+                "kind": "LANGUAGE_LEVEL",
+                "quote": "C1",
+                "check": "UNKNOWN"
+              }
+            ]
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "language-no-minimum",
+      "language": "EN",
+      "text": "English required",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#languageNeedsAnExplicitComparableMinimum",
+      "labelRationale": "",
+      "inventory": {
+        "English": {
+          "level": "EXCELLENT",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "English required",
+          "tree": {
+            "name": "English",
+            "kind": "LANGUAGE",
+            "quote": "English required",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "NOT_ASSESSED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "source-mentions",
+      "language": "EN",
+      "text": "Requirements:\n- Java\nTech stack:\n- Docker",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#bareOutsideBullets",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "BASIC",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "Docker": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "- Java",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "- Java",
+            "section": "Requirements:",
+            "strength": "REQUIRED",
+            "outcome": "COVERED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        },
+        {
+          "anchor": "- Docker",
+          "tree": {
+            "name": "Docker",
+            "kind": "TECHNOLOGY",
+            "quote": "- Docker",
+            "section": null,
+            "strength": "UNKNOWN",
+            "outcome": null,
+            "role": "MENTION",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "skill-specific-cues",
+      "language": "EN",
+      "text": "Java preferred and Go required",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#aRequiredCueForAnotherSkill",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "Go": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Java preferred and Go required",
+          "tree": {
+            "operator": "AND",
+            "children": [
+              {
+                "name": "Java",
+                "kind": "TECHNOLOGY",
+                "quote": "Java preferred and Go required",
+                "section": null,
+                "strength": "PREFERRED",
+                "outcome": "COVERED",
+                "role": "REQUIREMENT",
+                "complete": true,
+                "constraints": []
+              },
+              {
+                "name": "Go",
+                "kind": "TECHNOLOGY",
+                "quote": "Java preferred and Go required",
+                "section": null,
+                "strength": "REQUIRED",
+                "outcome": "COVERED",
+                "role": "REQUIREMENT",
+                "complete": true,
+                "constraints": []
+              }
+            ],
+            "strength": "UNKNOWN",
+            "outcome": "COVERED",
+            "complete": true
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "negation-isnt",
+      "language": "EN",
+      "text": "Java isn't required",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#scopedNegations",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "NONE",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Java isn't required",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Java isn't required",
+            "section": null,
+            "strength": "UNKNOWN",
+            "outcome": "NOT_ASSESSED",
+            "role": "NEGATED",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "negation-de",
+      "language": "DE",
+      "text": "Java nicht unbedingt erforderlich",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#scopedNegations",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "NONE",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Java nicht unbedingt erforderlich",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Java nicht unbedingt erforderlich",
+            "section": null,
+            "strength": "UNKNOWN",
+            "outcome": "NOT_ASSESSED",
+            "role": "NEGATED",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "negation-no-longer",
+      "language": "EN",
+      "text": "Java no longer required",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "RequirementsBContractTest#scopedNegations",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "NONE",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Java no longer required",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Java no longer required",
+            "section": null,
+            "strength": "UNKNOWN",
+            "outcome": "NOT_ASSESSED",
+            "role": "NEGATED",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "scoped-or-and",
+      "language": "EN",
+      "text": "Required skills: (Java or Go) and Docker",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "DictionaryRequirementScannerTest S2 scoped-group controls",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "Docker": {
+          "level": "NONE",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Required skills: (Java or Go) and Docker",
+          "tree": {
+            "operator": "AND",
+            "children": [
+              {
+                "operator": "OR",
+                "children": [
+                  {
+                    "name": "Java",
+                    "kind": "TECHNOLOGY",
+                    "quote": "Required skills: (Java or Go) and Docker",
+                    "section": null,
+                    "strength": "REQUIRED",
+                    "outcome": "COVERED",
+                    "role": "REQUIREMENT",
+                    "complete": true,
+                    "constraints": []
+                  },
+                  {
+                    "name": "Go",
+                    "kind": "TECHNOLOGY",
+                    "quote": "Required skills: (Java or Go) and Docker",
+                    "section": null,
+                    "strength": "REQUIRED",
+                    "outcome": "NOT_ASSESSED",
+                    "role": "REQUIREMENT",
+                    "complete": true,
+                    "constraints": []
+                  }
+                ],
+                "strength": "REQUIRED",
+                "outcome": "COVERED",
+                "complete": true
+              },
+              {
+                "name": "Docker",
+                "kind": "TECHNOLOGY",
+                "quote": "Required skills: (Java or Go) and Docker",
+                "section": null,
+                "strength": "REQUIRED",
+                "outcome": "GAP",
+                "role": "REQUIREMENT",
+                "complete": true,
+                "constraints": []
+              }
+            ],
+            "strength": "REQUIRED",
+            "outcome": "GAP",
+            "complete": true
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "mixed-ambiguity",
+      "language": "EN",
+      "text": "Required skills: Java, Kotlin or Go",
+      "reuse": "VERBATIM_DEVELOPMENT",
+      "reference": "DictionaryRequirementScannerTest S2",
+      "labelRationale": "Mixed unscoped operators are incomplete; topology accuracy is undefined, not silently counted correct.",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "Kotlin": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "Go": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Required skills: Java, Kotlin or Go",
+          "tree": {
+            "operator": "AND",
+            "children": [
+              {
+                "name": "Java",
+                "kind": "TECHNOLOGY",
+                "quote": "Required skills: Java, Kotlin or Go",
+                "section": null,
+                "strength": "REQUIRED",
+                "outcome": "COVERED",
+                "role": "REQUIREMENT",
+                "complete": true,
+                "constraints": []
+              },
+              {
+                "operator": "OR",
+                "children": [
+                  {
+                    "name": "Kotlin",
+                    "kind": "TECHNOLOGY",
+                    "quote": "Required skills: Java, Kotlin or Go",
+                    "section": null,
+                    "strength": "REQUIRED",
+                    "outcome": "COVERED",
+                    "role": "REQUIREMENT",
+                    "complete": true,
+                    "constraints": []
+                  },
+                  {
+                    "name": "Go",
+                    "kind": "TECHNOLOGY",
+                    "quote": "Required skills: Java, Kotlin or Go",
+                    "section": null,
+                    "strength": "REQUIRED",
+                    "outcome": "COVERED",
+                    "role": "REQUIREMENT",
+                    "complete": true,
+                    "constraints": []
+                  }
+                ],
+                "strength": "REQUIRED",
+                "outcome": "COVERED",
+                "complete": true
+              }
+            ],
+            "strength": "REQUIRED",
+            "outcome": "NOT_ASSESSED",
+            "complete": false
+          },
+          "topologyDefined": false
+        }
+      ]
+    },
+    {
+      "id": "unknown-technology",
+      "language": "EN",
+      "text": "Required skills: Temporal",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "A/B explicit unknown-name list pattern",
+      "labelRationale": "",
+      "inventory": {},
+      "groups": [
+        {
+          "anchor": "Required skills: Temporal",
+          "tree": {
+            "name": "Temporal",
+            "kind": "TECHNOLOGY",
+            "quote": "Required skills: Temporal",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "NOT_ASSESSED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "unassessed-java",
+      "language": "EN",
+      "text": "Java required",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "RequirementMatcherTest unassessed control",
+      "labelRationale": "",
+      "inventory": {},
+      "groups": [
+        {
+          "anchor": "Java required",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Java required",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "NOT_ASSESSED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "unsupported-level",
+      "language": "EN",
+      "text": "Java fluent required",
+      "reuse": "NEW_SYNTHETIC",
+      "reference": "Authored before baseline execution",
+      "labelRationale": "Fluent is not a comparable technology proficiency minimum; unsupported constraint must remain unknown.",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Java fluent required",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Java fluent required",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": "NOT_ASSESSED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": [
+              {
+                "kind": "LEVEL",
+                "quote": "fluent",
+                "check": "UNKNOWN"
+              }
+            ]
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "r1-punctuated-task-boundary",
+      "language": "EN",
+      "text": "Requirements:\n- Java\nYour tasks (day-to-day)\n- Docker",
+      "reuse": "NEW_SYNTHETIC",
+      "reference": "Authored before baseline execution",
+      "labelRationale": "Docker is a task/stack mention after a semantic task heading, not inherited required proficiency. Known R1 boundary-risk probe.",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "Docker": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "- Java",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "- Java",
+            "section": "Requirements:",
+            "strength": "REQUIRED",
+            "outcome": "COVERED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        },
+        {
+          "anchor": "- Docker",
+          "tree": {
+            "name": "Docker",
+            "kind": "TECHNOLOGY",
+            "quote": "- Docker",
+            "section": null,
+            "strength": "UNKNOWN",
+            "outcome": null,
+            "role": "MENTION",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "r3-tentative-title-cost",
+      "language": "EN",
+      "text": "Requirements:\nExperience building backend systems\n- Java",
+      "reuse": "NEW_SYNTHETIC",
+      "reference": "Authored before baseline execution",
+      "labelRationale": "The experience statement is a requirement, not a new heading; the requirements section remains applicable to Java. R3 recall-cost probe.",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Experience building backend systems",
+          "tree": {
+            "name": "Experience building backend systems",
+            "kind": "EXPERIENCE",
+            "quote": "Experience building backend systems",
+            "section": "Requirements:",
+            "strength": "REQUIRED",
+            "outcome": "NOT_ASSESSED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        },
+        {
+          "anchor": "- Java",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "- Java",
+            "section": "Requirements:",
+            "strength": "REQUIRED",
+            "outcome": "COVERED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "preferred-de",
+      "language": "DE",
+      "text": "Java ist wünschenswert",
+      "reuse": "NEW_SYNTHETIC",
+      "reference": "Authored before baseline execution",
+      "labelRationale": "Explicit preferred wording; not mandatory.",
+      "inventory": {
+        "Java": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Java ist wünschenswert",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "Java ist wünschenswert",
+            "section": null,
+            "strength": "PREFERRED",
+            "outcome": "COVERED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "competency-display",
+      "language": "EN",
+      "text": "Required skills: Teamwork",
+      "reuse": "NEW_SYNTHETIC",
+      "reference": "Authored before baseline execution",
+      "labelRationale": "Soft competencies are display-only; no generic proficiency score.",
+      "inventory": {},
+      "groups": [
+        {
+          "anchor": "Required skills: Teamwork",
+          "tree": {
+            "name": "Teamwork",
+            "kind": "COMPETENCY",
+            "quote": "Required skills: Teamwork",
+            "section": null,
+            "strength": "REQUIRED",
+            "outcome": null,
+            "role": "DISPLAY_ONLY",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "unknown-strength-requirement",
+      "language": "EN",
+      "text": "Skills considered:\n- Java experience",
+      "reuse": "NEW_SYNTHETIC",
+      "reference": "Authored before baseline execution",
+      "labelRationale": "Experience is named without required/preferred wording. Not a bare-name source-mention bullet.",
+      "inventory": {
+        "Java": {
+          "level": "BASIC",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "- Java experience",
+          "tree": {
+            "name": "Java",
+            "kind": "TECHNOLOGY",
+            "quote": "- Java experience",
+            "section": null,
+            "strength": "UNKNOWN",
+            "outcome": "COVERED",
+            "role": "REQUIREMENT",
+            "complete": true,
+            "constraints": []
+          },
+          "topologyDefined": true
+        }
+      ]
+    },
+    {
+      "id": "scoped-and-or",
+      "language": "EN",
+      "text": "Required skills: Java and (Kotlin or Go)",
+      "reuse": "ADAPTED_DEVELOPMENT",
+      "reference": "DictionaryRequirementScannerTest S2 scoped-group controls",
+      "labelRationale": "",
+      "inventory": {
+        "Java": {
+          "level": "BASIC",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "Kotlin": {
+          "level": "NONE",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        },
+        "Go": {
+          "level": "GOOD",
+          "years": null,
+          "version": null,
+          "languageLevel": null,
+          "qualificationConfirmed": null
+        }
+      },
+      "groups": [
+        {
+          "anchor": "Required skills: Java and (Kotlin or Go)",
+          "tree": {
+            "operator": "AND",
+            "children": [
+              {
+                "name": "Java",
+                "kind": "TECHNOLOGY",
+                "quote": "Required skills: Java and (Kotlin or Go)",
+                "section": null,
+                "strength": "REQUIRED",
+                "outcome": "COVERED",
+                "role": "REQUIREMENT",
+                "complete": true,
+                "constraints": []
+              },
+              {
+                "operator": "OR",
+                "children": [
+                  {
+                    "name": "Kotlin",
+                    "kind": "TECHNOLOGY",
+                    "quote": "Required skills: Java and (Kotlin or Go)",
+                    "section": null,
+                    "strength": "REQUIRED",
+                    "outcome": "GAP",
+                    "role": "REQUIREMENT",
+                    "complete": true,
+                    "constraints": []
+                  },
+                  {
+                    "name": "Go",
+                    "kind": "TECHNOLOGY",
+                    "quote": "Required skills: Java and (Kotlin or Go)",
+                    "section": null,
+                    "strength": "REQUIRED",
+                    "outcome": "COVERED",
+                    "role": "REQUIREMENT",
+                    "complete": true,
+                    "constraints": []
+                  }
+                ],
+                "strength": "REQUIRED",
+                "outcome": "COVERED",
+                "complete": true
+              }
+            ],
+            "strength": "REQUIRED",
+            "outcome": "COVERED",
+            "complete": true
+          },
+          "topologyDefined": true
+        }
+      ]
+    }
+  ]
+}

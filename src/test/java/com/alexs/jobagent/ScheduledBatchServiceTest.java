@@ -44,10 +44,12 @@ class ScheduledBatchServiceTest {
     private final GmailCutoverService gmail = mock(GmailCutoverService.class);
     private final com.alexs.jobagent.source.service.LinkedInEnrichmentService enrichment =
             mock(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class);
+    private final com.alexs.jobagent.skills.service.SkillsRefreshService skills = mock(com.alexs.jobagent.skills.service.SkillsRefreshService.class);
+    private final com.alexs.jobagent.skills.service.SkillsDigestService digest=mock(com.alexs.jobagent.skills.service.SkillsDigestService.class);
     private final LoadedProfileDTO de = profile("alex-de", "DE");
     private final LoadedProfileDTO at = profile("alex-at", "AT");
     private final ScheduledBatchService service = new ScheduledBatchService(
-            repository, pipeline, evaluations, gmail, Clock.fixed(START, ZoneOffset.UTC), enrichment);
+            repository, pipeline, evaluations, gmail, Clock.fixed(START, ZoneOffset.UTC), enrichment, skills, digest);
 
     private static LoadedProfileDTO profile(String id, String country) {
         return new LoadedProfileDTO(new SearchProfileDTO(id, "v1", country,
@@ -68,13 +70,39 @@ class ScheduledBatchServiceTest {
     @Test
     void gmailPrecedesCollectionAndBothEvaluationSweeps() {
         service.run(List.of(de, at));
-        var order = inOrder(gmail, enrichment, pipeline, evaluations, repository);
+        var order = inOrder(gmail, enrichment, pipeline, evaluations, skills, repository);
         order.verify(gmail).runUntil(GMAIL_DEADLINE);
         order.verify(enrichment).runUntil(START.plusSeconds(330));
         order.verify(pipeline).runWithoutShortlist(eq(de), eq(50), any(), eq(20));
         order.verify(evaluations).evaluate(de, 0, 500, "rules-v3");
         order.verify(evaluations).evaluate(at, 0, 500, "rules-v3");
         order.verify(repository).finishInvocation(DATE, "COMPLETE");
+        order.verify(skills).refreshUntil(START.plusSeconds(24 * 60));
+    }
+
+    @Test
+    void digestFailureDoesNotInvalidateCompletedBatchAndUsesItsAbsoluteDeadline() {
+        when(digest.afterBatch(START.plusSeconds(24*60))).thenThrow(new IllegalStateException("synthetic"));
+        service.run(List.of(de,at));
+        verify(repository).finishInvocation(DATE,"COMPLETE");
+        verify(repository,never()).finishInvocation(DATE,"FAILED");
+        verify(digest).afterBatch(START.plusSeconds(24*60));
+        verify(pipeline).runWithoutShortlist(eq(de),eq(50),eq(java.time.Duration.ofMinutes(10)),eq(20));
+    }
+
+    @Test void supplementaryFailureCannotRepeatPrimaryAcquisition() {
+        when(skills.refreshUntil(any())).thenThrow(new IllegalStateException("synthetic private text must not be logged"));
+        service.run(List.of(de,at));
+        when(repository.invocationStatus(DATE)).thenReturn("COMPLETE");
+        service.run(List.of(de,at));
+        verify(enrichment,org.mockito.Mockito.times(1)).runUntil(START.plusSeconds(330));
+        verify(repository,never()).finishInvocation(DATE,"FAILED");
+    }
+    @Test void supplementaryCancellationPropagatesAfterPrimaryCompletion() {
+        when(skills.refreshUntil(any())).thenThrow(new java.util.concurrent.CancellationException("synthetic"));
+        assertThrows(java.util.concurrent.CancellationException.class,()->service.run(List.of(de,at)));
+        verify(repository).finishInvocation(DATE,"COMPLETE");
+        verify(repository,never()).finishInvocation(DATE,"FAILED");
     }
 
     @Test
@@ -139,4 +167,11 @@ class ScheduledBatchServiceTest {
                 0, 0, 0, 0, 0, new BacklogDTO(0, 0, 0, 0, 0), new SqsQueueBacklogDTO(0, 0, 0),
                 new ShortlistDTO(List.of(), List.of()));
     }
+    @Test void refreshFailureDoesNotOverridePrimaryCompletion() {
+        when(skills.refreshUntil(START.plusSeconds(24 * 60))).thenThrow(new IllegalStateException("synthetic refresh failure"));
+        service.run(List.of(de,at));
+        verify(repository).finishInvocation(DATE,"COMPLETE");
+        verify(repository,never()).finishInvocation(DATE,"FAILED");
+    }
+
 }

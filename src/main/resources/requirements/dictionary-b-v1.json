@@ -1,0 +1,151 @@
+{
+  "version": "dictionary-b-v1",
+  "entries": [
+    {
+      "id": "78efb7c7-e1dd-4cfe-ae1f-a886914b2138",
+      "kind": "TECHNOLOGY",
+      "name": "Java",
+      "aliases": [
+        "Java"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "5fc4283e-f67a-4134-bb02-7809393442fb",
+      "kind": "TECHNOLOGY",
+      "name": "JavaScript",
+      "aliases": [
+        "JavaScript"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "691924e4-afb1-4434-8f36-84685ed73d31",
+      "kind": "TECHNOLOGY",
+      "name": "Spring",
+      "aliases": [
+        "Spring",
+        "Spring framework"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "04f1940e-78e4-4d34-8888-432be29db129",
+      "kind": "TECHNOLOGY",
+      "name": "Spring Boot",
+      "aliases": [
+        "Spring Boot",
+        "Spring-Boot"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "79450b9b-d157-46f5-80a5-faa913798458",
+      "kind": "TECHNOLOGY",
+      "name": "Go",
+      "aliases": [
+        "Go",
+        "Golang"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "93e22f34-0cb0-4261-a8d7-f5632b18afd3",
+      "kind": "TECHNOLOGY",
+      "name": "R",
+      "aliases": [
+        "R"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "a327f0f8-5f6b-486a-8f8a-0706f557707e",
+      "kind": "TECHNOLOGY",
+      "name": "C",
+      "aliases": [
+        "C"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "8b88cf4b-d8af-4f08-a828-01611591b657",
+      "kind": "TECHNOLOGY",
+      "name": "C++",
+      "aliases": [
+        "C++"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "11d5d296-c2b7-4e20-9ee8-0581ed930420",
+      "kind": "TECHNOLOGY",
+      "name": "Kotlin",
+      "aliases": [
+        "Kotlin"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "ae6300f3-03f4-4c58-a6cd-085160e1084d",
+      "kind": "TECHNOLOGY",
+      "name": "SQL",
+      "aliases": [
+        "SQL"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "0dbb3b50-28c7-4cb6-9ef2-25768f9d14ef",
+      "kind": "TECHNOLOGY",
+      "name": "Docker",
+      "aliases": [
+        "Docker"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "0580cb3d-91cb-46c3-985b-b319f5e952c5",
+      "kind": "LANGUAGE",
+      "name": "English",
+      "aliases": [
+        "English",
+        "Englisch"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "565e7ad4-1d06-41b5-b104-9ba3f0705fe9",
+      "kind": "COMPETENCY",
+      "name": "Teamwork",
+      "aliases": [
+        "Teamwork",
+        "Teamfähigkeit"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    },
+    {
+      "id": "e485c275-ff4d-4b92-b3d7-9794afd5b6f8",
+      "kind": "CERTIFICATION",
+      "name": "AWS Developer certificate",
+      "aliases": [
+        "AWS Developer certificate"
+      ],
+      "active": true,
+      "reviewReference": "phase10-3-pr1-reviewed-file"
+    }
+  ],
+  "lineage": []
+}

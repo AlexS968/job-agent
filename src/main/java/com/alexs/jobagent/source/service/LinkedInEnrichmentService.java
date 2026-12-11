@@ -46,15 +46,16 @@ public class LinkedInEnrichmentService {
     private final LinkedInSalaryFactsService salaryFacts;
     private final Clock clock;
     private final JsonMapper json;
+    private final com.alexs.jobagent.skills.service.SkillCaptureService skills;
     private final TransactionTemplate transaction;
 
     public LinkedInEnrichmentService(LinkedInEnrichmentConfig config, LinkedInPostingGateway gateway,
             LinkedInEnrichmentRepository work, SourceItemRepository sources, SourceObservationService observations, VacancyPersistenceService vacancies,
             CandidateAssessmentService candidates, SourceContentDigest digests, AgentRunService runs,
-            OutboxService outbox, Clock clock, JsonMapper json, PlatformTransactionManager manager, LinkedInSalaryFactsService salaryFacts) {
+            OutboxService outbox, Clock clock, JsonMapper json, PlatformTransactionManager manager, LinkedInSalaryFactsService salaryFacts, com.alexs.jobagent.skills.service.SkillCaptureService skills) {
         this.config=config; this.gateway=gateway; this.work=work; this.sources=sources; this.observations=observations; this.vacancies=vacancies;
         this.candidates=candidates; this.digests=digests; this.runs=runs; this.outbox=outbox;
-        this.salaryFacts=salaryFacts; this.clock=clock; this.json=json; this.transaction=new TransactionTemplate(manager);
+        this.skills=skills; this.salaryFacts=salaryFacts; this.clock=clock; this.json=json; this.transaction=new TransactionTemplate(manager);
     }
 
     /** Joins the new-vacancy intake transaction; never scans or enrolls historical vacancies. */
@@ -258,6 +259,7 @@ public class LinkedInEnrichmentService {
                 observations.recordObservation(snapshot);
                 vacancies.enrichLinkedIn(item.vacancyId(),p.jobId(),sourceId,p.title(),p.location(),p.description(),digest);
                 if (salaryEligible) salaryFacts.storeNew(sourceId,node.toString());
+                skills.captureNew(sourceId,p.description());
                 candidates.assessObservation(sourceId,item.vacancyId(),p.title(),p.description());
                 work.evidence(batch.id(),item.vacancyId(),sourceId,p,acquiredAt);
                 work.outcome(batch.id(),item.vacancyId(),"ACQUIRED",null,acquiredAt);

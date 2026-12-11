@@ -1,0 +1,125 @@
+{
+  "state": "CURRENT",
+  "sourceId": 88001,
+  "inventoryRevision": "00000000-0000-0000-0000-000000000000",
+  "dictionaryVersion": "dictionary-b-v1",
+  "summary": {
+    "REQUIRED": {
+      "COVERED": 1,
+      "GAP": 1,
+      "NOT_ASSESSED": 0,
+      "RELATED_ONLY": 0
+    },
+    "PREFERRED": {
+      "COVERED": 0,
+      "GAP": 0,
+      "NOT_ASSESSED": 0,
+      "RELATED_ONLY": 1
+    },
+    "UNKNOWN": {
+      "COVERED": 0,
+      "GAP": 0,
+      "NOT_ASSESSED": 1,
+      "RELATED_ONLY": 0
+    }
+  },
+  "additionalRequirementsUnknown": true,
+  "sourceStatus": "PARTIAL",
+  "detailsTruncated": true,
+  "items": [
+    {
+      "index": 0,
+      "parent": null,
+      "operator": "AND",
+      "childCount": 2,
+      "strength": "REQUIRED",
+      "outcome": "GAP",
+      "displayOnly": false,
+      "incomplete": false,
+      "reason": "GROUP_AND"
+    },
+    {
+      "index": 1,
+      "parent": 0,
+      "name": "Java <&>",
+      "kind": "TECHNOLOGY",
+      "strength": "REQUIRED",
+      "outcome": "COVERED",
+      "displayOnly": false,
+      "incomplete": false,
+      "actualLevel": "GOOD",
+      "reason": "DIRECT_EVIDENCE",
+      "sourceExcerpt": "Java version 17 required <script>",
+      "excerptTruncated": true,
+      "constraints": [
+        {
+          "kind": "VERSION",
+          "sourceExcerpt": "version 17",
+          "excerptTruncated": false
+        }
+      ],
+      "skillId": "78efb7c7-e1dd-4cfe-ae1f-a886914b2138"
+    },
+    {
+      "index": 2,
+      "parent": 0,
+      "name": "Kotlin",
+      "kind": "TECHNOLOGY",
+      "strength": "REQUIRED",
+      "outcome": "GAP",
+      "displayOnly": false,
+      "incomplete": false,
+      "reason": "DIRECT_LEVEL_NONE",
+      "actualLevel": "NONE",
+      "sourceExcerpt": "Kotlin required"
+    },
+    {
+      "index": 3,
+      "parent": null,
+      "operator": "OR",
+      "childCount": 2,
+      "strength": "PREFERRED",
+      "outcome": "RELATED_ONLY",
+      "displayOnly": false,
+      "incomplete": false,
+      "reason": "GROUP_OR"
+    },
+    {
+      "index": 4,
+      "parent": 3,
+      "name": "Spring",
+      "kind": "TECHNOLOGY",
+      "strength": "PREFERRED",
+      "outcome": "RELATED_ONLY",
+      "displayOnly": false,
+      "incomplete": false,
+      "reason": "CURATED_RELATION_ONLY",
+      "sourceExcerpt": "Spring or alternatives"
+    },
+    {
+      "index": 5,
+      "parent": null,
+      "name": "Temporal",
+      "kind": "TECHNOLOGY",
+      "strength": "UNKNOWN",
+      "outcome": "NOT_ASSESSED",
+      "displayOnly": false,
+      "incomplete": true,
+      "reason": "UNRECOGNIZED_TERM",
+      "sourceExcerpt": "Temporal experience"
+    },
+    {
+      "index": 6,
+      "parent": null,
+      "name": "Docker",
+      "kind": "TECHNOLOGY",
+      "strength": "UNKNOWN",
+      "outcome": null,
+      "displayOnly": true,
+      "incomplete": false,
+      "reason": "SOURCE_MENTION",
+      "sourceExcerpt": "Tasks: Docker"
+    }
+  ],
+  "nextOffset": null
+}

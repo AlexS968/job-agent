@@ -131,12 +131,18 @@ public class GreenhouseSourceAdapter implements VacancySourceAdapter {
                 String updated = optional(job.get("updated_at"), 80);
                 Instant updatedAt = updated == null ? null : OffsetDateTime.parse(updated).toInstant();
                 listings.add(new GreenhouseListingDTO(id, title, location, description,
-                        url, updatedAt, job));
+                        url, updatedAt, job, com.alexs.jobagent.source.dto.SkillsCaptureInputDTO.content(decodedContent(description))));
             }
             return List.copyOf(listings);
         } catch (RuntimeException malformed) {
             throw new IOException("Malformed Greenhouse response", malformed);
         }
+    }
+
+    /** Decode one provider HTML-entity envelope only. Rendering then consumes HTML normally. */
+    static String decodedContent(String raw) {
+        if(raw==null||raw.matches("(?is).*<(?:p|div|ul|ol|li|h[1-6]|br)(?:[ >\\t\\r\\n/]).*"))return raw;
+        return org.jsoup.parser.Parser.unescapeEntities(raw,false);
     }
 
     private static String required(JsonNode value, int max) {

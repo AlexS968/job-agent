@@ -161,7 +161,7 @@ class Worker:
     def __init__(self, bot_id, token_parameter, cluster, database, secret,
                  rds=None, ssm=None, sqs=None, queue_url=None,
                  wall=time.time, monotonic=time.monotonic, sender=send_message, screen_sender=send_screen,
-                 acknowledger=answer_callback, website=None, command_deleter=delete_command):
+                 acknowledger=answer_callback, website=None, command_deleter=delete_command, digest_enabled=False):
         if not canonical_id(bot_id) or database != "job_agent" \
                 or not all(isinstance(item, str) and item
                 for item in (token_parameter, cluster, database, secret, queue_url)):
@@ -172,6 +172,7 @@ class Worker:
         self.wall, self.monotonic, self.sender = wall, monotonic, sender
         self.screen_sender, self.acknowledger = screen_sender, acknowledger
         self.command_deleter = command_deleter
+        self.digest_enabled = digest_enabled is True
         self.website = website
         self.cached_token = None
         self.token_until = 0
@@ -224,6 +225,16 @@ class Worker:
 
     def run_record(self, record, deadline):
         if not isinstance(record, dict):
+            return True
+        # Private queue-only envelope; ingress never derives this kind from Telegram input.
+        try:
+            raw=record.get("body")
+            if isinstance(raw,str) and len(raw.encode("utf-8"))<=512:
+                candidate=json.loads(raw)
+                if isinstance(candidate,dict) and candidate.get("kind")=="SKILLS_DIGEST":
+                    from telegram_digest import envelope,deliver
+                    return deliver(self,record,envelope(raw),deadline)
+        except (ValueError,TypeError,UnicodeEncodeError):
             return True
         try:
             payload = parse_payload(record.get("body"), self.bot_id, self.wall())
@@ -573,7 +584,8 @@ def lambda_handler(event, context):
                 os.environ["TELEGRAM_DATABASE"],
                 os.environ["TELEGRAM_WORKER_SECRET_ARN"],
                 queue_url=os.environ["TELEGRAM_QUEUE_URL"],
-                website=os.environ.get("TELEGRAM_WEBSITE_URL"))
+                website=os.environ.get("TELEGRAM_WEBSITE_URL"),
+                digest_enabled=os.environ.get("SKILLS_DIGEST_DELIVERY_ENABLED")=="true")
         return _runtime.handle(event, context)
     except Exception:
         records = event.get("Records", []) if isinstance(event, dict) else []

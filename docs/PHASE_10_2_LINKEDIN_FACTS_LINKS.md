@@ -1,5 +1,26 @@
 # Phase 10.2: LinkedIn salary facts and alert-link evidence
 
+## Owner UI acceptance and observation disposition — 2026-12-10
+
+Release 24ce0895 completed successfully in GitHub run 48549659180 (prepare/deploy
+SUCCESS). The owner accepted 4/4 website checks: icon, posting new tab, conditional
+Apply new tab and normal operation after return. These checks are not a full
+physical-phone/layout audit or real-data closure of the LinkedIn bugs.
+
+The authorized bounded SELECT found 0 eligible post-V49 work items, 0 acquired v2
+salary examples and 0 saved alerts received after the parser release. Private
+window/limit/evidence record: /private/tmp/job-agent-phase10-2-acceptance-check/.
+An expired AWS session initially prevented execution; after login, the fixed SELECT
+succeeded, with a DatabaseResumingException and the permitted identical retry.
+No write, mailbox read, acquisition, repair or replay was performed by this check.
+
+The owner permits pure offline 10.3 A now. BUG-001/003 stay OPEN — deployed,
+awaiting suitable production observations. Recheck at every checkpoint close,
+after deployment where one exists, reusing existing evidence first. Record
+PASS/FAIL/NO_SUITABLE_DATA; do not poll in the background or collect to manufacture
+acceptance. Use the exact MASTER_PLAN protocol and retain any broader-read gates.
+This supersedes old pending-review/release wording below for the deployed scope.
+
 ## Final website/incident-link increment — 2026-12-09
 
 This section supersedes earlier publication/deployment and missing-local-evidence

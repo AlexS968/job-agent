@@ -39,12 +39,13 @@ public class HimalayasIntakeService {
     private final SourceContentDigest digests;
     private final HimalayasFactsService facts;
     private final Clock clock;
+    private final com.alexs.jobagent.skills.service.SkillCaptureService skills;
     private final TransactionTemplate transaction;
 
     public HimalayasIntakeService(HimalayasSearchAdapter search, AgentRunService runs,
                                   SourceItemRepository sources, SourceObservationService observations, VacancyPersistenceService vacancies,
                                   CandidateAssessmentService candidates, OutboxService outbox,
-                                  SourceContentDigest digests, HimalayasFactsService facts, Clock clock, PlatformTransactionManager manager) {
+                                  SourceContentDigest digests, HimalayasFactsService facts, Clock clock, PlatformTransactionManager manager, com.alexs.jobagent.skills.service.SkillCaptureService skills) {
         this.search = search;
         this.runs = runs;
         this.sources = sources;
@@ -55,6 +56,7 @@ public class HimalayasIntakeService {
         this.digests = digests;
         this.facts = facts;
         this.clock = clock;
+        this.skills = skills;
         this.transaction = new TransactionTemplate(manager);
     }
 
@@ -141,6 +143,7 @@ public class HimalayasIntakeService {
             outbox.vacancyUpdated(stored.vacancyId(), runId);
         }
         facts.store(sourceId, snapshot.rawPayload());
+        skills.captureNew(sourceId,posting.description());
         runs.succeedLive(runId, RunResultDTO.valueOf(stored.change().name()));
         return new PostingOutcome(stored.change(), assessment != null && "CANDIDATE".equals(assessment.decision()));
     }

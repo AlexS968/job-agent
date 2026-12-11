@@ -247,8 +247,9 @@ validated state without resubmitting an uncertain request.
   release. Do not expand to a general document editor.
 - Application/outcome labels and the initial manual confirmation workflow.
 
-These are phase-specific design decisions, not reasons to stall the offline 10.3
-contract once the 10.2 gate is closed. Rule suggestions from rejection reasons
+These are phase-specific design decisions, not reasons to stall pure offline
+10.3 A, authorized by the owner on 2026-12-10 with BUG-001/003 observation retained
+at checkpoint close under MASTER_PLAN. Rule suggestions from rejection reasons
 remain a deferred owner wish: revisit after enough distinct owner decisions reveal
 repeatable patterns, with a sample threshold and each rule approved before use.
 They are not dropped or part of the current 10.3/10.4 implementation core.

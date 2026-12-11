@@ -28,7 +28,7 @@ function app(storage = new SessionStore(), owner = "synthetic-owner") {
     if (!elements.has(key)) elements.set(key, new Element());
     return elements.get(key);
   }, querySelectorAll: () => [], createElement: tag => new Element(tag)};
-  const context = vm.createContext({document, URL, URLSearchParams, sessionStorage: storage,
+  const context = vm.createContext({document, URL, URLSearchParams, TextEncoder, crypto:require("node:crypto").webcrypto, sessionStorage: storage,
     atob: value => Buffer.from(value,"base64").toString("binary"),
     location: {href: "https://example.test/", hash: ""}, window: {addEventListener() {}},
     fetch: async () => ({ok: true, json: async () => ({feedbackEnabled: true})}),
@@ -896,4 +896,144 @@ test("quality report renders safe outbound examples and leaves unsafe examples a
   const links=nodes.filter(n=>n.tag==="a");
   assert.equal(links.length,1);assert.equal(links[0].target,"_blank");assert.equal(links[0].rel,"noopener noreferrer");
   assert.match(section.textContent,/Unsafe example/);
+});
+
+
+// Real app.js skills flows; DOM and HTTP transport are synthetic, not a browser acceptance.
+const skillIdentity="78efb7c7-e1dd-4cfe-ae1f-a886914b2138", inventoryZero="00000000-0000-0000-0000-000000000000";
+const skillPayload=()=>({level:"NOT_ASSESSED",years:null,version:null,languageLevel:null,qualificationConfirmed:null,evidence:"",from:[],dictionaryVersion:"dictionary-b-v1"});
+const skillData=(extra={})=>({skill:{skillId:skillIdentity,name:"Java",kind:"TECHNOLOGY",active:true},assessment:null,
+  remapFrom:[],previousAssessments:[],nextOffset:null,inventoryRevision:inventoryZero,dictionaryVersion:"dictionary-b-v1",...extra});
+const walkSkills=node=>[node,...(node?.children||[]).flatMap(n=>typeof n==="object"?walkSkills(n):[])];
+const skillControl=(context,label)=>walkSkills(context.document.querySelector("#skills-editor")).find(n=>n.tag==="label"&&n.textContent.startsWith(label)).children.find(n=>typeof n==="object");
+const skillAction=(context,text)=>walkSkills(context.document.querySelector("#skills-editor")).find(n=>n.tag==="button"&&n.textContent===text);
+const skillReply=(body,status=200)=>({ok:status>=200&&status<300,status,json:async()=>body});
+function skillsApp(storage, data=skillData()) {
+  const context=app(storage);context.location.hash="#skills";
+  context.skillRead=async url=>skillReply(new URL(url,"https://example.test").searchParams.get("action")==="assessment"?data:{items:[],nextOffset:null,inventoryRevision:inventoryZero,dictionaryVersion:"dictionary-b-v1"});
+  vm.runInContext('readRecovery.read=skillRead',context);return context;
+}
+const openSkills=context=>vm.runInContext('openSkillEditor("'+skillIdentity+'")',context);
+
+test("skills inventory renders selected demand order and separates display-only competencies",async()=>{
+  const context=skillsApp();context.skillRead=async()=>skillReply({items:[
+    {skillId:skillIdentity,name:"Java",kind:"TECHNOLOGY",demand:4,active:true,assessment:skillPayload()},
+    {skillId:skillIdentity,name:"Teamwork",kind:"COMPETENCY",demand:0,assessment:null}],nextOffset:null});
+  vm.runInContext('readRecovery.read=skillRead',context);await vm.runInContext('loadSkills()',context);
+  const text=context.document.querySelector("#skills-results").textContent;
+  assert.ok(text.indexOf("Java")<text.indexOf("Teamwork"));assert.match(text,/Interested vacancies: 4/);assert.match(text,/Display-only competency/);
+  assert.equal(walkSkills(context.document.querySelector("#skills-results")).filter(n=>n.tag==="button").length,1);
+});
+
+test("skills Save seals full request before HTTP; uncertain save reloads and retries exactly",async()=>{
+  const storage=new SessionStore(),context=skillsApp(storage);await openSkills(context);
+  skillControl(context,"Proficiency").value="GOOD";skillControl(context,"Your evidence").value="Synthetic note";
+  const posts=[];context.fetch=async(_url,options)=>{const request=JSON.parse(options.body);posts.push(request);assert.match([...storage.data.keys()].join(),/skills-pending/);return skillReply({},503);};
+  await skillAction(context,"Save assessment").listeners.click();assert.equal(posts.length,1);
+  const retained=JSON.parse(JSON.stringify(vm.runInContext('readSkillPending()',context)));assert.equal(retained.payload.level,"GOOD");
+  const restored=skillsApp(storage);restored.request=retained;
+  restored.fetch=async(_url,options)=>{assert.deepEqual(JSON.parse(options.body),retained);return skillReply({saved:true,replayed:true,requestId:retained.requestId,skillId:retained.skillId,payload:retained.payload,revision:"11111111-1111-4111-8111-111111111111"});};
+  await vm.runInContext('sendSkillRequest(request)',restored);assert.equal(vm.runInContext('readSkillPending()',restored),null);
+  assert.match(restored.document.querySelector("#skills-freshness").textContent,/already saved/);
+});
+
+test("skills cancel/storage failure and unresolved UUID conflict never fabricate success",async()=>{
+  const context=skillsApp();await openSkills(context);let posts=0;context.fetch=async()=>{posts++;return skillReply({},409);};
+  await skillAction(context,"Cancel").listeners.click();assert.equal(posts,0);assert.equal(vm.runInContext('readSkillPending()',context),null);
+  await openSkills(context);context.sessionStorage.setItem=()=>{throw Error("Synthetic storage blocked");};
+  await skillAction(context,"Save assessment").listeners.click();assert.equal(posts,0);
+  assert.match(context.document.querySelector("#skills-editor").textContent,/storage blocked/);
+  const conflict=skillsApp();await openSkills(conflict);conflict.fetch=async()=>skillReply({},409);
+  await skillAction(conflict,"Save assessment").listeners.click();assert.ok(vm.runInContext('readSkillPending()',conflict));
+  assert.match(conflict.document.querySelector("#skills-state").textContent,/conflicts/);
+  for(const [status,label] of [[400,/rejected as invalid/],[403,/not authorized/]]) {
+    const denied=skillsApp();await openSkills(denied);denied.fetch=async()=>skillReply({},status);
+    await skillAction(denied,"Save assessment").listeners.click();assert.ok(vm.runInContext('readSkillPending()',denied));
+    assert.match(denied.document.querySelector("#skills-state").textContent,label);
+  }
+});
+
+test("language/qualification controls require explicit evidence and do not infer generic levels",async()=>{
+  for(const [kind,label,value,field] of [["LANGUAGE","Confirmed CEFR","C1","languageLevel"],["CERTIFICATION","Qualification evidence","yes","qualificationConfirmed"]]) {
+    const context=skillsApp(undefined,skillData({skill:{skillId:skillIdentity,name:kind,kind,active:true}}));await openSkills(context);
+    assert.equal(walkSkills(context.document.querySelector("#skills-editor")).filter(n=>n.tag==="label"&&n.textContent.startsWith("Proficiency")).length,0);
+    skillControl(context,label).value=value;let captured;
+    context.fetch=async(_url,options)=>{captured=JSON.parse(options.body);return skillReply({},503);};
+    await skillAction(context,"Save assessment").listeners.click();assert.equal(captured.payload.level,"NOT_ASSESSED");assert.equal(captured.payload[field],kind==="LANGUAGE"?"C1":true);
+  }
+});
+
+test("explicit remap preserves conflicting old evidence, never clones levels, and requires confirmation",async()=>{
+  const old=["aaaaaaaa-aaaa-4aaa-8aaa-000000000001","aaaaaaaa-aaaa-4aaa-8aaa-000000000002"];
+  const data=skillData({remapFrom:old,previousAssessments:old.map((id,i)=>({skillId:id,name:"Old "+i,assessment:{...skillPayload(),level:i?"EXCELLENT":"BASIC",evidence:"Prior evidence "+i}}))});
+  const context=skillsApp(undefined,data);await openSkills(context);let posts=[];context.fetch=async(_url,options)=>{posts.push(JSON.parse(options.body));return skillReply({},503);};
+  assert.equal(skillControl(context,"Proficiency").value,"NOT_ASSESSED");assert.match(context.document.querySelector("#skills-editor").textContent,/Prior evidence 0.*Prior evidence 1/);
+  await skillAction(context,"Save assessment").listeners.click();assert.equal(posts.length,0);
+  skillControl(context,"I reviewed").checked=true;skillControl(context,"Proficiency").value="GOOD";
+  await skillAction(context,"Save assessment").listeners.click();assert.equal(posts.length,1);assert.deepEqual(posts[0].payload.from,old);assert.equal(posts[0].skillId,skillIdentity);assert.equal(posts[0].payload.level,"GOOD");
+});
+
+test("late skills completion after owner/session change cannot clear a newer owner's pending record",async()=>{
+  const context=skillsApp();await openSkills(context);let finish;context.fetch=()=>new Promise(resolve=>{finish=resolve;});
+  const write=skillAction(context,"Save assessment").listeners.click();await Promise.resolve();
+  const pending=JSON.parse(JSON.stringify(vm.runInContext('readSkillPending()',context)));
+  vm.runInContext('feedbackOwner="new-owner";sessionEpoch="new-epoch";',context);
+  context.sessionStorage.setItem("job-agent-skills-pending-v1:"+encodeURIComponent("new-owner"),JSON.stringify(pending));
+  finish(skillReply({saved:true,requestId:pending.requestId,skillId:pending.skillId,payload:pending.payload,revision:"11111111-1111-4111-8111-111111111111"}));await write;
+  assert.equal(context.sessionStorage.length,2);assert.ok(vm.runInContext('readSkillPending()',context));
+});
+
+const comparisonFixture=JSON.parse(fs.readFileSync(path.join(__dirname,"fixtures/comparison.json"),"utf8"));
+test("persisted comparison preserves outcomes, strengths, AND/OR, mentions and clipped proof",()=>{
+  const context=app();const value=JSON.parse(JSON.stringify(comparisonFixture));context.comparison=value;
+  const panel=vm.runInContext('comparisonPanel(comparison,true)',context);
+  for(const label of ["Required", "Preferred", "Strength unknown", "Covered 1", "Gap 1", "Needs assessment 1", "Related evidence only 1", "ALL", "ANY", "Source mention", "version 17", "shortened", "Partial"]) assert.ok(panel.textContent.includes(label),label);
+  const walk=node=>[node,...(node.children||[]).flatMap(walk)];const leaves=walk(panel);assert.ok(!leaves.some(node=>node.tag==="script"));assert.ok(panel.textContent.includes("<script>"));
+});
+test("comparison status is never converted to zero gaps and inventory writes invalidate visible results",()=>{
+  const context=app();
+  for(const state of ["PENDING","STALE","NO_EVIDENCE","FAILED","NO_SOURCE_TEXT","OVERSIZE","UNAVAILABLE","CONTEXT_CHANGED"]) {
+    context.comparison={state};const lines=vm.runInContext('comparisonSummary(comparison)',context);assert.equal(lines.length,1);assert.ok(!lines[0].includes("Gap 0"));
+  }
+  context.comparison=comparisonFixture;const card=vm.runInContext('comparisonPanel(comparison)',context);
+  context.document.querySelectorAll=()=>[card];vm.runInContext('invalidateDisplayedComparisons()',context);
+  assert.match(card.textContent,/pending/);assert.doesNotMatch(card.textContent,/Current/);
+});
+
+function comparisonPagingApp(next) {
+  const context=app();const value=JSON.parse(JSON.stringify(comparisonFixture));value.identity="a".repeat(64);value.nextOffset=7;
+  context.comparison=value;context.nextComparison=next;
+  vm.runInContext('readRecovery.read=async()=>({ok:true,json:async()=>nextComparison});invalidations=[];',context);
+  const panel=vm.runInContext('comparisonPanel(comparison,true,{vacancyId:10},"alex-de",data=>invalidations.push(data))',context);panel.isConnected=true;
+  const button=panel.children.find(node=>node.tag==="button");button.remove=()=>{panel.children=panel.children.filter(node=>node!==button);};
+  return {context,panel,button};
+}
+test("comparison paging preserves groups and clears old counts when identity or freshness changes",async()=>{
+  const original=JSON.parse(JSON.stringify(comparisonFixture));original.identity="a".repeat(64);original.nextOffset=null;original.items=[{index:7,parent:3,name:"Next evidence",strength:"UNKNOWN",outcome:"NOT_ASSESSED",sourceExcerpt:"New proof"}];
+  const normal=comparisonPagingApp(original);await normal.button.listeners.click();assert.match(normal.panel.textContent,/Next evidence/);assert.match(normal.panel.textContent,/Within group 4/);
+  const changed=comparisonPagingApp({...original,identity:"b".repeat(64)});await changed.button.listeners.click();assert.match(changed.panel.textContent,/identity changed/);assert.doesNotMatch(changed.panel.textContent,/Current skills/);assert.equal(changed.context.invalidations[0].state,"PENDING");
+  const stale=comparisonPagingApp({state:"STALE"});await stale.button.listeners.click();assert.match(stale.panel.textContent,/stale/);assert.doesNotMatch(stale.panel.textContent,/Covered 1/);
+});
+test("comparison paging late completion after profile or owner switch cannot repaint",async()=>{
+  for(const change of ['profile="alex-at";','feedbackOwner="other";sessionEpoch="new";']) {
+    const {context,panel,button}=comparisonPagingApp({});let finish;context.finishRead=resolve=>{finish=resolve;};
+    vm.runInContext('readRecovery.read=()=>new Promise(resolve=>finishRead(resolve));',context);
+    const read=button.listeners.click();await Promise.resolve();vm.runInContext(change,context);
+    finish({ok:true,json:async()=>({state:"STALE"})});await read;
+    assert.equal(context.invalidations.length,0);assert.doesNotMatch(panel.textContent,/Comparison is stale/);
+  }
+});
+test("409-style vacancy rerender retains comparison states without replacing saved decisions",()=>{
+  const context=app();context.example={vacancyId:10,title:"Synthetic",url:"https://example.test/1",ownerDecision:"NEED_MORE_INFO",ownerReasons:["SALARY_UNKNOWN","REMOTE_POLICY_UNKNOWN"],sourceFacts:{},comparison:comparisonFixture};
+  const card=vm.runInContext('renderVacancy(example,"alex-de")',context);assert.match(card.textContent,/Covered 1/);
+  context.example.comparison={state:"STALE"};context.card=card;vm.runInContext('renderVacancy(example,"alex-de",card)',context);
+  assert.match(card.textContent,/stale/);assert.doesNotMatch(card.textContent,/Covered 1/);assert.match(card.textContent,/clarification/i);
+});
+
+test("negated comparison evidence is separate from assessable partitions",()=>{
+  const context=app();const value=JSON.parse(JSON.stringify(comparisonFixture));
+  value.items=[{index:0,parent:null,name:"Docker",strength:"UNKNOWN",outcome:"NOT_ASSESSED",displayOnly:true,reason:"NEGATED_REQUIREMENT",sourceExcerpt:"Docker not required"}];
+  context.comparison=value;const panel=vm.runInContext('comparisonPanel(comparison,true)',context);
+  assert.match(panel.textContent,/Negated requirement — excluded from requirement counts/);
+  assert.match(panel.textContent,/Docker not required/);
 });

@@ -1,0 +1,357 @@
+package com.alexs.jobagent;
+
+import static org.junit.jupiter.api.Assertions.*;
+import com.alexs.jobagent.skills.service.*;
+import com.alexs.jobagent.source.service.*;
+import com.alexs.jobagent.source.dto.*;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.json.JsonMapper;
+
+@SpringBootTest
+class SkillsPipelineIT {
+    private static final PostgreSQLContainer POSTGRES=new PostgreSQLContainer("postgres:17.11-alpine")
+        .withDatabaseName("skills_test").withUsername("test_user").withPassword("synthetic_test_secret_123");
+    static { POSTGRES.start(); }
+    @DynamicPropertySource static void database(DynamicPropertyRegistry r) {
+        r.add("spring.datasource.url",POSTGRES::getJdbcUrl);r.add("spring.datasource.username",POSTGRES::getUsername);r.add("spring.datasource.password",POSTGRES::getPassword);
+    }
+    private static final Instant OBSERVED=Instant.parse("2026-12-10T12:00:00Z");
+    private static final String ISSUER="https://cognito-idp.us-east-1.amazonaws.com/synthetic";
+    @Autowired JdbcTemplate jdbc;
+    @Autowired JsonMapper json;
+    @Autowired GreenhouseIngestionService greenhouse;
+    @Autowired LeverIngestionService lever;
+    @Autowired SkillsRefreshService refresh;
+    @Autowired SkillCaptureService capture;
+    @Autowired com.alexs.jobagent.evaluation.service.EvaluationService evaluations;
+    @Autowired com.alexs.jobagent.evaluation.service.ProfileFileService profiles;
+    @Autowired PlatformTransactionManager manager;
+    @BeforeEach void reset() {
+        jdbc.execute("SET client_min_messages=warning");
+        jdbc.execute("TRUNCATE skill_inventory_heads,account_external_identities,agent_accounts,source_items,vacancies,employers,agent_runs RESTART IDENTITY CASCADE");
+        jdbc.update("UPDATE skills_config SET source_ceiling=0,policy_version='matching-b-v3',dictionary_version='dictionary-b-v1',strength_version='strength-en-de-b-v2',constraint_version='constraints-en-de-b-v2' WHERE singleton");
+    }
+    @AfterEach void restoreProjectionAfterHistoricalV51Replay() {
+        String definition=jdbc.queryForObject("SELECT pg_get_functiondef('skills_card_json(text,text,bigint)'::regprocedure)",String.class);
+        if(definition.contains("dictionary-scanner-b-v2/rendered-text-b-v1"))jdbc.execute(definition.replace("dictionary-scanner-b-v2/rendered-text-b-v1","dictionary-scanner-b-v2/rendered-text-b-v2"));
+    }
+    private GreenhouseListingDTO job(String id,String text) {
+        return new GreenhouseListingDTO(id,"Java backend engineer","Germany",text,"https://boards.greenhouse.io/example/jobs/"+id,OBSERVED.minusSeconds(86400),json.readTree("{\"id\":\""+id+"\",\"content\":"+json.writeValueAsString(text)+"}"));
+    }
+    private void ingest(String id,String text) { greenhouse.ingest(new GreenhouseBoardDTO("example","Synthetic employer"),job(id,text),OBSERVED); }
+    private int count(String table) { return jdbc.queryForObject("SELECT count(*) FROM "+table,Integer.class); }
+    private void owner() { jdbc.queryForObject("SELECT bootstrap_owner_account(?,?)",UUID.class,ISSUER,"skills-owner"); }
+    private String state(long vacancy) { return jdbc.queryForObject("SELECT skills_read(?,?,'alex-de','card',jsonb_build_object('vacancyId',?))->>'state'",String.class,ISSUER,"skills-owner",vacancy); }
+    @Autowired com.alexs.jobagent.evaluation.service.ExtractionInputService frozenV3Inputs;
+    @Autowired com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy ruleRevisions;
+    @Autowired com.alexs.jobagent.vacancy.service.VacancyReadService primaryRead;
+    @Autowired SourceEvidenceService primarySource;
+    private record PreservedPrimaryDTO(String sourceRows,String inputs,String evaluations,String revision,
+        com.alexs.jobagent.evaluation.dto.ExtractionInputDTO frozenV3,String context) { }
+    private PreservedPrimaryDTO primaryIdentity(long vacancy) {
+        return new PreservedPrimaryDTO(
+            jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id)::text FROM source_items s JOIN vacancy_sources vs ON vs.source_item_id=s.id WHERE vs.vacancy_id=?",String.class,vacancy),
+            jdbc.queryForObject("SELECT (to_jsonb(i)-'refreshed_at')::text FROM vacancy_evaluation_inputs i WHERE vacancy_id=?",String.class,vacancy),
+            jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id)::text FROM vacancy_evaluations e WHERE vacancy_id=?",String.class,vacancy),
+            ruleRevisions.revision(primaryRead.read(vacancy),primarySource.latestForVacancy(vacancy)),frozenV3Inputs.load(vacancy),
+            jdbc.queryForObject("SELECT telegram_review_card('alex-de','skills-owner',9223372036854775807,NULL,?,'ALL')->>'contextHash'",String.class,vacancy));
+    }
+    private static void assertUnchangedPrimary(PreservedPrimaryDTO before,PreservedPrimaryDTO after) {
+        assertEquals(before.sourceRows(),after.sourceRows());assertEquals(before.inputs(),after.inputs());
+        assertEquals(before.evaluations(),after.evaluations());assertEquals(before.revision(),after.revision());assertEquals(before.frozenV3(),after.frozenV3());
+    }
+    private com.alexs.jobagent.evaluation.dto.LoadedProfileDTO preservationProfile() {
+        var dto=new com.alexs.jobagent.evaluation.dto.SearchProfileDTO("alex-de","preservation-fixture-v1","DE",List.of("Java"),List.of("engineer"),List.of(),List.of(),List.of(),false,null);
+        return profiles.loadJson(json.writeValueAsString(dto));
+    }
+    @Test void existingLeverDescriptionAndAllPrimaryIdentitiesSurviveSupplementaryCaptureSeparation() throws Exception {
+        owner();jdbc.update("UPDATE skills_config SET source_ceiling=9223372036854775807");
+        String primary="<p>Java backend engineer. Original primary description.</p>";
+        var payload=json.createObjectNode().put("id","preserve-lever").put("text","Java Backend Engineer").put("hostedUrl","https://jobs.lever.co/example/preserve-lever").put("description",primary);
+        payload.putObject("categories").put("location","Germany");
+        payload.putArray("lists").addObject().put("text","Requirements").put("content","<li>Docker</li>");
+        payload.put("additional","<h3>Preferred skills:</h3><ul><li>Go</li></ul>");
+        var site=new LeverSiteDTO("global","example","Synthetic employer");
+        // Explicit pre-B-01 primary fixture; not obtained from the changed adapter.
+        lever.ingest(site,new LeverListingDTO("preserve-lever","Java Backend Engineer","Germany",null,primary,"https://jobs.lever.co/example/preserve-lever",null,payload),OBSERVED);
+        long vacancy=jdbc.queryForObject("SELECT id FROM vacancies",Long.class);
+        var profile=preservationProfile();evaluations.evaluate(profile,0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        var before=primaryIdentity(vacancy);String fullInputBefore=jdbc.queryForObject("SELECT to_jsonb(i)::text FROM vacancy_evaluation_inputs i WHERE vacancy_id=?",String.class,vacancy);assertEquals(primary,before.frozenV3().sourceFields().get("description"));assertNotNull(before.context());
+        jdbc.update("UPDATE skills_config SET source_ceiling=(SELECT max(id) FROM source_items)");
+        // A later observation may legitimately change date/provenance context even in the pre-B-01 path.
+        lever.ingest(site,new LeverListingDTO("preserve-lever","Java Backend Engineer","Germany",null,primary,"https://jobs.lever.co/example/preserve-lever",null,payload),OBSERVED.plusSeconds(3600));
+        var expectedAfterObservation=primaryIdentity(vacancy);assertUnchangedPrimary(before,expectedAfterObservation);
+        var transport=org.mockito.Mockito.mock(BoundedSourceHttpTransport.class);
+        org.mockito.Mockito.when(transport.get(org.mockito.ArgumentMatchers.any(java.net.URI.class))).thenReturn(new BoundedSourceHttpTransport.Response(200,json.writeValueAsBytes(List.of(payload)),Map.of()));
+        var parsed=new LeverSourceAdapter(transport,json,Clock.fixed(OBSERVED.plusSeconds(3600),ZoneOffset.UTC)).fetch(site).listings().getFirst();
+        assertEquals(primary,parsed.description());assertTrue(parsed.skillsCaptureInput().content().contains("Docker"));
+        assertEquals(com.alexs.jobagent.vacancy.dto.VacancyChangeDTO.UNCHANGED,lever.ingest(site,parsed,OBSERVED.plusSeconds(3600)).change());
+        assertEquals(expectedAfterObservation,primaryIdentity(vacancy));assertEquals(fullInputBefore,jdbc.queryForObject("SELECT to_jsonb(i)::text FROM vacancy_evaluation_inputs i WHERE vacancy_id=?",String.class,vacancy));assertEquals(primary,primaryRead.read(vacancy).description());
+        var replay=evaluations.evaluate(profile,0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);assertEquals(0,replay.created());assertEquals(1,replay.alreadyCurrent());
+        assertEquals(expectedAfterObservation,primaryIdentity(vacancy));assertEquals(0,count("skill_public_requirements"));assertEquals(0,count("extraction_work"));
+        assertEquals(0,refresh.refreshUntil(Instant.now().plusSeconds(10)).publicReady());
+    }
+    @Test void existingEncodedGreenhouseDescriptionAndIdentitiesRemainUnchangedOnLaterObservation() throws Exception {
+        owner();jdbc.update("UPDATE skills_config SET source_ceiling=9223372036854775807");
+        String primary="&lt;h3&gt;Requirements:&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Java&lt;/li&gt;&lt;li&gt;Docker&lt;/li&gt;&lt;/ul&gt;";
+        var payload=json.createObjectNode().put("id",9001).put("title","Java Backend Engineer").put("absolute_url","https://boards.greenhouse.io/example/jobs/9001").put("content",primary).put("updated_at",OBSERVED.minusSeconds(86400).toString());
+        payload.putObject("location").put("name","Germany");var board=new GreenhouseBoardDTO("example","Synthetic employer");
+        greenhouse.ingest(board,new GreenhouseListingDTO("9001","Java Backend Engineer","Germany",primary,"https://boards.greenhouse.io/example/jobs/9001",OBSERVED.minusSeconds(86400),payload),OBSERVED);
+        long vacancy=jdbc.queryForObject("SELECT id FROM vacancies",Long.class);var profile=preservationProfile();evaluations.evaluate(profile,0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        var before=primaryIdentity(vacancy);String fullInputBefore=jdbc.queryForObject("SELECT to_jsonb(i)::text FROM vacancy_evaluation_inputs i WHERE vacancy_id=?",String.class,vacancy);assertEquals(primary,before.frozenV3().sourceFields().get("description"));assertNotNull(before.context());
+        jdbc.update("UPDATE skills_config SET source_ceiling=(SELECT max(id) FROM source_items)");
+        greenhouse.ingest(board,new GreenhouseListingDTO("9001","Java Backend Engineer","Germany",primary,"https://boards.greenhouse.io/example/jobs/9001",OBSERVED.minusSeconds(86400),payload),OBSERVED.plusSeconds(3600));
+        var expectedAfterObservation=primaryIdentity(vacancy);assertUnchangedPrimary(before,expectedAfterObservation);
+        var transport=org.mockito.Mockito.mock(BoundedSourceHttpTransport.class);
+        org.mockito.Mockito.when(transport.get(org.mockito.ArgumentMatchers.any(java.net.URI.class))).thenReturn(new BoundedSourceHttpTransport.Response(200,json.writeValueAsBytes(Map.of("jobs",List.of(payload))),Map.of()));
+        var parsed=new GreenhouseSourceAdapter(transport,json,Clock.fixed(OBSERVED.plusSeconds(3600),ZoneOffset.UTC)).fetch(board).listings().getFirst();assertEquals(primary,parsed.description());
+        assertTrue(SkillCaptureService.publicText(parsed.skillsCaptureInput().content()).contains("- Docker"));
+        assertEquals(com.alexs.jobagent.vacancy.dto.VacancyChangeDTO.UNCHANGED,greenhouse.ingest(board,parsed,OBSERVED.plusSeconds(3600)).change());
+        assertEquals(expectedAfterObservation,primaryIdentity(vacancy));assertEquals(fullInputBefore,jdbc.queryForObject("SELECT to_jsonb(i)::text FROM vacancy_evaluation_inputs i WHERE vacancy_id=?",String.class,vacancy));assertEquals(primary,primaryRead.read(vacancy).description());
+        var replay=evaluations.evaluate(profile,0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);assertEquals(0,replay.created());assertEquals(1,replay.alreadyCurrent());
+        assertEquals(expectedAfterObservation,primaryIdentity(vacancy));assertEquals(0,count("skill_public_requirements"));assertEquals(0,count("extraction_work"));
+    }
+    @Test void oversizedAndUnavailableSupplementarySectionsDoNotBreakTheLeverPageOrPrimaryPersistence() throws Exception {
+        owner();
+        var huge=json.createObjectNode().put("id","huge").put("text","Java Backend Engineer").put("hostedUrl","https://jobs.lever.co/example/huge").put("description","Original small primary description");
+        huge.putArray("lists").addObject().put("text","Requirements").put("content","X".repeat(1_000_000));
+        var unavailable=huge.deepCopy().put("id","unavailable").put("hostedUrl","https://jobs.lever.co/example/unavailable");
+        unavailable.putArray("lists").addObject().put("text","Requirements").putObject("content").put("unexpected",true);
+        var valid=huge.deepCopy().put("id","valid").put("hostedUrl","https://jobs.lever.co/example/valid");valid.putArray("lists").addObject().put("text","Requirements").put("content","<li>Java</li>");
+        var transport=org.mockito.Mockito.mock(BoundedSourceHttpTransport.class);org.mockito.Mockito.when(transport.get(org.mockito.ArgumentMatchers.any(java.net.URI.class))).thenReturn(new BoundedSourceHttpTransport.Response(200,json.writeValueAsBytes(List.of(huge,unavailable,valid)),Map.of()));
+        var site=new LeverSiteDTO("global","example","Synthetic employer");var page=new LeverSourceAdapter(transport,json,Clock.fixed(OBSERVED,ZoneOffset.UTC)).fetch(site);assertEquals(3,page.listings().size());
+        for(var posting:page.listings())lever.ingest(site,posting,OBSERVED);
+        assertEquals(3,count("vacancies WHERE description='Original small primary description'"));
+        assertEquals(1,count("skill_public_requirements WHERE status='OVERSIZE' AND source_text IS NULL AND source_digest IS NULL"));
+        assertEquals(1,count("skill_public_requirements WHERE status='FAILED' AND error_category='CAPTURE_INPUT_UNAVAILABLE' AND source_text IS NULL"));
+        var result=refresh.refreshUntil(Instant.now().plusSeconds(10));assertEquals(1,result.publicReady());assertEquals(0,result.failed());
+        assertEquals(1,count("skill_public_requirements WHERE status='READY'"));
+    }
+
+    @Test void documentedProviderAdaptersPersistTheCompleteRenderedRequirements() throws Exception {
+        owner();
+        var payload=json.createObjectNode().put("id","provider-1").put("text","Java Engineer").put("hostedUrl","https://jobs.lever.co/example/provider-1").put("description","<h3>Requirements:</h3><ul><li>Java</li></ul>");
+        payload.putArray("lists").addObject().put("text","Requirements").put("content","<li>Docker</li>");
+        payload.put("additional","<h3>Preferred skills:</h3><ul><li>Go</li></ul>");
+        var transport=org.mockito.Mockito.mock(BoundedSourceHttpTransport.class);
+        org.mockito.Mockito.when(transport.get(org.mockito.ArgumentMatchers.any(java.net.URI.class))).thenReturn(new BoundedSourceHttpTransport.Response(200,json.writeValueAsBytes(List.of(payload)),Map.of()));
+        var site=new LeverSiteDTO("global","example","Synthetic employer");
+        var posting=new LeverSourceAdapter(transport,json,Clock.fixed(OBSERVED,ZoneOffset.UTC)).fetch(site).listings().getFirst();
+        assertEquals("<h3>Requirements:</h3><ul><li>Java</li></ul>",posting.description());
+        lever.ingest(site,posting,OBSERVED);
+        var gh=json.createObjectNode().put("id",4242).put("title","Java Engineer").put("absolute_url","https://boards.greenhouse.io/example/jobs/4242").put("content","&lt;h3&gt;Requirements:&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Java&lt;/li&gt;&lt;li&gt;Docker&lt;/li&gt;&lt;/ul&gt;");
+        org.mockito.Mockito.when(transport.get(org.mockito.ArgumentMatchers.any(java.net.URI.class))).thenReturn(new BoundedSourceHttpTransport.Response(200,json.writeValueAsBytes(Map.of("jobs",List.of(gh))),Map.of()));
+        var board=new GreenhouseBoardDTO("example","Synthetic employer");
+        greenhouse.ingest(board,new GreenhouseSourceAdapter(transport,json,Clock.fixed(OBSERVED,ZoneOffset.UTC)).fetch(board).listings().getFirst(),OBSERVED);
+        assertEquals("&lt;h3&gt;Requirements:&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Java&lt;/li&gt;&lt;li&gt;Docker&lt;/li&gt;&lt;/ul&gt;",jdbc.queryForObject("SELECT description FROM vacancies WHERE listing_id='4242'",String.class));
+        var result=refresh.refreshUntil(Instant.now().plusSeconds(30));assertEquals(2,result.publicReady());assertEquals(0,result.failed());
+        assertEquals(2,count("skill_public_facts f JOIN skill_dictionary d ON d.id=f.skill_id WHERE d.name='Docker' AND f.role='REQUIREMENT'"));
+        for(var row:jdbc.queryForList("SELECT source_id,source_revision,source_text,document::text doc FROM skill_public_requirements")) {
+            var source=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO(row.get("source_id").toString(),row.get("source_revision").toString(),row.get("source_text").toString());
+            new com.alexs.jobagent.evaluation.requirements.service.RequirementContractValidator().parse(row.get("doc").toString(),source);
+            assertTrue(source.text().contains("- Docker"));assertFalse(source.text().contains("&lt;"));
+        }
+        assertEquals(2,count("source_items WHERE raw_payload::text LIKE '%Docker%'"));
+    }
+    @Test void negatedFactsAndDemandAgreeWithPersistedCoveragePartitions() {
+        owner();ingest("501","Requirements:\n- Java\nDocker not required");ingest("502","Requirements:\n- Java\nDocker not required");
+        var result=refresh.refreshUntil(Instant.now().plusSeconds(30));assertEquals(2,result.publicReady());
+        assertEquals(2,count("skill_public_facts WHERE role='NEGATED'"));
+        assertEquals(2,count("skill_public_facts WHERE role='REQUIREMENT'"));
+    }
+
+    @Test void newSourceWritersScanAndCompareWithVersionedPendingInventory() {
+        owner();ingest("1","<h3>Requirements:</h3><ul><li>Java</li></ul><h3>Tech stack:</h3><ul><li>Docker</li></ul>");
+        lever.ingest(new LeverSiteDTO("global","example","Synthetic employer"),new LeverListingDTO("lever-1","Java engineer","Germany","remote","Required skills: Go, R, C", "https://jobs.lever.co/example/lever-1","https://jobs.lever.co/example/lever-1/apply",json.readTree("{\"id\":\"lever-1\"}")),OBSERVED);
+        assertEquals(2,count("skill_public_requirements"));long vacancy=jdbc.queryForObject("SELECT id FROM vacancies WHERE listing_id='1'",Long.class);
+        for(String profile:List.of("alex-de","alex-at")) {
+            var dto=new com.alexs.jobagent.evaluation.dto.SearchProfileDTO(profile,"skills-synthetic-v1",profile.endsWith("de")?"DE":"AT",List.of("Java"),List.of("engineer"),List.of(),List.of(),List.of(),false,null);
+            evaluations.evaluate(profiles.loadJson(json.writeValueAsString(dto)),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        }
+        assertEquals("PENDING",state(vacancy));
+        var first=refresh.refreshUntil(Instant.now().plusSeconds(30));assertEquals(2,first.publicReady());assertEquals(4,first.comparisonsSaved());assertEquals(0,first.failed());
+        assertEquals("CURRENT",state(vacancy));assertEquals(1,count("skill_public_facts WHERE role='MENTION'"));
+        String raw=jdbc.queryForObject("SELECT document::text FROM skill_public_requirements WHERE source_id=(SELECT source_item_id FROM vacancy_evaluation_inputs WHERE vacancy_id=?)",String.class,vacancy);
+        String payload="{\"level\":\"BASIC\",\"years\":null,\"version\":null,\"languageLevel\":null,\"qualificationConfirmed\":null,\"evidence\":\"Synthetic owner confirmation\",\"from\":[],\"dictionaryVersion\":\"dictionary-b-v1\"}";
+        jdbc.queryForObject("SELECT skills_inventory_write(?,?,'alex-de',?::uuid,'00000000-0000-0000-0000-000000000000','78efb7c7-e1dd-4cfe-ae1f-a886914b2138',?::jsonb)::text",String.class,ISSUER,"skills-owner",UUID.randomUUID().toString(),payload);
+        assertEquals("PENDING",state(vacancy));var second=refresh.refreshUntil(Instant.now().plusSeconds(30));assertEquals(0,second.publicReady());assertEquals(4,second.comparisonsSaved());assertEquals("CURRENT",state(vacancy));
+        assertEquals(1,jdbc.queryForObject("SELECT(result->'summary'->'REQUIRED'->>'COVERED')::integer FROM skill_comparisons WHERE namespace='skills-owner' AND profile_id='alex-de' AND source_id=(SELECT source_item_id FROM vacancy_evaluation_inputs WHERE vacancy_id=?)",Integer.class,vacancy));
+        assertEquals(raw,jdbc.queryForObject("SELECT document::text FROM skill_public_requirements WHERE source_id=(SELECT source_item_id FROM vacancy_evaluation_inputs WHERE vacancy_id=?)",String.class,vacancy));
+        assertEquals(1,count("skill_assessments"));assertEquals(0,count("review_feedback"));assertEquals(0,refresh.refreshUntil(Instant.now().plusSeconds(30)).comparisonsSaved());
+    }
+    @Test void correctedInterpretationPersistsMentionsAndExcludesThemFromDemandAndCoverage() {
+        owner();
+        String text="Requirements:\nExperience building backend systems\n- Java\nYour tasks (day-to-day)\n- Docker";
+        ingest("101",text);ingest("102",text);
+        var profile=new com.alexs.jobagent.evaluation.dto.SearchProfileDTO("alex-de","skills-corrected-v2","DE",List.of("Java"),List.of("engineer"),List.of(),List.of(),List.of(),false,null);
+        evaluations.evaluate(profiles.loadJson(json.writeValueAsString(profile)),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        String expected="00000000-0000-0000-0000-000000000000";
+        String payload="{\"level\":\"GOOD\",\"years\":null,\"version\":null,\"languageLevel\":null,\"qualificationConfirmed\":null,\"evidence\":\"Synthetic owner confirmation\",\"from\":[],\"dictionaryVersion\":\"dictionary-b-v1\"}";
+        for(String name:List.of("Java","Docker")) {
+            String skill=jdbc.queryForObject("SELECT id::text FROM skill_dictionary WHERE name=?",String.class,name);
+            String response=jdbc.queryForObject("SELECT skills_inventory_write(?,?,'alex-de',?::uuid,?::uuid,?::uuid,?::jsonb)::text",String.class,ISSUER,"skills-owner",UUID.randomUUID().toString(),expected,skill,payload);
+            expected=json.readTree(response).path("revision").asText();
+        }
+        var result=refresh.refreshUntil(Instant.now().plusSeconds(30));
+        assertEquals(2,result.publicReady());assertEquals(0,result.failed());assertEquals(4,result.comparisonsSaved());
+        assertEquals(2,count("skill_public_facts WHERE role='MENTION' AND strength='UNKNOWN'"));
+        assertEquals(0,count("skill_public_facts f JOIN skill_dictionary d ON d.id=f.skill_id WHERE d.name='Docker' AND role='REQUIREMENT'"));
+        assertEquals(2,count("skill_public_facts WHERE role='REQUIREMENT' AND strength='REQUIRED'"));
+        assertEquals(4,count("skill_comparisons WHERE policy_version='matching-b-v3' AND(result->'summary'->'REQUIRED'->>'COVERED')::integer=1"));
+        assertTrue(jdbc.queryForObject("SELECT bool_and((i->>'displayOnly')::boolean AND i->'outcome'='null'::jsonb) FROM skill_comparisons c CROSS JOIN LATERAL jsonb_array_elements(c.result->'items') i WHERE i->>'name'='Docker'",Boolean.class));
+        // Valid legacy rows use the explicit existing legacy-owner rule; no fabricated review-v1 context.
+        jdbc.update("INSERT INTO review_feedback(request_id,vacancy_id,evaluation_id,profile_id,profile_version,vacancy_revision,owner_decision) SELECT gen_random_uuid(),vacancy_id,id,profile_id,profile_version,vacancy_revision,'INTERESTED' FROM vacancy_evaluations WHERE profile_id='alex-de'");
+        String demand=jdbc.queryForObject("SELECT skills_read(?,?,'alex-de','demand','{}','skills-owner')::text",String.class,ISSUER,"skills-owner");
+        var items=json.readTree(demand).path("items");assertEquals(1,items.size());assertEquals("Java",items.get(0).path("name").asText());assertEquals(2,items.get(0).path("interested").asInt());
+        String document=jdbc.queryForObject("SELECT document::text FROM skill_public_requirements ORDER BY source_id LIMIT 1",String.class);
+        assertEquals(com.alexs.jobagent.evaluation.requirements.service.RequirementsPolicy.SCANNER,json.readTree(document).path("extractionVersion").asText());
+        assertTrue(document.contains("Experience building backend systems"));
+    }
+    @Test void versionUpgradePreservesOldEvidenceAndBoundariesWithoutRescanningOrReusingItsCache() throws Exception {
+        owner();ingest("101","Requirements:\n- Java\nYour tasks (day-to-day)\n- Docker");
+        ingest("102","Required skills: Go");
+        var ids=jdbc.queryForList("SELECT source_id FROM skill_public_requirements ORDER BY source_id",Long.class);
+        long old=ids.getFirst();long pending=ids.get(1);
+        var raw=jdbc.queryForObject("SELECT source_text FROM skill_public_requirements WHERE source_id=?",String.class,old);
+        var revision=jdbc.queryForObject("SELECT source_revision FROM skill_public_requirements WHERE source_id=?",String.class,old);
+        var input=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO(Long.toString(old),revision,raw);
+        var scanner=new com.alexs.jobagent.evaluation.requirements.service.DictionaryRequirementScanner(new com.alexs.jobagent.skills.config.SkillDictionaryConfiguration().reviewedSkillDictionary());
+        String oldDocument=json.writeValueAsString(scanner.scan(input)).replace("dictionary-scanner-b-v2","dictionary-scanner-b-v1");
+        jdbc.update("DELETE FROM skill_public_requirements");
+        jdbc.update("INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version,document,derived_dictionary,derived_strength,derived_constraints) VALUES(?,?,?,?,'READY','dictionary-scanner-b-v1/rendered-text-b-v1',?::jsonb,'dictionary-b-v1','strength-en-de-b-v1','constraints-en-de-b-v1')",old,revision,raw,input.digest(),oldDocument);
+        String pendingRevision=jdbc.queryForObject("SELECT content_digest FROM source_items WHERE id=?",String.class,pending);
+        jdbc.update("INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version) VALUES(?,?,'Required skills: Go',?,'PENDING','dictionary-scanner-b-v1/rendered-text-b-v1')",pending,pendingRevision,new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO(Long.toString(pending),pendingRevision,"Required skills: Go").digest());
+        jdbc.update("INSERT INTO skill_comparisons(namespace,profile_id,source_id,inventory_revision,dictionary_version,policy_version,strength_version,constraint_version,result) VALUES('skills-owner','alex-de',?,'00000000-0000-0000-0000-000000000000','dictionary-b-v1','matching-b-v1','strength-en-de-b-v1','constraints-en-de-b-v1','{}')",old);
+        jdbc.update("UPDATE skills_config SET policy_version='matching-b-v1',strength_version='strength-en-de-b-v1',constraint_version='constraints-en-de-b-v1'");
+        long floor=jdbc.queryForObject("SELECT source_ceiling FROM skills_config",Long.class);
+        String boundary=jdbc.queryForObject("SELECT coalesce(jsonb_agg(to_jsonb(b)),'[]')::text FROM telegram_intake_boundary b",String.class);
+        String before=jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(w) ORDER BY source_id)::text FROM skill_public_requirements w",String.class);
+        try(var stream=getClass().getResourceAsStream("/db/migration/V51__corrected_dictionary_interpretation.sql")) {
+            jdbc.execute(new String(Objects.requireNonNull(stream).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
+        }
+        assertEquals("matching-b-v2",jdbc.queryForObject("SELECT policy_version FROM skills_config",String.class));
+        assertEquals("STALE",jdbc.queryForObject("SELECT skills_card_json('skills-owner','alex-de',?)->>'state'",String.class,old));
+        assertEquals("STALE",jdbc.queryForObject("SELECT skills_card_json('skills-owner','alex-de',?)->>'state'",String.class,pending));
+        assertEquals(0,refresh.refreshUntil(Instant.now().plusSeconds(30)).publicReady());
+        assertEquals(before,jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(w) ORDER BY source_id)::text FROM skill_public_requirements w",String.class));
+        assertEquals("matching-b-v1",jdbc.queryForObject("SELECT policy_version FROM skill_comparisons",String.class));
+        ingest("103","Java preferred and Go required");
+        var result=refresh.refreshUntil(Instant.now().plusSeconds(30));assertEquals(1,result.publicReady());assertEquals(0,result.failed());
+        assertEquals(1,count("skill_public_facts WHERE strength='PREFERRED'"));assertEquals(1,count("skill_public_facts WHERE strength='REQUIRED'"));
+        assertEquals(before,jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(w) ORDER BY source_id)::text FROM skill_public_requirements w WHERE source_id IN(?,?)",String.class,old,pending));
+        assertEquals(floor,jdbc.queryForObject("SELECT source_ceiling FROM skills_config",Long.class));
+        assertEquals(boundary,jdbc.queryForObject("SELECT coalesce(jsonb_agg(to_jsonb(b)),'[]')::text FROM telegram_intake_boundary b",String.class));
+        assertEquals(0,count("review_feedback"));
+    }
+    @Test void enrollmentFloorExcludesReplayButAllowsNewPostingWithOldPublicationDate() {
+        jdbc.update("UPDATE skills_config SET source_ceiling=?",Long.MAX_VALUE);
+        ingest("1","Required skills: Java");assertEquals(0,count("skill_public_requirements"));
+        long ceiling=jdbc.queryForObject("SELECT max(id) FROM source_items",Long.class);jdbc.update("UPDATE skills_config SET source_ceiling=?",ceiling);
+        ingest("1","Required skills: Java");assertEquals(0,count("skill_public_requirements"));
+        ingest("2","Required skills: Java");assertEquals(1,count("skill_public_requirements"));
+        ingest("2","Required skills: Java");assertEquals(1,count("skill_public_requirements"));
+        assertEquals(ceiling,jdbc.queryForObject("SELECT source_ceiling FROM skills_config",Long.class));
+        assertEquals(1,refresh.refreshUntil(Instant.now().plusSeconds(30)).publicReady());
+    }
+    @Test void failedSupplementaryCaptureRollsBackSavepointOnlyAndNextSourceSucceeds() {
+        jdbc.execute("CREATE FUNCTION synthetic_skills_failure() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF NEW.source_text LIKE '%FailSkill%' THEN RAISE EXCEPTION 'synthetic'; END IF; RETURN NEW;END$$");
+        jdbc.execute("CREATE TRIGGER synthetic_skills_failure BEFORE INSERT ON skill_public_requirements FOR EACH ROW EXECUTE FUNCTION synthetic_skills_failure()");
+        try { ingest("1","Required skills: Java, FailSkill");ingest("2","Required skills: Java");assertEquals(2,count("vacancies"));assertEquals(1,count("skill_public_requirements"));assertEquals(2,count("outbox_events")); }
+        finally { jdbc.execute("DROP TRIGGER synthetic_skills_failure ON skill_public_requirements");jdbc.execute("DROP FUNCTION synthetic_skills_failure()"); }
+    }
+    @Test void publicFailureDoesNotStopFollowingWorkAndRawDocumentIsNotRescanned() {
+        ingest("1","Required skills: Java");ingest("2","Required skills: Go");
+        jdbc.execute("CREATE FUNCTION synthetic_facts_failure() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF NEW.source_id=(SELECT min(source_id) FROM skill_public_requirements) THEN RAISE EXCEPTION 'synthetic';END IF;RETURN NEW;END$$");
+        jdbc.execute("CREATE TRIGGER synthetic_facts_failure BEFORE INSERT ON skill_public_facts FOR EACH ROW EXECUTE FUNCTION synthetic_facts_failure()");
+        try {var result=refresh.refreshUntil(Instant.now().plusSeconds(30));assertEquals(1,result.failed());assertEquals(1,result.publicReady());assertEquals(1,count("skill_public_requirements WHERE status='FAILED'"));}
+        finally { jdbc.execute("DROP TRIGGER synthetic_facts_failure ON skill_public_facts");jdbc.execute("DROP FUNCTION synthetic_facts_failure()"); }
+        assertEquals(1,refresh.refreshUntil(Instant.now().plusSeconds(30)).publicReady());
+        String before=jdbc.queryForObject("SELECT document::text FROM skill_public_requirements ORDER BY source_id LIMIT 1",String.class);
+        jdbc.update("UPDATE skill_public_requirements SET derived_dictionary=NULL");
+        assertEquals(2,refresh.refreshUntil(Instant.now().plusSeconds(30)).publicReady());
+        assertEquals(before,jdbc.queryForObject("SELECT document::text FROM skill_public_requirements ORDER BY source_id LIMIT 1",String.class));
+        assertEquals(2,count("skill_public_facts"));
+    }
+    @Test void expiredBudgetDoesNotStartWorkAndOversizeIsHonest() {
+        ingest("1","Required skills: Java");assertTrue(refresh.refreshUntil(Instant.EPOCH).budgetReached());assertEquals(1,count("skill_public_requirements WHERE status='PENDING'"));
+        ingest("2","技".repeat(100001));assertEquals(1,count("skill_public_requirements WHERE status='OVERSIZE' AND source_text IS NULL AND document IS NULL"));
+        assertEquals(1,refresh.refreshUntil(Instant.now().plusSeconds(30)).publicReady());
+    }
+    @Test void actualApplicationRoleCapturesAndRefreshesWithOnlyTheAdditiveContract() throws Exception {
+        owner();ingest("1","Required skills: Java");
+        long source=jdbc.queryForObject("SELECT id FROM source_items",Long.class);
+        var profile=new com.alexs.jobagent.evaluation.dto.SearchProfileDTO("alex-de","skills-app-v1","DE",List.of("Java"),List.of("engineer"),List.of(),List.of(),List.of(),false,null);
+        evaluations.evaluate(profiles.loadJson(json.writeValueAsString(profile)),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        jdbc.update("DELETE FROM skill_public_requirements");
+        jdbc.execute("DO $$BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_app') THEN CREATE ROLE job_agent_app LOGIN PASSWORD 'synthetic_app_secret_123';END IF;END$$");
+        jdbc.execute("GRANT USAGE ON SCHEMA public TO job_agent_app");
+        // These are pre-existing source/input read contracts; V50 adds no source-table privileges.
+        jdbc.execute("GRANT SELECT(id,source_namespace,input_version,content_digest) ON source_items TO job_agent_app");
+        jdbc.execute("GRANT SELECT(source_item_id) ON vacancy_evaluation_inputs TO job_agent_app");
+        String migration;
+        try(var stream=getClass().getResourceAsStream("/db/migration/V50__dictionary_skill_inventory.sql")) {
+            migration=new String(java.util.Objects.requireNonNull(stream).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+        }
+        jdbc.execute(migration.substring(migration.indexOf("DO $grants$")));
+        var datasource=new org.springframework.jdbc.datasource.SingleConnectionDataSource(POSTGRES.getJdbcUrl(),"job_agent_app","synthetic_app_secret_123",true);
+        try {
+            var runtimeJdbc=new JdbcTemplate(datasource);var runtimeManager=new org.springframework.jdbc.datasource.DataSourceTransactionManager(datasource);
+            var repo=new com.alexs.jobagent.skills.repository.SkillEvidenceRepository(runtimeJdbc);
+            var service=new SkillCaptureService(repo,runtimeManager);
+            new TransactionTemplate(runtimeManager).executeWithoutResult(tx->service.captureNew(source,"Required skills: Java"));
+            assertEquals(1,count("skill_public_requirements"));
+            var runtimeRefresh=new SkillsRefreshService(repo,new com.alexs.jobagent.skills.repository.SkillComparisonRepository(runtimeJdbc,json),
+                new com.alexs.jobagent.skills.config.SkillDictionaryConfiguration().reviewedSkillDictionary(),Clock.systemUTC(),json,runtimeManager);
+            var refreshed=runtimeRefresh.refreshUntil(Instant.now().plusSeconds(30));
+            assertEquals(1,refreshed.publicReady());assertEquals(2,refreshed.comparisonsSaved());assertEquals(0,refreshed.failed());
+            assertEquals(1,count("skill_public_facts"));assertEquals(2,count("skill_comparisons"));
+            assertFalse(runtimeJdbc.queryForObject("SELECT has_table_privilege(current_user,'agent_accounts','SELECT')",Boolean.class));
+            assertFalse(runtimeJdbc.queryForObject("SELECT has_column_privilege(current_user,'skill_public_requirements','source_text','UPDATE')",Boolean.class));
+            assertThrows(org.springframework.dao.DataAccessException.class,()->runtimeJdbc.update("DELETE FROM skill_assessments"));
+        } finally { datasource.destroy(); }
+    }
+
+    @Test void reviewedFileAndInstalledPayloadAgreeAndExplicitLineageLoadsWithoutLevelTransfer() throws Exception {
+        try(var stream=getClass().getResourceAsStream("/requirements/dictionary-b-v1.json")) {
+            assertEquals(json.readTree(java.util.Objects.requireNonNull(stream)),json.readTree(jdbc.queryForObject("SELECT payload::text FROM skill_dictionary_versions WHERE version='dictionary-b-v1'",String.class)));
+        }
+        String fixture="""
+        {"version":"synthetic-merge-v2","initialVersion":"synthetic-initial-v1","entries":[
+        {"id":"aaaaaaaa-aaaa-4aaa-8aaa-000000000001","kind":"TECHNOLOGY","aliases":["First"],"reviewReference":"synthetic","active":false},
+        {"id":"aaaaaaaa-aaaa-4aaa-8aaa-000000000002","kind":"TECHNOLOGY","aliases":["Second"],"reviewReference":"synthetic","active":false},
+        {"id":"aaaaaaaa-aaaa-4aaa-8aaa-000000000003","kind":"TECHNOLOGY","aliases":["Merged"],"reviewReference":"synthetic","active":true}],
+        "lineage":[{"action":"MERGE","version":"synthetic-merge-v2","reviewReference":"synthetic","from":["aaaaaaaa-aaaa-4aaa-8aaa-000000000001","aaaaaaaa-aaaa-4aaa-8aaa-000000000002"],"to":["aaaaaaaa-aaaa-4aaa-8aaa-000000000003"]}]}
+        """;
+        var dictionary=new com.alexs.jobagent.skills.config.SkillDictionaryConfiguration().readDictionary(json.readTree(fixture));
+        var target=dictionary.resolve("First").orElseThrow();
+        assertEquals(2,dictionary.predecessors(target).size());assertEquals("synthetic-merge-v2",dictionary.version());
+        var old=com.alexs.jobagent.evaluation.requirements.model.SkillId.parse("aaaaaaaa-aaaa-4aaa-8aaa-000000000001");
+        var inventory=new com.alexs.jobagent.evaluation.requirements.dto.InventoryDTO("old",Map.of(old,com.alexs.jobagent.evaluation.requirements.dto.InventoryDTO.CapabilityDTO.level(com.alexs.jobagent.evaluation.requirements.dto.InventoryDTO.Level.EXCELLENT)));
+        var source=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO("synthetic","revision","Required skills: First");
+        var document=new com.alexs.jobagent.evaluation.requirements.service.DictionaryRequirementScanner(dictionary).scan(source);
+        var result=new com.alexs.jobagent.evaluation.requirements.service.RequirementMatcher(dictionary,com.alexs.jobagent.evaluation.requirements.service.RequirementsPolicy.approvedB()).match(document,source,inventory);
+        assertEquals("INVENTORY_REMAP_REQUIRED",result.groups().getFirst().reason());assertFalse(result.groups().getFirst().lineage().isEmpty());
+        assertEquals(1,inventory.skills().size());assertFalse(inventory.skills().containsKey(target));
+    }
+
+    @Test void bothProfilesCanRefreshInTheSameBatchWithoutAnArtificialComparisonCap() {
+        owner();for(int i=1;i<=26;i++) ingest(Integer.toString(i),"Required skills: Java");
+        var profile=new com.alexs.jobagent.evaluation.dto.SearchProfileDTO("alex-de","skills-bulk-v1","DE",List.of("Java"),List.of("engineer"),List.of(),List.of(),List.of(),false,null);
+        evaluations.evaluate(profiles.loadJson(json.writeValueAsString(profile)),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        var result=refresh.refreshUntil(Instant.now().plusSeconds(30));
+        assertEquals(26,result.publicReady());assertEquals(52,result.comparisonsSaved());assertEquals(0,result.failed());
+        assertEquals(26,count("skill_comparisons WHERE profile_id='alex-de'"));
+        assertEquals(26,count("skill_comparisons WHERE profile_id='alex-at'"));
+    }
+
+}
