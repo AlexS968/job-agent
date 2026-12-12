@@ -26,3 +26,23 @@ nav a[aria-current="page"]{font-weight:700;background:#e6eff6;border-radius:.35r
 
 .skills-comparison { border-inline-start: .2rem solid #6574b5; padding: .5rem; margin-block: .6rem; overflow-wrap: anywhere; }
 .comparison-entry { border-top: 1px solid #bbb; padding-block: .4rem; }
+
+.skills-table-wrap {overflow-x:auto;}
+.skills-table {width:100%;border-collapse:collapse;font-size:.92rem;}
+.skills-table caption {text-align:left;font-weight:600;margin:.5rem 0;}
+.skills-table th,.skills-table td {text-align:left;padding:.4rem .55rem;border-bottom:1px solid #d6dbe2;vertical-align:top;}
+.skills-table th[scope=row] {width:25%;font-weight:600;}
+.skills-table button {padding:.3rem .6rem;min-height:2rem;}
+.skill-editor-row td {background:#f4f6fb;padding:.6rem;}
+.skill-editor-row h2 {font-size:1rem;margin:0 0 .4rem;}
+.skill-editor-row fieldset {display:flex;flex-wrap:wrap;gap:.6rem;}
+.skill-editor-row label {display:flex;flex-direction:column;max-width:100%;}
+.skill-editor-row textarea {max-width:100%;}
+#skills-pending {font-size:.9rem;padding:.4rem;border-left:3px solid #a36a00;}
+#skills-pending h2 {font-size:1rem;margin:0;}
+@media (max-width:600px) {.skills-table th,.skills-table td {padding:.35rem .25rem;} .skill-editor-row fieldset {display:block;} .skill-editor-row label {margin-bottom:.5rem;}}
+
+#skills-results { max-width: 100%; overflow-x: auto; }
+@media (max-width: 600px) { .skills-table { overflow-wrap: anywhere; } }
+.skills-controls label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.skills-controls select { width: 100%; min-width: 0; }

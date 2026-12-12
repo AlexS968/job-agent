@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import html
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit, urlencode
 
 # Source descriptions are never translated. These are UI labels, not vacancy facts.
 COPY = {
@@ -234,10 +234,110 @@ COMPARISON_COPY = {
 }
 
 
+MATCH_LABELS = {
+ "en": {"MET":"met","MINOR":"small shortfall","SEVERE":"serious shortfall","BLOCKER":"critical gap","UNKNOWN":"not assessed",
+ "REQUIRED":"required","PREFERRED":"preferred","MENTIONED":"mentioned","CERTIFICATE_EXPIRED":"certificate expired",
+ "CERTIFICATE_HELD":"certificate held","CERTIFICATE_NOT_HELD":"certificate not held","CERTIFICATE_UNASSESSED":"certificate not assessed",
+ "EDUCATION_TYPE_UNRESOLVED":"education type needs clarification","EDUCATION_FIELD_UNRESOLVED":"field equivalence needs clarification",
+ "ACADEMIC_LEVEL_UNRESOLVED":"academic level needs clarification","ACADEMIC_LEVEL_BELOW_REQUIRED":"academic level below requirement","EDUCATION_MATCH":"education meets requirement",
+ "BLOCKER_POSSIBLE":"required: blocker or shortfall possible","GROUP_BLOCKER_RULED_OUT":"known alternatives rule out a group blocker","PREFERRED_ONLY":"preferred contribution only","points":"points"},
+ "de": {"MET":"erfüllt","MINOR":"kleine Lücke","SEVERE":"deutliche Lücke","BLOCKER":"kritische Lücke","UNKNOWN":"nicht eingeschätzt",
+ "REQUIRED":"erforderlich","PREFERRED":"wünschenswert","MENTIONED":"erwähnt","CERTIFICATE_EXPIRED":"Zertifikat abgelaufen",
+ "CERTIFICATE_HELD":"Zertifikat vorhanden","CERTIFICATE_NOT_HELD":"Zertifikat fehlt","CERTIFICATE_UNASSESSED":"Zertifikat nicht eingeschätzt",
+ "EDUCATION_TYPE_UNRESOLVED":"Ausbildungsart klären","EDUCATION_FIELD_UNRESOLVED":"Gleichwertigkeit des Fachs klären",
+ "ACADEMIC_LEVEL_UNRESOLVED":"akademischen Abschluss klären","ACADEMIC_LEVEL_BELOW_REQUIRED":"Abschluss unter Anforderung","EDUCATION_MATCH":"Abschluss erfüllt Anforderung",
+ "BLOCKER_POSSIBLE":"erforderlich: Ausschluss oder Lücke möglich","GROUP_BLOCKER_RULED_OUT":"bekannte Alternativen schließen Gruppenausschluss aus","PREFERRED_ONLY":"nur Wunschkenntnisse","points":"Punkte"},
+ "ru": {"MET":"выполнено","MINOR":"небольшой пробел","SEVERE":"существенный пробел","BLOCKER":"критический пробел","UNKNOWN":"не оценено",
+ "REQUIRED":"обязательно","PREFERRED":"желательно","MENTIONED":"упоминание","CERTIFICATE_EXPIRED":"сертификат просрочен",
+ "CERTIFICATE_HELD":"сертификат есть","CERTIFICATE_NOT_HELD":"сертификата нет","CERTIFICATE_UNASSESSED":"сертификат не оценён",
+ "EDUCATION_TYPE_UNRESOLVED":"уточнить вид образования","EDUCATION_FIELD_UNRESOLVED":"уточнить соответствие специальности",
+ "ACADEMIC_LEVEL_UNRESOLVED":"уточнить уровень образования","ACADEMIC_LEVEL_BELOW_REQUIRED":"образование ниже требования","EDUCATION_MATCH":"образование соответствует",
+ "BLOCKER_POSSIBLE":"обязательно: возможен критический или иной пробел","GROUP_BLOCKER_RULED_OUT":"известные альтернативы исключают критический пробел группы","PREFERRED_ONLY":"влияет только на желательные навыки","points":"баллы"}
+}
+
+def match_fact(value, locale):
+    if not isinstance(value,dict):return str(value)
+    terms={"en":{"ACADEMIC":"academic","VOCATIONAL":"vocational","OTHER":"other","BACHELOR":"Bachelor","MASTER":"Master","DOCTORATE":"Doctorate",True:"held",False:"not held"},
+           "de":{"ACADEMIC":"akademisch","VOCATIONAL":"beruflich","OTHER":"andere","BACHELOR":"Bachelor","MASTER":"Master","DOCTORATE":"Promotion",True:"vorhanden",False:"fehlt"},
+           "ru":{"ACADEMIC":"академическое","VOCATIONAL":"профессиональное","OTHER":"иное","BACHELOR":"бакалавр","MASTER":"магистр","DOCTORATE":"докторская степень",True:"есть",False:"нет"}}
+    return " · ".join(str(terms[locale].get(item,item)) for item in value.values() if item is not None)
+
+def match_note(note, locale):
+    if note.startswith("Version: "):
+        return {"en":"Version","de":"Version","ru":"Версия"}[locale]+": "+note[9:]
+    suffix=" required; owner years are untracked."
+    if note.endswith(suffix):
+        return note[:-len(suffix)]+" · "+{"en":"required; owner years are not tracked","de":"erforderlich; eigene Berufsjahre werden nicht erfasst","ru":"требуется; стаж владельца не учитывается"}[locale]
+    return note
+
 def comparison_text(value, expanded, locale):
     c=COMPARISON_COPY[locale];data=value or {"state":"UNAVAILABLE"}
+    if data.get("state")=="UNAVAILABLE" and data.get("reason")=="NOT_ACTIONABLE":
+        return {"en":"Other observation — outside actionable skill matching.","de":"Weitere Beobachtung — außerhalb der aktiven Bewertung.","ru":"Прочее наблюдение — вне активного сопоставления навыков."}[locale]
     lines=["<b>"+c["title"]+"</b>: "+c.get(data.get("state"),c["UNAVAILABLE"])]
     if data.get("state")!="CURRENT":return "\n".join(lines)
+    if data.get("formulaVersion") == "v2.0":
+        labels = {"en": ("Match with your skills", "No score", "Preliminary", "Coverage", "Up to"),
+                  "de": ("Passung zu Ihren Fähigkeiten", "Keine Punktzahl", "Vorläufig", "Abdeckung", "Bis zu"),
+                  "ru": ("Соответствие вашим навыкам", "Без оценки", "Предварительно", "Покрытие", "До")}[locale]
+        def rounded(value):
+            from decimal import Decimal, ROUND_HALF_UP
+            return str(Decimal(str(value)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        score = data.get("score")
+        lines.append(labels[0] + ": " + (labels[1] if score is None else rounded(score) + "/100"))
+        if data.get("category") in ("red","orange","yellow","green"):
+            marks={"red":"🔴","orange":"🟠","yellow":"🟡","green":"🟢"}
+            lines.append(marks[data["category"]]+" "+MATCH_LABELS[locale].get(data.get("worst"),""))
+        if data.get("preliminary"):
+            lines.append(labels[2])
+        if data.get("coverage") is not None:
+            lines.append(labels[3] + ": " + rounded(100 * data["coverage"]) + "%")
+        if data.get("potential") is not None:
+            lines.append(labels[4] + " " + rounded(data["potential"]))
+        sections={"en":["Fits","Insufficient data","Serious shortfall","Blockers"],"de":["Passend","Unzureichende Daten","Deutliche Lücke","Ausschlussgründe"],
+                  "ru":["Соответствуют","Недостаточно данных","Существенный пробел","Критические пробелы"]}
+        names=("FITS","INSUFFICIENT_DATA","SERIOUS_SHORTFALL","BLOCKERS")
+        if data.get("section") in names:
+            lines.append(sections[locale][names.index(data["section"])])
+        if expanded:
+            optional={"en":"Missing preferred skills do not exclude the vacancy.","de":"Fehlende Wunschkenntnisse schließen die Stelle nicht aus.","ru":"Отсутствие желательных навыков не исключает вакансию."}
+            losses=data.get("largestLosses") or []
+            if losses:
+                title={"en":"Largest score losses","de":"Größte Punktabzüge","ru":"Основные потери баллов"}[locale]
+                lines.append(title+": "+", ".join(html.escape(clip_words(" / ".join(x["names"]),45))+" −"+str(round(x["points"],2)) for x in losses[:3]))
+            if any(item.get("importance") in ("PREFERRED","MENTIONED") for item in data.get("items") or []):
+                lines.append(optional[locale])
+            for item in data.get("items") or []:
+                choices=item.get("alternatives") or []
+                rows=[]
+                for term in choices:
+                    actual=(item.get("assessed") or {}).get(term["id"])
+                    if isinstance(actual,dict): actual=match_fact(actual,locale)
+                    target={"en":"target/floor","de":"Ziel/Minimum","ru":"цель/минимум"}[locale]
+                    rows.append(clip_words(term["name"],45)+" · "+c["assessed"]+" "+("?" if actual is None else str(actual))+
+                                " · "+target+" "+str(term["target"])+"/"+str(term["floor"]))
+                quote=next((q["text"] for a in choices for q in a.get("evidence",[])), "")
+                row=" / ".join(rows)+" · "+MATCH_LABELS[locale].get(item.get("eligibility") or item.get("importance"),"?")
+                if item.get("importanceUncertain"): row+=" · "+{"en":"importance unclear","de":"Bedeutung unklar","ru":"важность неясна"}[locale]
+                if any(term.get("targetSource")=="default" for term in choices):
+                    row+=" · "+{"en":"default target","de":"Standardziel","ru":"цель по умолчанию"}[locale]
+                for term in choices:
+                    for note in term.get("notes") or []: row+=" · "+clip_words(match_note(note,locale),55)
+                for edit in item.get("overrides") or []:
+                    row+=" · "+{"en":"corrected","de":"korrigiert","ru":"исправлено"}[locale]+" "+str(edit.get("recordedAt",""))[:10]
+                if item.get("points") is not None: row+=" · "+str(round(item["points"],2))+" "+MATCH_LABELS[locale]["points"]
+                for term in choices:
+                    effect=(item.get("assessmentEffects") or {}).get(term["id"])
+                    if effect: row+=" · "+MATCH_LABELS[locale].get(effect,"")
+                    reason=(item.get("qualificationReasons") or {}).get(term["id"])
+                    if reason: row+=" · "+MATCH_LABELS[locale].get(reason,{"en":"needs clarification","de":"Klärung erforderlich","ru":"требует уточнения"}[locale])
+                if quote: row+=" · "+clip_words(quote,80)
+                if item.get("unresolved"): row=c["partial"]+" · "+clip_words(item["unresolved"]["text"],80)
+                if units("\n".join(lines+[row,c["more"]]))>900:
+                    lines.append(c["more"]);break
+                lines.append(html.escape(row))
+            if data.get("nextOffset") is not None and c["more"] not in lines:lines.append(c["more"])
+        return "\n".join(lines)
     for key,label in zip(("REQUIRED","PREFERRED","UNKNOWN"),c["strengths"]):
         counts=(data.get("summary") or {}).get(key)
         if counts is not None:
@@ -487,6 +587,21 @@ def render_screen(screen, website):
         comparison=comparison_text(card.get("comparison"),screen.get("expanded"),locale)
         more=COMPARISON_COPY[locale]["more"]
         if safe_url(website):comparison=comparison.replace(more,'<a href="'+html.escape(website,quote=True)+'">'+html.escape(more)+'</a>')
+        details = card.get("comparison") or {}
+        if screen.get("expanded") and details.get("formulaVersion") == "v2.0" and safe_url(website):
+            missing_items = [term for item in sorted(details.get("items") or [],key=lambda i:{"REQUIRED":0,"PREFERRED":1,"MENTIONED":2}.get(i.get("importance"),3)) for term in item.get("alternatives") or []
+                            if (item.get("assessed") or {}).get(term["id"]) is None
+                            and re.fullmatch(r"[a-fA-F0-9-]{36}", term["id"])]
+            for missing in missing_items:
+                root = urlsplit(website)
+                href = urlunsplit((root.scheme, root.netloc, root.path, urlencode({"assess":missing["id"],"skillProfile":screen["profile"],"skillVacancy":card.get("vacancyId",card.get("id","")),"skillSource":details.get("sourceId",""),"skillContext":details.get("sourceRevision","")}), "skills"))
+                label = {"en": "Assess", "de": "Einschätzen", "ru": "Оценить"}[locale]
+                options=[{"text": label + " · " + clip_words(missing["name"], 45), "url": href}]
+                if missing.get("kind") in ("TECHNOLOGY","COMPETENCY"):
+                    zero={"en":"I do not have this","de":"Keine Kenntnisse","ru":"Не владею"}[locale]
+                    options.append({"text":zero,"url":urlunsplit((root.scheme,root.netloc,root.path,
+                                    urlencode({"assess":missing["id"],"draft":"zero","skillProfile":screen["profile"],"skillVacancy":card.get("vacancyId",card.get("id","")),"skillSource":details.get("sourceId",""),"skillContext":details.get("sourceRevision","")}),"skills"))})
+                rows.append(options)
         header += "\n" + comparison
         text = card_body(card, screen.get("expanded"), locale, header)
         if url:

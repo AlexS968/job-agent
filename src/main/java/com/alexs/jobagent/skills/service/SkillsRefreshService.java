@@ -6,6 +6,7 @@ import com.alexs.jobagent.evaluation.requirements.dto.MatchResultDTO.*;
 import com.alexs.jobagent.evaluation.requirements.model.SkillDictionary;
 import com.alexs.jobagent.evaluation.requirements.service.*;
 import com.alexs.jobagent.skills.repository.*;
+import com.alexs.jobagent.skills.dto.SkillComparisonWorkDTO;
 import java.time.*;
 import java.util.*;
 import java.nio.charset.StandardCharsets;
@@ -22,11 +23,13 @@ public class SkillsRefreshService {
     private final SkillEvidenceRepository evidence;
     private final SkillComparisonRepository comparisons;
     private final SkillDictionary dictionary;
+    private final SkillScoreRefresh scoring;
     private final Clock clock;
     private final JsonMapper json;
     private final TransactionTemplate transaction;
     public SkillsRefreshService(SkillEvidenceRepository evidence,SkillComparisonRepository comparisons,SkillDictionary dictionary,
-            Clock clock,JsonMapper json,PlatformTransactionManager manager) {
+            Clock clock,JsonMapper json,PlatformTransactionManager manager,SkillScoreRefresh scoring) {
+        this.scoring=scoring;
         this.evidence=evidence;this.comparisons=comparisons;this.dictionary=dictionary;this.clock=clock;this.json=json;
         this.transaction=new TransactionTemplate(manager);
     }
@@ -87,24 +90,73 @@ public class SkillsRefreshService {
             if(!time(deadline))break;
             long cursor=0;
             try {
-                while(time(deadline)) {
-                    var inventory=comparisons.inventory(scope[0]);
-                    var work=comparisons.next(scope[0],scope[1],cursor,inventory.revision(),dictionary.version(),RequirementsPolicy.approvedB().version(),RequirementLexicons.STRENGTH_VERSION,RequirementLexicons.CONSTRAINT_VERSION);
-                    if(work==null)break;cursor=work.sourceId();
-                    try {
-                        var source=new SourceDTO(Long.toString(work.sourceId()),work.sourceRevision(),work.text());
-                        var document=new RequirementContractValidator().parse(work.document(),source);
-                        var result=new RequirementMatcher(dictionary,RequirementsPolicy.approvedB()).match(document,source,inventory);
-                        String projection=projection(result);
-                        Integer inserted=transaction.execute(tx->comparisons.save(work,inventory.revision(),dictionary.version(),result.matchingVersion(),result.strengthVersion(),result.constraintVersion(),projection));
-                        saved+=inserted==null?0:inserted;
-                    } catch(RuntimeException failure) {preserveCancellation(failure);failed++;LOG.warn("SKILLS_PRIVATE_REFRESH_FAILED");}
+                if(scoring.active(scope[0])) {
+                    var attempted=new java.util.HashSet<Long>();
+                    while(time(deadline)) {
+                        long position=cursor;
+                        boolean oldestLane=attempted.size()%2==0;
+                        long[] selected={position};
+                        var attempt = scoredAttempt(scope, position, selected, attempted);
+                        if (!attempt.found()) {
+                            break;
+                        }
+                        saved += attempt.saved();
+                        failed += attempt.failed();
+                        cursor=selected[0];
+                        long finished=cursor;
+                        if(oldestLane)transaction.executeWithoutResult(tx->scoring.progress(scope[0],scope[1],finished));
+                    }
+                } else {
+                    while(time(deadline)) {
+                        var inventory=comparisons.inventory(scope[0]);
+                        var work=comparisons.next(scope[0],scope[1],cursor,inventory.revision(),dictionary.version(),RequirementsPolicy.approvedB().version(),RequirementLexicons.STRENGTH_VERSION,RequirementLexicons.CONSTRAINT_VERSION);
+                        if(work==null)break;cursor=work.sourceId();
+                        var attempt = comparisonAttempt(work, inventory);
+                        saved += attempt.saved();
+                        failed += attempt.failed();
+                    }
                 }
                 checkInterrupted();
             } catch(RuntimeException failure) {preserveCancellation(failure);failed++;LOG.warn("SKILLS_SCOPE_REFRESH_DEFERRED");}
         }
         return new RefreshDTO(ready,saved,failed,!time(deadline));
     }
+    private record RefreshAttempt(boolean found, int saved, int failed) {}
+
+    private RefreshAttempt scoredAttempt(String[] scope, long position, long[] selected, Set<Long> attempted) {
+        try {
+            var selection = Objects.requireNonNull(transaction.execute(tx ->
+                Optional.ofNullable(scoring.next(scope[0], scope[1], id -> selected[0] = id, attempted))));
+            if (selection.isEmpty()) {
+                return new RefreshAttempt(false, 0, 0);
+            }
+            return new RefreshAttempt(true, selection.orElseThrow().saved() ? 1 : 0, 0);
+        } catch (RuntimeException failure) {
+            preserveCancellation(failure);
+            if (selected[0] == position) {
+                throw failure;
+            }
+            LOG.warn("SKILLS_SCORE_REFRESH_DEFERRED");
+            return new RefreshAttempt(true, 0, 1);
+        }
+    }
+
+    private RefreshAttempt comparisonAttempt(SkillComparisonWorkDTO work, InventoryDTO inventory) {
+        try {
+            var source = new SourceDTO(Long.toString(work.sourceId()), work.sourceRevision(), work.text());
+            var document = new RequirementContractValidator().parse(work.document(), source);
+            var result = new RequirementMatcher(dictionary, RequirementsPolicy.approvedB()).match(document, source, inventory);
+            String projection = projection(result);
+            int inserted = Objects.requireNonNull(transaction.execute(tx -> comparisons.save(work, inventory.revision(), dictionary.version(),
+                result.matchingVersion(), result.strengthVersion(), result.constraintVersion(), projection)));
+            return new RefreshAttempt(true, inserted, 0);
+        } catch (RuntimeException failure) {
+            preserveCancellation(failure);
+            LOG.warn("SKILLS_PRIVATE_REFRESH_FAILED");
+            return new RefreshAttempt(true, 0, 1);
+        }
+    }
+
     private String role(GroupResultDTO group) { return group.reason().equals("NEGATED_REQUIREMENT")?"NEGATED":group.displayOnly()?"MENTION":"REQUIREMENT"; }
     private void collect(List<GroupResultDTO> groups,Map<String,GroupResultDTO> facts) {
         for(var group:groups) {

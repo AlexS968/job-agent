@@ -40,6 +40,20 @@ class SkillsHandlerTest(unittest.TestCase):
             'ACCOUNT_FOUNDATION_ENABLED':'false','LEGACY_FEEDBACK_OWNER_SUB':'synthetic-owner'})
         self.env.start();self.addCleanup(self.env.stop)
 
+    def test_v2_receipt_requires_complete_original_request(self):
+        req = request(action='skills_v2_assess',payload={'scale':'v2.0','level':0,'fact':None,'classification':None,
+            'source':'self','from':[],'dictionaryVersion':'dictionary-b-v1'})
+        data=json.loads(req['body'])
+        db=result(dict(saved=True,replayed=False,request=data,revision=str(uuid.uuid4())))
+        self.assertEqual(201,page.write_page_request(req,db)['statusCode'])
+        self.assertEqual(page.SKILLS_V2_WRITE_SQL,db.calls[0]['sql'])
+        wrong=copy.deepcopy(data); wrong['payload']['level']=None
+        self.assertEqual(503,page.write_page_request(req,result(dict(saved=True,request=wrong,revision=str(uuid.uuid4()))))['statusCode'])
+        with patch.dict(os.environ,{'PAGE_FEEDBACK_ENABLED':'false'}):
+            db=result({})
+            self.assertEqual(403,page.write_page_request(req,db)['statusCode'])
+            self.assertEqual([],db.calls)
+
     def test_existing_route_dispatch_uses_exact_functions_and_verified_actor_even_with_flag_off(self):
         db=result({'items':[], 'nextOffset':None,'inventoryRevision':ZERO,'dictionaryVersion':'dictionary-b-v1'})
         with patch.object(page.boto3,'client',return_value=db):

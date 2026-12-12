@@ -1,0 +1,41 @@
+{
+  "version": "skill-requirements-v2.1",
+  "wordTargets": {
+    "familiarity": 1,
+    "awareness": 1,
+    "understanding of": 1,
+    "basic": 2,
+    "beginner": 2,
+    "basics": 2,
+    "grundkenntnisse": 2,
+    "intermediate": 3,
+    "good": 3,
+    "confident": 3,
+    "solid": 3,
+    "advanced": 4,
+    "expert": 4,
+    "deep knowledge": 4,
+    "expertenkenntnisse": 4
+  },
+  "cefr": {
+    "none": 0,
+    "A1": 1,
+    "A2": 1,
+    "B1": 2,
+    "B2": 3,
+    "C1": 4,
+    "C2": 4,
+    "native": 4
+  },
+  "hardKinds": [
+    "TECHNOLOGY",
+    "LANGUAGE"
+  ],
+  "softNames": [
+    "teamwork",
+    "teamfähigkeit",
+    "communication",
+    "leadership",
+    "collaboration"
+  ]
+}

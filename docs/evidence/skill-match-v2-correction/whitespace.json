@@ -1,0 +1,32 @@
+{
+  "tracked": "git diff --check: exit 0",
+  "untracked": [
+    "docs/SKILL_MATCH_ADDENDUM.md",
+    "docs/SKILL_MATCH_HANDOFF.md",
+    "docs/SKILL_MATCH_SPEC.md",
+    "docs/SKILL_MATCH_TASK.md",
+    "docs/evidence/skill-match-v2-correction/commands.txt",
+    "docs/evidence/skill-match-v2-correction/policy-parity.json",
+    "docs/evidence/skill-match-v2-correction/scored-vacancy.png",
+    "docs/evidence/skill-match-v2-correction/skills-editor.png",
+    "docs/evidence/skill-match-v2-correction/skills-table.png",
+    "docs/evidence/skill-match-v2-correction/tested-source-manifest.json",
+    "docs/evidence/skill-match-v2-correction/verification.json",
+    "docs/evidence/skill-match-v2-correction/volume-plans.txt",
+    "docs/evidence/skill-match-v2/scored-vacancy.png",
+    "docs/evidence/skill-match-v2/skills-editor.png",
+    "docs/evidence/skill-match-v2/skills-table.png",
+    "infra/page/tests/skills-v2-browser.cjs",
+    "infra/page/tests/skills_v2_browser_server.py",
+    "src/main/java/com/alexs/jobagent/skills/scoring/QualificationEvidence.java",
+    "src/main/java/com/alexs/jobagent/skills/scoring/ScoringRequirements.java",
+    "src/main/java/com/alexs/jobagent/skills/scoring/SkillMatchCalculator.java",
+    "src/main/java/com/alexs/jobagent/skills/scoring/SkillMatchPolicy.java",
+    "src/main/java/com/alexs/jobagent/skills/service/SkillScoreRefresh.java",
+    "src/main/resources/db/migration/V57__versioned_skill_assessments.sql",
+    "src/main/resources/db/migration/V58__scoped_skill_comparison_dependencies.sql",
+    "src/main/resources/skills/scoring-rules-v2.json",
+    "src/test/java/com/alexs/jobagent/skills/scoring/SkillMatchCalculatorTest.java"
+  ],
+  "result": "PASS"
+}

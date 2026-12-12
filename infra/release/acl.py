@@ -16,7 +16,7 @@ def contracts():
     finally:sys.path.remove(directory)
     entries=[]
     def function(role, signature):
-        require(re.fullmatch(r'public\.[a-z_]+\([a-z0-9_,\[\] ]*\)',signature),'ACL_FUNCTION_INVALID')
+        require(re.fullmatch(r'public\.[a-z_]+\((?:(?:public\.)?[a-z0-9_]+(?:\[\])?(?:,(?:public\.)?[a-z0-9_]+(?:\[\])?)*)?\)',signature),'ACL_FUNCTION_INVALID')
         entries.append({'check':f"has_function_privilege('{role}','{signature}','EXECUTE')",
                         'grant':f'GRANT EXECUTE ON FUNCTION {signature} TO {role}'})
     def columns(role, table, names, privilege):
@@ -27,7 +27,9 @@ def contracts():
                             'grant':f'GRANT {privilege} ({name}) ON public.{table} TO {role}'})
     for f in worker.FUNCTIONS:function(worker.ROLE,f)
     function(reader.ROLE,skills.READER_FUNCTION)
+    function(reader.ROLE,skills.RANK_FUNCTION)
     function(writer.ROLE,skills.WRITER_FUNCTION)
+    function(writer.ROLE,skills.V2_WRITER_FUNCTION)
     for grant in skills.APP_GRANTS:
         matched=re.fullmatch(r'GRANT (SELECT|INSERT|UPDATE) \(([^)]+)\) ON public\.([a-z_]+) TO job_agent_app;',grant)
         if matched:
