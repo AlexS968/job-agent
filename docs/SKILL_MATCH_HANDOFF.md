@@ -241,3 +241,44 @@ production role and Flyway-history reconciliation (including any independent V56
 performance/R4 disposition, live Telegram and owner acceptance remain open.
 Checkpoint B/C, real gold, recall limits and BUG-001/003 remain open. No account
 activation or digest delivery activation is authorized by publication.
+
+## CI portability correction — 2026-12-12
+
+Base: `2f9f3b285466e8f3d25200822abd566f9f0565c2`, branch
+`codex/skills-ui-scoring-v2`. CI run 49016882390 failed when the volume test tried
+to create its macOS-only default evidence directory on Linux. Only test/fixture
+paths changed; application logic and migration files remain unchanged.
+
+- The volume test now uses `tempfile.mkdtemp` when
+  `SKILLS_CORRECTION_EVIDENCE` is absent. An explicit override still selects the
+  exact requested directory. Assertions and write-error propagation are unchanged.
+- Both executable browser fixtures derive their repository location from their
+  own file. The Node runner accepts `SKILLS_BROWSER_PYTHON` (default `python3`),
+  `SKILLS_BROWSER_CHROME` (standard macOS Chrome or `google-chrome` on other
+  platforms), and `SKILLS_BROWSER_EVIDENCE` (default unique OS temp directory).
+  It passes the selected evidence directory to Python; screenshots, container
+  receipts and SQL errors use that directory. No Alex-specific paths remain in
+  the current executable fixtures. Historical evidence runners retain their
+  original command paths as dated receipts.
+
+Final-source checks, executed sequentially using existing local PostgreSQL with
+`--pull=never`, real SDK imports and no downloads/external API calls:
+
+| Check | Result |
+|---|---|
+| Python AST and Node `--check` | PASS |
+| Volume test, `SKILLS_CORRECTION_EVIDENCE` unset | 1/1, 9.592 s; nonempty plans file in OS temp |
+| Full `infra.page.test_sql_integration`, explicit evidence override | 123/123, 182.321 s; nonempty plans file at override |
+| Connected 32-skill browser from a different cwd, configurable Python/Chrome, evidence unset | PASS, 14.594 s; all three screenshots and container receipt written |
+| `git diff --check` | PASS |
+
+Exact commands, source hashes and output paths are retained in
+`/private/tmp/job-agent-ci-portability/{verify.py,tested-source.json,receipt.json}`;
+per-stage logs are in the same directory. Tested source identity:
+`893e6013cc968d1f41fe81b8255b18cf47fb98c3a07e77aa994c347595fbcecf`.
+Only this documentation note was added after those source-guarded runs. There
+were no local test failures in this correction pass. No unrelated Java, Telegram
+or reverse-order suites were repeated because their execution logic is unchanged.
+Local verification ran on macOS, not a Linux runner; a subsequent GitHub CI run
+is still required before claiming that the remote failure is resolved. No
+production operations, commits or pushes occurred; digest remains disabled.

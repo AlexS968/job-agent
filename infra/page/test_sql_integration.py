@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import types
 import unittest
@@ -500,7 +501,8 @@ EXPLAIN(ANALYZE,BUFFERS,FORMAT JSON) SELECT skills_read('https://cognito-idp.us-
         self.assertEqual('602',rows[0])
         self.assertEqual('2',rows[1])
         # Preserve the actual plans and timings outside Git. This is a bounded local check.
-        directory=Path(os.environ.get('SKILLS_CORRECTION_EVIDENCE','/private/tmp/skills-v2-correction'))
+        override=os.environ.get('SKILLS_CORRECTION_EVIDENCE')
+        directory=Path(override) if override is not None else Path(tempfile.mkdtemp(prefix='job-agent-skills-volume-'))
         directory.mkdir(parents=True,exist_ok=True)
         (directory/'volume-plans.txt').write_text('\n'.join(rows[2:])+'\n')
 

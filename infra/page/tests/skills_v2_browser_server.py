@@ -1,9 +1,11 @@
 """Loopback HTTP bridge to the real page handler and isolated PostgreSQL runtime roles."""
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-import sys,os,time,json,re,subprocess,base64,uuid,signal,atexit
+import sys,os,time,json,re,subprocess,base64,uuid,signal,atexit,tempfile
 from pathlib import Path
 from unittest.mock import patch
-ROOT=Path('/private/tmp/skills-v2-correction/work')
+ROOT=Path(__file__).resolve().parents[3]
+EVIDENCE=Path(os.environ['SKILLS_BROWSER_EVIDENCE']) if 'SKILLS_BROWSER_EVIDENCE' in os.environ else Path(tempfile.mkdtemp(prefix='job-agent-skills-browser-'))
+EVIDENCE.mkdir(parents=True,exist_ok=True)
 sys.path[:0]=[str(ROOT),str(ROOT/'infra/page')]
 from infra.page.test_sql_integration import SqlIntegrationTest as DB,page
 from botocore.exceptions import ClientError
@@ -15,7 +17,8 @@ signal.signal(signal.SIGTERM,lambda *_:sys.exit(0))
 signal.signal(signal.SIGINT,lambda *_:sys.exit(0))
 DB.setUpClass()
 atexit.register(DB.tearDownClass)
-Path(os.environ.get("SKILLS_BROWSER_EVIDENCE","/private/tmp/skills-v2-correction")).joinpath("browser-containers.txt").open("a").write(DB.container+"\n")
+with (EVIDENCE/"browser-containers.txt").open("a") as log:
+    log.write(DB.container+"\n")
 fixture=DB()
 names=['Agile','Angular','Ansible','AWS','Azure','Bash','C','C++','C#','CI/CD','Collaboration','Communication','Docker','Elasticsearch','Git','Go','Grafana','Java','JavaScript','Jenkins','Kafka','Kotlin','Kubernetes','Leadership','Linux','MongoDB','PostgreSQL','Problem solving','Python','Redis','Spring Boot','Terraform']
 ids={name:str(uuid.UUID(int=1000+i)) for i,name in enumerate(sorted(names,key=str.lower))}
@@ -50,7 +53,7 @@ class Transport:
         text=True,capture_output=True,timeout=20)
     if raw.returncode:
         # Keep PostgreSQL error private in the local evidence directory.
-        Path('/private/tmp/skills-v2-correction/browser-sql-error.txt').write_text(raw.stderr)
+        (EVIDENCE/'browser-sql-error.txt').write_text(raw.stderr)
         raise ClientError({'Error':{'Code':'DatabaseErrorException','Message':raw.stderr}},'ExecuteStatement')
     rows=json.loads(raw.stdout,object_pairs_hook=lambda pairs: pairs)
     def cell(value):

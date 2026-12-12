@@ -1,11 +1,23 @@
 const fs=require('node:fs'), cp=require('node:child_process'), assert=require('node:assert/strict');
-const path=process.env.SKILLS_BROWSER_EVIDENCE||'/private/tmp/skills-v2-correction', pause=ms=>new Promise(r=>setTimeout(r,ms));
-const dir=fs.mkdtempSync(path+'/chrome-');
-const server=cp.spawn('/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python',[require('node:path').join(__dirname,'skills_v2_browser_server.py')],{stdio:['ignore','inherit','inherit']});
-const chrome=cp.spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',[
+const paths=require('node:path'), os=require('node:os');
+const root=paths.resolve(__dirname,'../../..');
+const evidence=process.env.SKILLS_BROWSER_EVIDENCE
+ ? paths.resolve(process.env.SKILLS_BROWSER_EVIDENCE) : fs.mkdtempSync(paths.join(os.tmpdir(),'job-agent-skills-browser-'));
+fs.mkdirSync(evidence,{recursive:true});
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const dir=fs.mkdtempSync(paths.join(evidence,'chrome-'));
+const python=process.env.SKILLS_BROWSER_PYTHON||'python3';
+const chromeBinary=process.env.SKILLS_BROWSER_CHROME||(process.platform==='darwin'
+ ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
+const server=cp.spawn(python,[paths.join(__dirname,'skills_v2_browser_server.py')],
+ {cwd:root,env:{...process.env,SKILLS_BROWSER_EVIDENCE:evidence},stdio:['ignore','inherit','inherit']});
+const chrome=cp.spawn(chromeBinary,[
  '--headless=new','--disable-gpu','--disable-background-networking','--disable-component-update','--disable-sync',
  '--no-first-run','--disable-default-apps','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost','--remote-debugging-port=0','--user-data-dir='+dir,'about:blank'
 ],{stdio:'ignore'});
+server.on('error',error=>{console.error('Cannot start fixture Python:',error.message);process.exitCode=1;chrome.kill();});
+chrome.on('error',error=>{console.error('Cannot start fixture Chrome:',error.message);process.exitCode=1;server.kill();});
+console.log('Browser evidence:',evidence);
 async function until(fn){for(let i=0;i<400;i++){const value=await fn();if(value)return value;await pause(100);}throw Error('timed out: '+fn.toString());}
 (async()=>{
 await until(()=>fs.existsSync(dir+'/DevToolsActivePort'));
@@ -18,7 +30,7 @@ function call(method,params={}){return new Promise((resolve,reject)=>{const key=
 async function run(expression){const r=await call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception.description);return r.result.value;}
 const wait=async text=>{try{return await until(()=>run(text));}catch(e){throw Error(text+' '+JSON.stringify(await run('({url:location.href,state:document.querySelector("#skills-state")?.textContent,body:document.body.innerText.slice(-1200)})'))+' '+JSON.stringify(errors));}};
 const button=text=>run("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==="+JSON.stringify(text)+"&&b.offsetWidth).click()");
-const shot=async n=>fs.writeFileSync(path+'/'+n+'.png',Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+const shot=async n=>fs.writeFileSync(paths.join(evidence,n+'.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
 await call('Runtime.enable');await call('Page.enable');await call('Emulation.setDeviceMetricsOverride',{width:1000,height:850,deviceScaleFactor:1,mobile:false});
 await until(()=>fetch('http://127.0.0.1:8765/config').then(r=>r.ok).catch(()=>false));
 await call('Page.navigate',{url:'http://127.0.0.1:8765/#skills'});
