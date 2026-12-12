@@ -24,10 +24,10 @@ public final class ScoringRequirements {
     private static final Pattern SEPARATOR=Pattern.compile("(?iu)\\b(?:and|or|und|oder)\\b|[,/]");
     private static final Pattern CORE=words("main stack|key|core|hauptstack");
     private static final Pattern OBSERVABLE=words("present technical findings to stakeholders|moderate incident reviews|facilitate retrospectives|moderate cross-team reviews|retrospektiven moderieren");
-    private static final Pattern YEARS=Pattern.compile("(?iu)(?<![\\p{L}\\p{N}.,])([0-9]{1,2}(?:[.,][0-9]+)?)\\+?\\s*(?:years?|jahre[n]?)\\b");
+    private static final Pattern YEARS=Pattern.compile("(?iu)(?<![\\p{L}\\p{N}.,])(\\d{1,2}(?:[.,]\\d+)?)\\+?\\s*(?:years?|jahren?)\\b");
     private static final Pattern LEVEL=words("familiarity|awareness|understanding of|basic|beginner|basics|intermediate|good|confident|solid|advanced|expert|deep knowledge|grundkenntnisse|expertenkenntnisse");
     private static final Pattern CEFR=words("A1|A2|B1|B2|C1|C2|native");
-    private static final Pattern VERSION=Pattern.compile("(?iu)\\b(?:version\\s+)?[0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}\\+?");
+    private static final Pattern VERSION=Pattern.compile("(?iu)\\b(?:version\\s+)?\\d{1,3}(?:\\.\\d{1,3}){0,2}\\+?");
     private final SkillDictionary dictionary;
     private final Pattern names;
 
@@ -88,7 +88,9 @@ public final class ScoringRequirements {
 
     /** Tracks logical separators independently of whether a particular mention is assessable. */
     private static final class Operators {
-        boolean or, and, ambiguous;
+        boolean or;
+        boolean and;
+        boolean ambiguous;
         void add(String separator, String line) {
             boolean choice = separator.matches("(?isu).*\\b(?:or|oder)\\b.*")
                 || separator.strip().equals("/") && line.matches("(?isu).*\\b(?:one of|eines von)\\b.*");
@@ -185,8 +187,10 @@ public final class ScoringRequirements {
 
     /** Keeps target evidence and floor provenance independent while applying constraints in source order. */
     private static final class TargetEvidence {
-        int target = DEFAULT_TARGET, floor = DEFAULT_FLOOR;
-        String source = DEFAULT_SOURCE, floorSource = DEFAULT_SOURCE;
+        int target = DEFAULT_TARGET;
+        int floor = DEFAULT_FLOOR;
+        String source = DEFAULT_SOURCE;
+        String floorSource = DEFAULT_SOURCE;
         final List<String> notes = new ArrayList<>();
         static TargetEvidence read(String context, String suffix, String kind, boolean soft) {
             var target = new TargetEvidence();
@@ -232,7 +236,8 @@ public final class ScoringRequirements {
         }
     }
     private static String afterLastSeparator(String text) {
-        var cut=SEPARATOR.matcher(text);int start=0;
+        var cut=SEPARATOR.matcher(text);
+        int start=0;
         while(cut.find())start=cut.end();
         return text.substring(start);
     }
@@ -258,11 +263,17 @@ public final class ScoringRequirements {
         if(a.targetSource().equals(DEFAULT_SOURCE))high=b;
         else if(b.targetSource().equals(DEFAULT_SOURCE))high=a;
         else high=a.target()>=b.target()?a:b;
-        int floor=a.floorSource().equals(EXPLICIT_SOURCE)&&b.floorSource().equals(EXPLICIT_SOURCE)?Math.max(a.floor(),b.floor()):
-            a.floorSource().equals(EXPLICIT_SOURCE)?a.floor():b.floorSource().equals(EXPLICIT_SOURCE)?b.floor():DEFAULT_FLOOR;
+        int floor = mergedFloor(a, b);
         return new Term(a.id(),a.name(),a.kind(),high.target(),floor,high.targetSource(),a.floorSource().equals(EXPLICIT_SOURCE)||b.floorSource().equals(EXPLICIT_SOURCE)?EXPLICIT_SOURCE:DEFAULT_SOURCE,a.mandatoryAllowed()||b.mandatoryAllowed(),
             high.classificationReason(),List.copyOf(evidence),List.copyOf(notes));
     }
+    private static int mergedFloor(Term a, Term b) {
+        if (a.floorSource().equals(EXPLICIT_SOURCE)) {
+            return b.floorSource().equals(EXPLICIT_SOURCE) ? Math.max(a.floor(), b.floor()) : a.floor();
+        }
+        return b.floorSource().equals(EXPLICIT_SOURCE) ? b.floor() : DEFAULT_FLOOR;
+    }
+
     private record IndexedGroups(Map<Set<String>,Group> groups, Map<String,Term> terms) {}
 
     private static IndexedGroups indexGroups(List<Group> input) {

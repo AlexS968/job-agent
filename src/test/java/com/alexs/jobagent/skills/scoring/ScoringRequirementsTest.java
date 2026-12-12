@@ -61,4 +61,21 @@ class ScoringRequirementsTest {
         var mixed=extraction.extract("",source,Map.of());assertTrue(mixed.groups().isEmpty());
         assertEquals(source,mixed.unresolved().getFirst().text());assertEquals(3,extraction.canonicalIds(source).size());
     }
+    @Test void digitShorthandPreservesAsciiYearsVersionsAndUnicodeCase() {
+        for (String year : new String[]{"2 years", "2 Jahre", "2 JAHREN"}) {
+            var term=extraction.extract("", "Java " + year + " required", Map.of()).groups().getFirst().alternatives().getFirst();
+            assertEquals(2,term.target());
+            assertEquals("years",term.targetSource());
+        }
+        for (String digits : new String[]{"٢", "２"}) {
+            var term=extraction.extract("", "Java " + digits + " years required", Map.of()).groups().getFirst().alternatives().getFirst();
+            assertEquals(3,term.target());
+            assertEquals("default",term.targetSource());
+            assertTrue(term.notes().isEmpty());
+            var version=extraction.extract("", "Java " + digits + ".0 required", Map.of()).groups().getFirst().alternatives().getFirst();
+            assertTrue(version.notes().isEmpty());
+        }
+        var ascii=extraction.extract("", "Java 24.0 required", Map.of()).groups().getFirst().alternatives().getFirst();
+        assertEquals("Version: 24.0",ascii.notes().getFirst());
+    }
 }

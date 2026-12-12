@@ -463,7 +463,9 @@ ROLLBACK;""")
 
     def test_skill_match_volume_population_and_query_plans(self):
         source=(ROOT/'src/main/java/com/alexs/jobagent/skills/service/SkillScoreRefresh.java').read_text()
-        refresh=source.split('Work work=jdbc.query("""',1)[1].split('""",r->',1)[0]
+        query=re.search(r'jdbc\.query\("""(.*?)""", extractor,',source,re.S)
+        self.assertIsNotNone(query, 'Locate the actual typed work-selection query')
+        refresh=query.group(1)
         for value in ["'alex-de'","'c1-owner'","'c1-owner'","'alex-de'","'v2.0'","'c1-owner'","'alex-de'","'{}'","'alex-de'","false","false"]:
             refresh=refresh.replace('?',value,1)
         rows=self.sql(self.match_fixture()+"""

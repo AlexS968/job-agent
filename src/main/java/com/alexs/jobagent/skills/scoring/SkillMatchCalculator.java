@@ -52,22 +52,10 @@ public final class SkillMatchCalculator {
                          boolean noRequiredDetected, Double score, Double coverage, Double potential,
                          int satisfiedPreferred, List<Item> items) {}
     private record Group(State state, Double fulfilment) {}
-    private static Group resolve(Requirement requirement) {
-        State best = State.UNKNOWN;
-        boolean unknown = false;
-        double maximum = 0;
-        for (var option : requirement.alternatives()) {
-            if (option.state() == State.UNKNOWN) unknown = true;
-            else {
-                if (option.state().ordinal() < best.ordinal()) best = option.state();
-                maximum = Math.max(maximum, option.fulfilment());
-            }
-        }
-        if (best != State.MET && unknown) return new Group(State.UNKNOWN, null);
-        return new Group(best, maximum);
-    }
     private static final class Basket {
-        double possible, assessed, earned;
+        double possible;
+        double assessed;
+        double earned;
         void add(double weight, Double fraction) {
             possible += weight;
             if (fraction != null) {
@@ -85,10 +73,26 @@ public final class SkillMatchCalculator {
     }
     /** Accumulates the two baskets in requirement order, independently of display projection. */
     private static final class Totals {
-        final Basket required = new Basket(), optional = new Basket();
+        final Basket required = new Basket();
+        final Basket optional = new Basket();
         final List<Group> groups = new ArrayList<>();
         State worst = State.MET;
         int satisfied;
+
+        private static Group resolve(Requirement requirement) {
+            State best = State.UNKNOWN;
+            boolean unknown = false;
+            double maximum = 0;
+            for (var option : requirement.alternatives()) {
+                if (option.state() == State.UNKNOWN) unknown = true;
+                else {
+                    if (option.state().ordinal() < best.ordinal()) best = option.state();
+                    maximum = Math.max(maximum, option.fulfilment());
+                }
+            }
+            if (best != State.MET && unknown) return new Group(State.UNKNOWN, null);
+            return new Group(best, maximum);
+        }
 
         void add(Requirement requirement) {
             Group group = resolve(requirement);

@@ -19,22 +19,36 @@ class SkillsRefreshIsolationTest {
   when(evidence.configuredDictionary()).thenReturn(dictionary.version());
   when(repo.scopes()).thenReturn(Collections.singletonList(new String[]{"owner","alex-de"}));
   when(scoring.active("owner")).thenReturn(true);
-  when(scoring.next(eq("owner"),eq("alex-de"),eq(0L),any(),any())).thenAnswer(call->{
-   call.<java.util.function.LongConsumer>getArgument(3).accept(10L);
-   call.<java.util.Set<Long>>getArgument(4).add(10L);
+  when(scoring.next(eq("owner"),eq("alex-de"),any(),any())).thenAnswer(call->{
+   call.<java.util.function.LongConsumer>getArgument(2).accept(10L);
+   call.<java.util.Set<Long>>getArgument(3).add(10L);
    throw new IllegalStateException("synthetic malformed payload");
-  });
-  when(scoring.next(eq("owner"),eq("alex-de"),eq(10L),any(),any())).thenAnswer(call->{
-   call.<java.util.function.LongConsumer>getArgument(3).accept(11L);
-   call.<java.util.Set<Long>>getArgument(4).add(11L);
+  }).thenAnswer(call->{
+   call.<java.util.function.LongConsumer>getArgument(2).accept(11L);
+   call.<java.util.Set<Long>>getArgument(3).add(11L);
    return new com.alexs.jobagent.skills.service.SkillScoreRefresh.Step(11L,true);
-  });
+  }).thenReturn(null);
   var service=new SkillsRefreshService(evidence,repo,dictionary,Clock.systemUTC(),new JsonMapper(),mock(PlatformTransactionManager.class),scoring);
   var outcome=service.refreshUntil(Instant.now().plusSeconds(5));
   assertEquals(1,outcome.failed());
   assertEquals(1,outcome.comparisonsSaved());
   verify(scoring).progress("owner","alex-de",10L);
   verify(scoring,never()).progress("owner","alex-de",11L);
+ }
+ @Test void emptyActiveSelectionTerminatesWithoutRecordingProgress() {
+  var evidence=mock(SkillEvidenceRepository.class);
+  var repo=mock(SkillComparisonRepository.class);
+  var scoring=mock(SkillScoreRefresh.class);
+  var dictionary=ProposedSkillDictionary.create();
+  when(evidence.configuredDictionary()).thenReturn(dictionary.version());
+  when(repo.scopes()).thenReturn(Collections.singletonList(new String[]{"owner","alex-de"}));
+  when(scoring.active("owner")).thenReturn(true);
+  var service=new SkillsRefreshService(evidence,repo,dictionary,Clock.systemUTC(),new JsonMapper(),mock(PlatformTransactionManager.class),scoring);
+  var outcome=service.refreshUntil(Instant.now().plusSeconds(5));
+  assertEquals(0,outcome.failed());assertEquals(0,outcome.comparisonsSaved());
+  verify(scoring,times(1)).next(eq("owner"),eq("alex-de"),any(),any());
+  verify(scoring,never()).progress(anyString(),anyString(),anyLong());
+  verify(repo,never()).inventory(anyString());
  }
  @Test void badScopeDoesNotPreventTheNextScopeAndRemainsRecoverable() {
   var evidence=mock(SkillEvidenceRepository.class);var repo=mock(SkillComparisonRepository.class);

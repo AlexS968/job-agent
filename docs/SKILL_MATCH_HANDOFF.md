@@ -362,3 +362,115 @@ claimed. No broader suites were repeated: UI/Python/Telegram, migrations and
 release behavior are byte-identical. All existing B/release/C/activation gates,
 real-gold/R4/recall and BUG-001/003 observations remain open; digest stays disabled.
 No production/external calls, downloads, commits, pushes or PR actions occurred.
+
+## PR #121 final Sonar annotation correction — 2026-12-12
+
+Base `c41615050fbc5f8c663fd783127ce41e4079c0e3`, branch
+`codex/skills-ui-scoring-v2`; initially clean. The owner supplied verified remote
+new-code coverage 95.6% PASS, Reliability C FAIL, security/maintainability A and
+27 open issues. Read-only GitHub metadata confirmed this PR head. A complete
+Sonar REST issues/search read with pullRequest=121, resolved=false and ps=100
+returned pagination total 27 and all 27 records; annotation limits were not used.
+The downloaded inventory and exact issue mapping remain in
+`/private/tmp/job-agent-pr121-final-sonar/{issues.json,issue-to-change.json}`.
+
+### Issue-to-change mapping (base lines)
+
+| Issue | Rule | Location | Correction |
+|---|---|---|---|
+| AaJsH82j2JiwiDhI6q79 | S1659 | ScoringRequirements.java:91 | Separate each reported declaration while preserving initializer values/order. |
+| AaJsH82j2JiwiDhI6q7- | S1659 | ScoringRequirements.java:188 | Separate each reported declaration while preserving initializer values/order. |
+| AaJsH82j2JiwiDhI6q7_ | S1659 | ScoringRequirements.java:189 | Separate each reported declaration while preserving initializer values/order. |
+| AaJsH82j2JiwiDhI6q8A | S3358 | ScoringRequirements.java:262 | Use mergedFloor branches preserving explicit-floor precedence. |
+| AaJsH82j2JiwiDhI6q8B | S3358 | ScoringRequirements.java:262 | Use mergedFloor branches preserving explicit-floor precedence. |
+| AaJsH86L2JiwiDhI6q8C | S1659 | SkillMatchCalculator.java:88 | Separate each reported declaration while preserving initializer values/order. |
+| AaJsH86O2JiwiDhI6q8F | S9358 | SkillScoreRefresh.java:219 | Move the fact/level choice inside the single JsonNode.path operation. |
+| AaJr7VXNXRVGonqd72m7 | S6213 | QualificationEvidence.java:21 | Rename the restricted record parameter to held; qualification rules unchanged. |
+| AaJr7VSbXRVGonqd72me | S6397 | ScoringRequirements.java:27 | Replace jahre[n]? with equivalent jahren?. |
+| AaJr7VSbXRVGonqd72mf | S6353 | ScoringRequirements.java:27 | Replace [0-9] with ASCII-equivalent \d under unchanged (?iu), without UNICODE_CHARACTER_CLASS. |
+| AaJr7VSbXRVGonqd72mg | S6353 | ScoringRequirements.java:27 | Replace [0-9] with ASCII-equivalent \d under unchanged (?iu), without UNICODE_CHARACTER_CLASS. |
+| AaJr7VSbXRVGonqd72mh | S6353 | ScoringRequirements.java:30 | Replace [0-9] with ASCII-equivalent \d under unchanged (?iu), without UNICODE_CHARACTER_CLASS. |
+| AaJr7VSbXRVGonqd72mi | S6353 | ScoringRequirements.java:30 | Replace [0-9] with ASCII-equivalent \d under unchanged (?iu), without UNICODE_CHARACTER_CLASS. |
+| AaJr7VSbXRVGonqd72mr | S1659 | ScoringRequirements.java:235 | Separate each reported declaration while preserving initializer values/order. |
+| AaJsH86L2JiwiDhI6q8D | S3398 | SkillMatchCalculator.java:55 | Move resolve into its sole consumer, Totals; algorithm and enum ordering unchanged. |
+| AaJr7VXMXRVGonqd72m4 | S1659 | SkillMatchCalculator.java:70 | Separate each reported declaration while preserving initializer values/order. |
+| AaJr7VXJXRVGonqd72m3 | S3358 | SkillMatchPolicy.java:24 | Use equalsIgnoreCase branches preserving native/none Unicode case behavior. |
+| AaJr7VXJXRVGonqd72my | S1659 | SkillMatchPolicy.java:52 | Separate each reported declaration while preserving initializer values/order. |
+| AaJr7VXJXRVGonqd72mz | S1659 | SkillMatchPolicy.java:53 | Separate each reported declaration while preserving initializer values/order. |
+| AaJr7VXJXRVGonqd72m0 | S1659 | SkillMatchPolicy.java:54 | Separate each reported declaration while preserving initializer values/order. |
+| AaJr7VXJXRVGonqd72m1 | S1659 | SkillMatchPolicy.java:55 | Separate each reported declaration while preserving initializer values/order. |
+| AaJr7VXJXRVGonqd72m2 | S1659 | SkillMatchPolicy.java:56 | Separate each reported declaration while preserving initializer values/order. |
+| AaJr7VXQXRVGonqd72nD | S1172 | SkillScoreRefresh.java:37 | Remove unused cursor from scoring overloads and update internal callers; persistent SQL progress is unchanged. |
+| AaJsH86O2JiwiDhI6q8E | S2583 | SkillScoreRefresh.java:63 | Typed ResultSetExtractor<Optional<Work>>; empty selection returns no Step before callback/attempt mutation. |
+| AaJr7VXQXRVGonqd72nE | S1659 | SkillScoreRefresh.java:276 | Separate each reported declaration while preserving initializer values/order. |
+| AaJr7VXpXRVGonqd72nO | S135 | SkillsRefreshService.java:87 | Use explicit active/legacy scope branches instead of break plus continue in the scope loop. |
+| AaJr7VXpXRVGonqd72nN | S1141 | SkillsRefreshService.java:98 | Extract scored/comparison attempts; preserve transaction calls, cancellation, counters and failure tracking. |
+
+### Behavioral preservation and checks
+
+The no-work state is Optional.empty from an explicitly typed JDBC extractor,
+not a nullable Work hidden by JDBC nullability analysis. It still returns null
+Step to terminate the existing caller loop. Only present Work can invoke the
+selected callback or update the attempted set. The now-removed cursor parameter
+never participated in SQL selection: the existing persistent refresh-progress
+record remains authoritative. Callback positions still support failed-attempt
+tracking and oldest/recent lane progress. Helpers preserve the existing absolute
+deadline, transaction boundaries, partial counters and cancellation propagation.
+No assessment, snapshot, CAS, receipt or authorization rule changes.
+
+All seven SkillScoreRefresh SQL text blocks, their bind order, primitive policy
+values and the coefficient list were preserved. Policy identities/resources and
+migrations are unchanged. The Python volume fixture now locates the actual typed
+production query; it does not copy SQL or weaken assertions. Regex shorthand
+changes deliberately retain (?iu), not (?U); ASCII-only digit recognition and
+Unicode case behavior are covered by explicit EN/DE/Arabic-Indic/fullwidth cases.
+
+Final tested source identity:
+`ce281107bb0f7bbd6b89bf951b6da7bdb63b2b0fde7cf58a55897c30a51ac39a`. All code hashes remained stable during execution.
+Only this documentation note was added after the guarded run.
+
+```sh
+TESTCONTAINERS_PULL_POLICY=com.alexs.jobagent.LocalImagesOnlyPullPolicy \
+TESTCONTAINERS_RYUK_CONTAINER_IMAGE=testcontainers/ryuk:0.14.0 \
+./mvnw -o -B \
+  -Dtest=SkillMatchPolicyTest,ScoringRequirementsTest,SkillScoreRefreshTest,SkillMatchCalculatorTest,SkillsPipelineIT,SkillsRefreshIsolationTest,ScheduledBatchServiceTest \
+  test org.jacoco:jacoco-maven-plugin:0.8.15:report
+
+PYTHONDONTWRITEBYTECODE=1 JOB_AGENT_TEST_NO_PULL=1 \
+SKILLS_CORRECTION_EVIDENCE=/private/tmp/job-agent-pr121-final-sonar/sql-evidence \
+/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python -m unittest \
+  infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_volume_population_and_query_plans -v
+```
+
+Results: **62/62 Java**, zero failures/errors/skips; **1/1 PostgreSQL** volume
+case passed. Includes T1–T14/subcases, empty-selection side-effect checks, normal
+selection, explicit loop termination/no progress, failure isolation, oldest-lane
+progress, real pipeline persistence and scheduled primary-work isolation.
+A fresh isolated target directory supplied clean JaCoCo data. No failing local
+execution or affected repeat was needed in this pass. Existing local PostgreSQL
+and Ryuk only; actual LocalImagesOnlyPullPolicy and Python --pull=never; no image
+or dependency downloads. Python used real installed SDK imports.
+
+| Full affected source including nested classes; seven-test-class scope | Lines | Branches |
+|---|---|---|
+| SkillsRefreshService.java | 96.4% | 67.62% |
+| SkillScoreRefresh.java | 100.0% | 93.13% |
+| SkillMatchPolicy.java | 93.94% | 96.15% |
+| QualificationEvidence.java | 100.0% | 92.31% |
+| SkillMatchCalculator.java | 97.98% | 90.08% |
+| ScoringRequirements.java | 99.52% | 91.46% |
+
+Local whole-file JaCoCo is not Sonar PR/new-code coverage or a full-project run.
+The 95.6% remote result belongs to the base analysis, not these uncommitted edits.
+The next remote analysis must confirm Reliability A and issue resolution; no
+local static inspection is reported as a successful Sonar run. No suppressions,
+threshold/exclusion changes, product changes or migrations. Tracked/untracked
+whitespace, preservation and final target parity are recorded in the final
+receipt under the same evidence directory.
+
+Request affected independent review of the Optional/JDBC contract, loop/failure
+refactor, semantic regex equivalence and annotation fixes. All B/release/C, real
+gold/R4/recall, BUG-001/003 and live acceptance gates remain unchanged. Digest is
+disabled. The only external operations were the requested read-only GitHub/Sonar
+inventory; no production/provider operations, remote writes/analysis invocation,
+commit, push, PR, deployment or activation occurred.

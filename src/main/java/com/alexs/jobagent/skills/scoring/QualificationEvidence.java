@@ -18,18 +18,18 @@ public final class QualificationEvidence {
     }
 
     /** This compares one factual record; an unmatched field alone does not establish equivalence. */
-    public static Decision education(Education requirement, Education record) {
-        if (record == null || requirement.type() == null || !requirement.type().equals(record.type())) {
+    public static Decision education(Education requirement, Education held) {
+        if (held == null || requirement.type() == null || !requirement.type().equals(held.type())) {
             return new Decision(null, "EDUCATION_TYPE_UNRESOLVED");
         }
-        if (requirement.field() != null && !requirement.field().equalsIgnoreCase(record.field())) {
+        if (requirement.field() != null && !requirement.field().equalsIgnoreCase(held.field())) {
             return new Decision(null, "EDUCATION_FIELD_UNRESOLVED");
         }
         if (requirement.level() != null) {
-            if (!"ACADEMIC".equals(requirement.type()) || record.level() == null) {
+            if (!"ACADEMIC".equals(requirement.type()) || held.level() == null) {
                 return new Decision(null, "ACADEMIC_LEVEL_UNRESOLVED");
             }
-            if (record.level().compareTo(requirement.level()) < 0) return new Decision(false, "ACADEMIC_LEVEL_BELOW_REQUIRED");
+            if (held.level().compareTo(requirement.level()) < 0) return new Decision(false, "ACADEMIC_LEVEL_BELOW_REQUIRED");
         }
         return new Decision(true, "EDUCATION_MATCH");
     }

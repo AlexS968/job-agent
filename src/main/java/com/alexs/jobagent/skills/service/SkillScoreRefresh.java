@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -31,12 +32,19 @@ public class SkillScoreRefresh {
             ON CONFLICT(namespace,profile_id) DO UPDATE SET last_source=excluded.last_source
             """,ns,profile,source);
     }
-    public Step next(String ns,String profile,long cursor,java.util.function.LongConsumer selected) {
-        return next(ns,profile,cursor,selected,new HashSet<>());
+    public Step next(String ns,String profile,java.util.function.LongConsumer selected) {
+        return next(ns,profile,selected,new HashSet<>());
     }
-    public Step next(String ns,String profile,long cursor,java.util.function.LongConsumer selected,Set<Long> attempted) {
+    public Step next(String ns,String profile,java.util.function.LongConsumer selected,Set<Long> attempted) {
         boolean recent=attempted.size()%2==1;
-        Work work=jdbc.query("""
+        ResultSetExtractor<Optional<Work>> extractor = rows -> {
+            if (!rows.next()) {
+                return Optional.empty();
+            }
+            return Optional.of(new Work(rows.getLong(1), rows.getString(2), rows.getString(3),
+                rows.getString(4), rows.getString(5), rows.getString(6), rows.getLong(7)));
+        };
+        Optional<Work> selection = Objects.requireNonNull(jdbc.query("""
             WITH actionable AS MATERIALIZED (
                 SELECT vacancy_id FROM public.skills_match_population(?,?)
             ), current_calculations AS MATERIALIZED (
@@ -58,9 +66,12 @@ public class SkillScoreRefresh {
               WHERE c.source_id=w.source_id AND c.source_revision=w.source_revision)
             ORDER BY CASE WHEN ? THEN 0 WHEN w.source_id>coalesce(p.last_source,0) THEN 0 ELSE 1 END,
              CASE WHEN ? THEN -w.source_id ELSE w.source_id END LIMIT 1
-            """,r->r.next()?new Work(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getString(6),r.getLong(7)):null,
-            profile,ns,ns,profile,SkillMatchPolicy.VERSION,ns,profile,attempted.toArray(Long[]::new),profile,recent,recent);
-        if(work==null)return null;
+            """, extractor,
+            profile,ns,ns,profile,SkillMatchPolicy.VERSION,ns,profile,attempted.toArray(Long[]::new),profile,recent,recent));
+        if (selection.isEmpty()) {
+            return null;
+        }
+        Work work = selection.orElseThrow();
         selected.accept(work.id());
         attempted.add(work.id());
         return refresh(ns, profile, work);
@@ -216,7 +227,7 @@ public class SkillScoreRefresh {
                 reasons.put(term.id(), decision.reason());
             }
             if (assessment != null) {
-                levels.put(term.id(), assessment.path(LEVEL).isNull() ? assessment.path("fact") : assessment.path(LEVEL));
+                levels.put(term.id(), assessment.path(assessment.path(LEVEL).isNull() ? "fact" : LEVEL));
             }
         }
         row.put("qualificationReasons", reasons);
@@ -273,7 +284,8 @@ public class SkillScoreRefresh {
 
     private Validity validity(Map<String,JsonNode> ownerUsed) {
         LocalDate today = LocalDate.now(clock.withZone(java.time.ZoneOffset.UTC));
-        LocalDate since = LocalDate.of(1, 1, 1), through = null;
+        LocalDate since = LocalDate.of(1, 1, 1);
+        LocalDate through = null;
         for (var value : ownerUsed.values()) {
             var expiry = value.path("fact").path(EXPIRY);
             if (expiry.isString()) {

@@ -87,7 +87,7 @@ class SkillScoreRefreshTest {
             return new SkillScoreRefresh(this, JSON, new SkillDictionary("synthetic",definitions,List.of()),CLOCK);
         }
         JsonNode run() {
-            assertTrue(service().next("owner","alex-de",0,ignored -> {}).saved());
+            assertTrue(service().next("owner","alex-de",ignored -> {}).saved());
             return JSON.readTree((String)saved[9]);
         }
         JsonNode requirements() { return JSON.readTree((String)saved[7]); }
@@ -170,15 +170,43 @@ class SkillScoreRefreshTest {
         assertEquals(f.text,unresolved.at("/items/0/unresolved/text").asString());
     }
 
+    @Test void selectedWorkClaimsItsSourceAndReportsTheSavedStep() {
+        var f = new Fixture();
+        var selected = new ArrayList<Long>();
+        var attempted = new HashSet<Long>(Set.of(99L));
+        var step = f.service().next("owner", "alex-de", selected::add, attempted);
+        assertTrue(step.saved());
+        assertEquals(7, step.cursor());
+        assertEquals(List.of(7L), selected);
+        assertEquals(Set.of(7L, 99L), attempted);
+        assertEquals(7L, f.saved[2]);
+    }
+
+    @Test void emptySelectionDoesNotClaimAttemptOrSaveWork() {
+        var f = new Fixture();
+        f.work = false;
+        var selected = new ArrayList<Long>();
+        var attempted = new HashSet<Long>(Set.of(99L));
+        var service = f.service();
+        assertNull(service.next("owner", "alex-de", selected::add, attempted));
+        assertTrue(selected.isEmpty());
+        assertEquals(Set.of(99L), attempted);
+        assertNull(f.saved);
+        assertEquals(1, f.queries.size());
+        assertNull(service.next("owner", "alex-de", selected::add));
+        assertTrue(selected.isEmpty());
+        assertEquals(2, f.queries.size());
+    }
+
     @Test void freshnessRejectionAndWriteFailureNeverFabricateASavedCalculation() {
         var f=new Fixture();f.inserted=0;var attempted=new HashSet<Long>();var selected=new ArrayList<Long>();
-        assertFalse(f.service().next("owner","alex-de",0,selected::add,attempted).saved());
+        assertFalse(f.service().next("owner","alex-de",selected::add,attempted).saved());
         assertEquals(List.of(7L),selected);assertEquals(Set.of(7L),attempted);
         f.failInsert=true;
         var service=f.service();
-        assertThrows(DataAccessResourceFailureException.class,()->service.next("owner","alex-de",0,selected::add,attempted));
+        assertThrows(DataAccessResourceFailureException.class,()->service.next("owner","alex-de",selected::add,attempted));
         f.work=false;f.saved=null;
-        assertNull(f.service().next("owner","alex-de",0,selected::add));assertNull(f.saved);
+        assertNull(f.service().next("owner","alex-de",selected::add));assertNull(f.saved);
         f.active=false;assertFalse(f.service().active("owner"));f.active=true;assertTrue(f.service().active("owner"));
         f.service().progress("owner","alex-de",7);
         assertTrue(f.queries.getLast().contains("skill_match_refresh_progress"));

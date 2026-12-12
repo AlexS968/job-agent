@@ -21,7 +21,14 @@ public final class SkillMatchPolicy {
     }
 
     public static int languageLevel(String level) {
-        var key=level.equalsIgnoreCase("native")?"native":level.equalsIgnoreCase("none")?"none":level.toUpperCase(java.util.Locale.ROOT);
+        String key;
+        if (level.equalsIgnoreCase("native")) {
+            key = "native";
+        } else if (level.equalsIgnoreCase("none")) {
+            key = "none";
+        } else {
+            key = level.toUpperCase(java.util.Locale.ROOT);
+        }
         var value=RULES.path("cefr").get(key);
         if(value==null)throw new IllegalArgumentException("Unrecognized language level");
         return value.asInt();
@@ -49,11 +56,17 @@ public final class SkillMatchPolicy {
         return "UNCLASSIFIED";
     }
     private static final List<Double> COEFFICIENTS = List.of(0d, .2, .5, .8, 1d);
-    static final double REQUIRED_SHARE = .8, PREFERRED_SHARE = .2;
-    static final double BLOCKER_CAP = 25, SEVERE_CAP = 60, SCALE = 100;
-    static final int CORE_WEIGHT = 2, ORDINARY_WEIGHT = 1;
-    static final double MENTION_WEIGHT = .5, MIN_COVERAGE = .5;
-    public static final int DEFAULT_TARGET = 3, DEFAULT_FLOOR = 2;
+    static final double REQUIRED_SHARE = .8;
+    static final double PREFERRED_SHARE = .2;
+    static final double BLOCKER_CAP = 25;
+    static final double SEVERE_CAP = 60;
+    static final double SCALE = 100;
+    static final int CORE_WEIGHT = 2;
+    static final int ORDINARY_WEIGHT = 1;
+    static final double MENTION_WEIGHT = .5;
+    static final double MIN_COVERAGE = .5;
+    public static final int DEFAULT_TARGET = 3;
+    public static final int DEFAULT_FLOOR = 2;
     private static final List<Double> YEAR_THRESHOLDS = List.of(1d, 3d, 5d);
 
     public static int yearsTarget(double years) {
