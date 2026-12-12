@@ -1,0 +1,246 @@
+package com.alexs.jobagent.skills.service;
+
+import com.alexs.jobagent.evaluation.requirements.model.SkillDictionary;
+import com.alexs.jobagent.skills.scoring.*;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.util.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Refreshes activated accounts inside the existing, time-bounded private comparison loop. */
+@Service
+public class SkillScoreRefresh {
+    private final JdbcTemplate jdbc;
+    private final JsonMapper json;
+    private final ScoringRequirements extraction;
+    private final Clock clock;
+    public SkillScoreRefresh(JdbcTemplate jdbc,JsonMapper json,SkillDictionary dictionary,Clock clock) {
+        this.jdbc=jdbc;this.json=json;this.extraction=new ScoringRequirements(dictionary);this.clock=clock;
+    }
+    public boolean active(String ns) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT FROM skill_match_accounts WHERE namespace=? AND activated_at IS NOT NULL)",Boolean.class,ns));
+    }
+    private record Work(long id,String title,String text,String sourceRevision,String revision,String dictionary,long vacancy) {}
+    public record Step(long cursor,boolean saved) {}
+    public void progress(String ns,String profile,long source) {
+        jdbc.update("""
+            INSERT INTO skill_match_refresh_progress(namespace,profile_id,last_source) VALUES(?,?,?)
+            ON CONFLICT(namespace,profile_id) DO UPDATE SET last_source=excluded.last_source
+            """,ns,profile,source);
+    }
+    public Step next(String ns,String profile,long cursor,java.util.function.LongConsumer selected) {
+        return next(ns,profile,cursor,selected,new HashSet<>());
+    }
+    public Step next(String ns,String profile,long cursor,java.util.function.LongConsumer selected,Set<Long> attempted) {
+        boolean recent=attempted.size()%2==1;
+        Work work=jdbc.query("""
+            WITH actionable AS MATERIALIZED (
+                SELECT vacancy_id FROM public.skills_match_population(?,?)
+            ), current_calculations AS MATERIALIZED (
+                SELECT c.source_id,c.source_revision FROM public.skill_match_calculations c
+                WHERE c.namespace=? AND c.profile_id=? AND c.formula_version=? AND public.skills_match_fresh(c)
+            )
+            SELECT w.source_id,v.title,w.source_text,w.source_revision,a.revision,cfg.dictionary_version,v.id
+            FROM skill_public_requirements w JOIN vacancy_evaluation_inputs i ON i.source_item_id=w.source_id
+            JOIN vacancies v ON v.id=i.vacancy_id AND v.content_digest=w.source_revision
+            JOIN actionable selected_vacancy ON selected_vacancy.vacancy_id=v.id
+            JOIN source_items si ON si.id=w.source_id AND si.content_digest=w.source_revision
+            JOIN skill_match_accounts a ON a.namespace=? AND a.activated_at IS NOT NULL
+            JOIN skills_config cfg ON cfg.singleton
+            LEFT JOIN skill_match_refresh_progress p ON p.namespace=a.namespace AND p.profile_id=?
+            WHERE w.status='READY' AND w.source_text IS NOT NULL
+             AND NOT w.source_id=ANY(?::bigint[])
+             AND EXISTS(SELECT FROM skills_refresh_scopes() WHERE namespace=a.namespace AND profile_id=?)
+             AND NOT EXISTS(SELECT FROM current_calculations c
+              WHERE c.source_id=w.source_id AND c.source_revision=w.source_revision)
+            ORDER BY CASE WHEN ? THEN 0 WHEN w.source_id>coalesce(p.last_source,0) THEN 0 ELSE 1 END,
+             CASE WHEN ? THEN -w.source_id ELSE w.source_id END LIMIT 1
+            """,r->r.next()?new Work(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getString(6),r.getLong(7)):null,
+            profile,ns,ns,profile,SkillMatchPolicy.VERSION,ns,profile,attempted.toArray(Long[]::new),profile,recent,recent);
+        if(work==null)return null;
+        selected.accept(work.id());
+        attempted.add(work.id());
+        var owner=new HashMap<String,JsonNode>();
+        var classifications=new HashMap<String,String>();
+        jdbc.query("""
+            SELECT c.skill_id,e.request->'payload' FROM skill_match_current c JOIN skill_match_events e USING(namespace,request_id)
+            WHERE c.namespace=?
+            """,rs->{String id=rs.getString(1);var payload=json.readTree(rs.getString(2));owner.put(id,payload);
+
+            },ns);
+        jdbc.query("""
+            SELECT c.skill_id,e.request#>>'{payload,classification}'
+            FROM skill_match_classifications c JOIN skill_match_events e USING(namespace,request_id)
+            WHERE c.namespace=?
+            """,rs->{if(rs.getString(2)!=null)classifications.put(rs.getString(1),rs.getString(2));},ns);
+        var dependencyIds=extraction.canonicalIds(work.text());
+        var rawDependencies=jdbc.queryForObject("SELECT skills_match_dependencies(?,?::jsonb)::text",
+            String.class,ns,json.writeValueAsString(dependencyIds));
+        var dependencyNode=(tools.jackson.databind.node.ObjectNode)json.readTree(rawDependencies);
+        dependencyNode.set("overrides",json.readTree(jdbc.queryForObject("""
+            SELECT coalesce(jsonb_agg(request_id ORDER BY request_id),'[]')::text
+            FROM skill_match_events WHERE namespace=? AND request->>'action'='skills_v2_override'
+             AND request#>>'{payload,sourceId}'=? AND request#>>'{payload,vacancyId}'=?
+             AND request#>>'{payload,sourceRevision}'=?
+            """,String.class,ns,Long.toString(work.id()),Long.toString(work.vacancy()),work.sourceRevision())));
+        var dependencies=json.writeValueAsString(dependencyNode);
+        var extracted=extraction.extract(work.title(),work.text(),classifications);
+        var overrides=new LinkedHashMap<String,JsonNode>();
+        jdbc.query("""
+            SELECT jsonb_strip_nulls(request->'payload') || jsonb_build_object('recordedAt',created_at) FROM skill_match_events WHERE namespace=? AND request->>'action'='skills_v2_override'
+              AND request#>>'{payload,sourceId}'=? AND request#>>'{payload,vacancyId}'=? AND request#>>'{payload,sourceRevision}'=?
+            ORDER BY created_at,revision
+            """,rs->{var override=json.readTree(rs.getString(1));var id=override.get("alternative").asString();
+                var merged=json.createObjectNode();
+                if(overrides.containsKey(id))overrides.get(id).properties().forEach(e->merged.set(e.getKey(),e.getValue()));
+                override.properties().forEach(e->merged.set(e.getKey(),e.getValue()));
+                overrides.put(id,merged);},
+            ns,Long.toString(work.id()),Long.toString(work.vacancy()),work.sourceRevision());
+        var snapshot=overridden(extracted,overrides);
+        var requirements=new ArrayList<SkillMatchCalculator.Requirement>();
+        var ownerUsed=new TreeMap<String,JsonNode>();
+        for(var group:snapshot.groups()) {
+            var alternatives=group.alternatives().stream().map(term->{
+                var payload=owner.get(term.id());
+                if(payload!=null)ownerUsed.put(term.id(),payload);
+                return assess(term,payload);
+            }).toList();
+            requirements.add(new SkillMatchCalculator.Requirement(group.importance(),group.core(),alternatives));
+        }
+        var result=new SkillMatchCalculator().calculate(requirements);
+        var projection=new LinkedHashMap<String,Object>();
+        projection.put("section",result.section());projection.put("worst",result.worstKnownRequired());
+        projection.put("category",switch(result.worstKnownRequired()){
+            case BLOCKER -> "red"; case SEVERE -> "orange"; case MINOR -> "yellow"; default -> "green";
+        });
+        projection.put("preliminary",result.preliminary());projection.put("noRequiredDetected",result.noRequiredDetected());
+        projection.put("score",result.score());projection.put("coverage",result.coverage());projection.put("potential",result.potential());
+        projection.put("satisfiedPreferred",result.satisfiedPreferred());projection.put("additionalRequirementsUnknown",!snapshot.unresolved().isEmpty());
+        var items=new ArrayList<Map<String,Object>>();
+        for(int i=0;i<result.items().size();i++) {
+            var group=snapshot.groups().get(i);var calculation=result.items().get(i);var row=new LinkedHashMap<String,Object>();
+            row.put("importance",group.importance());row.put("importanceUncertain",group.importanceUncertain());
+            row.put("alternatives",group.alternatives());row.put("eligibility",calculation.eligibility());
+            row.put("points",calculation.points());row.put("fulfilment",calculation.fulfilment());
+            var levels=new TreeMap<String,Object>();
+            var reasons=new TreeMap<String,String>();
+            for(var term:group.alternatives()){
+                var assessment=owner.get(term.id());
+                var decision=qualification(term,assessment);
+                if(decision!=null)reasons.put(term.id(),decision.reason());
+                if(assessment!=null)levels.put(term.id(),assessment.path("level").isNull()?assessment.path("fact"):assessment.path("level"));
+            }
+            row.put("qualificationReasons",reasons);
+            var effects=new TreeMap<String,String>();
+            var assessed=requirements.get(i).alternatives();
+            boolean blockerPossible=assessed.stream().allMatch(a->a.fulfilment()==null||a.state()==SkillMatchCalculator.State.BLOCKER);
+            for(var alternative:assessed)if(alternative.fulfilment()==null)
+                effects.put(alternative.skill(),group.importance()!=SkillMatchCalculator.Importance.REQUIRED?"PREFERRED_ONLY":
+                    blockerPossible?"BLOCKER_POSSIBLE":"GROUP_BLOCKER_RULED_OUT");
+            row.put("assessmentEffects",effects);
+            row.put("overrides",group.alternatives().stream().map(t->overrides.get(t.id())).filter(Objects::nonNull).toList());row.put("assessed",levels);row.put("loss",calculation.loss());items.add(row);
+        }
+        for(var unresolved:snapshot.unresolved())items.add(Map.of("unresolved",unresolved));
+        projection.put("items",items);
+        var losses=new ArrayList<Map<String,Object>>();
+        var ordered=new ArrayList<>(result.items());
+        ordered.removeIf(item->item.loss()==null||item.loss()<=0);
+        ordered.sort(Comparator.comparing(SkillMatchCalculator.Item::loss).reversed());
+        for(var item:ordered.stream().limit(3).toList()){
+            var group=snapshot.groups().get(result.items().indexOf(item));
+            losses.add(Map.of("names",group.alternatives().stream().map(ScoringRequirements.Term::name).toList(),"points",item.loss()));
+        }
+        projection.put("largestLosses",losses);
+        for(var importance:List.of(SkillMatchCalculator.Importance.REQUIRED,SkillMatchCalculator.Importance.PREFERRED)){
+            var ids=new TreeSet<String>();
+            for(var item:result.items())if(item.requirement().importance()==importance&&item.fulfilment()==null)
+                item.requirement().alternatives().stream().filter(a->a.fulfilment()==null).forEach(a->ids.add(a.skill()));
+            projection.put(importance==SkillMatchCalculator.Importance.REQUIRED?"unknownRequired":"unknownPreferred",ids);
+        }
+        LocalDate today=LocalDate.now(clock.withZone(java.time.ZoneOffset.UTC));
+        LocalDate since=LocalDate.of(1,1,1), through=null;
+        for(var value:ownerUsed.values()){
+            var expiry=value.path("fact").path("expiry");
+            if(expiry.isString()){
+                var date=LocalDate.parse(expiry.asString());
+                if(date.isBefore(today)&&date.plusDays(1).isAfter(since))since=date.plusDays(1);
+                if(!date.isBefore(today)&&(through==null||date.isBefore(through)))through=date;
+            }
+        }
+        int saved=jdbc.update("""
+            INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
+             dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,valid_through,dependencies)
+            SELECT ?,?,?,?,?::uuid,?,?,?::jsonb,?::jsonb,?::jsonb,?,?,?::jsonb
+            WHERE public.skills_match_fence(?,?::uuid)
+             AND skills_match_dependencies(?,?::jsonb)=(?::jsonb-'overrides')
+             AND EXISTS(SELECT FROM skills_refresh_scopes() WHERE namespace=? AND profile_id=?)
+             AND EXISTS(SELECT FROM vacancy_evaluation_inputs i JOIN vacancies v ON v.id=i.vacancy_id
+              JOIN source_items si ON si.id=i.source_item_id AND si.content_digest=v.content_digest WHERE i.source_item_id=?)
+            ON CONFLICT DO NOTHING
+            """,ns,profile,work.id(),work.sourceRevision(),work.revision(),SkillMatchPolicy.VERSION,work.dictionary(),
+            json.writeValueAsString(Map.of("groups",snapshot.groups(),"unresolved",snapshot.unresolved(),"extracted",extracted,"overrides",overrides)),json.writeValueAsString(ownerUsed),json.writeValueAsString(projection),since,through,dependencies,
+            ns,work.revision(),ns,json.writeValueAsString(dependencyIds),dependencies,ns,profile,work.id());
+        return new Step(work.id(),saved==1);
+    }
+    private static ScoringRequirements.Snapshot overridden(ScoringRequirements.Snapshot source, Map<String,JsonNode> edits) {
+        if(edits.isEmpty())return source;
+        var groups=new ArrayList<ScoringRequirements.Group>();
+        for(var group:source.groups()){
+            var terms=new ArrayList<ScoringRequirements.Term>();
+            var importance=group.importance();
+            for(var term:group.alternatives()){
+                var edit=edits.get(term.id());
+                if(edit!=null && edit.path("importance").isString())
+                    importance=SkillMatchCalculator.Importance.valueOf(edit.path("importance").asString());
+                if(edit!=null && edit.path("target").isInt()) {
+                    terms.add(new ScoringRequirements.Term(term.id(),term.name(),term.kind(),edit.get("target").asInt(),
+                        term.floor(),"owner override",term.floorSource(),term.mandatoryAllowed(),term.classificationReason(),term.evidence(),term.notes()));
+                } else terms.add(term);
+            }
+            if(importance==SkillMatchCalculator.Importance.REQUIRED && terms.stream().anyMatch(t->!t.mandatoryAllowed()))
+                importance=group.importance();
+            groups.add(new ScoringRequirements.Group(importance,group.core(),group.importanceUncertain(),List.copyOf(terms)));
+        }
+        return new ScoringRequirements.Snapshot(List.copyOf(groups),source.unresolved());
+    }
+    private static QualificationEvidence.Education academicRequirement(ScoringRequirements.Term term){
+        var text=String.join(" ",term.evidence().stream().map(ScoringRequirements.Evidence::text).toList());
+        var level=java.util.regex.Pattern.compile("(?iu)\\b(bachelor|master|doctorate)\\b").matcher(text);
+        if(!level.find())return new QualificationEvidence.Education(null,null,null);
+        var academic=QualificationEvidence.AcademicLevel.valueOf(level.group().toUpperCase(Locale.ROOT));
+        var field=java.util.regex.Pattern.compile("(?iu)^.{0,20}?\\bin\\s+([^.;,\\n]+)").matcher(text.substring(level.end()));
+        return new QualificationEvidence.Education("ACADEMIC",academic,field.find()?field.group(1).strip():null);
+    }
+    private QualificationEvidence.Decision qualification(ScoringRequirements.Term term,JsonNode payload) {
+        JsonNode fact=payload==null?null:payload.get("fact");
+        if(term.kind().equals("CERTIFICATION")){
+            Boolean held=fact==null||!fact.path("held").isBoolean()?null:fact.get("held").asBoolean();
+            LocalDate expiry=fact==null||!fact.path("expiry").isString()?null:LocalDate.parse(fact.get("expiry").asString());
+            return QualificationEvidence.certificate(held,expiry,LocalDate.now(clock.withZone(java.time.ZoneOffset.UTC)));
+        }
+        if(term.kind().equals("EDUCATION")){
+            var required=academicRequirement(term);
+            QualificationEvidence.Education held=null;
+            if(fact!=null&&fact.isObject()){
+                var academic=fact.path("level");
+                held=new QualificationEvidence.Education(fact.path("type").asString(),
+                    academic.isString()?QualificationEvidence.AcademicLevel.valueOf(academic.asString()):null,
+                    fact.path("field").isString()?fact.path("field").asString():null);
+            }
+            return QualificationEvidence.education(required,held);
+        }
+        return null;
+    }
+    private SkillMatchCalculator.Alternative assess(ScoringRequirements.Term term,JsonNode payload) {
+        var decision=qualification(term,payload);
+        if(decision!=null)return SkillMatchCalculator.Alternative.qualification(term.id(),decision.met());
+        JsonNode fact=payload==null?null:payload.get("fact");
+        Integer level=null;
+        if(term.kind().equals("LANGUAGE")&&fact!=null&&fact.isString())level=ScoringRequirements.languageLevel(fact.asString());
+        else if(payload!=null&&payload.path("level").isInt())level=payload.get("level").asInt();
+        return SkillMatchCalculator.Alternative.numeric(term.id(),level,term.target(),term.floor());
+    }
+}

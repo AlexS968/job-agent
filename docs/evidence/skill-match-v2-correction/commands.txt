@@ -1,0 +1,39 @@
+Execution directory: /private/tmp/skills-v2-correction/work
+Environment and local resource setup: /private/tmp/skills-v2-correction/verify.py
+PYTHONDONTWRITEBYTECODE=1 JOB_AGENT_TEST_NO_PULL=1; Maven offline, LocalImagesOnlyPullPolicy; local images only.
+
+preflight-java
+./mvnw -o -B -Dtest=SkillMatchCalculatorTest,SkillsRefreshIsolationTest,SkillsPipelineIT test
+exit=0; seconds=10.019
+
+preflight-sql
+/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python -m unittest -v infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_legacy_cache_identity_stays_idempotent infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_unknown_union_impact_and_telegram_member_order infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_pending_priorities_and_distinct_profile_union infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_override_requires_both_profiles_and_invalidates_only_its_source infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_truthful_capture_states infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_scoped_dependency_and_classification_confirmation infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_inventory_position_includes_retained_inactive_identity infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_volume_population_and_query_plans infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_rank_uses_full_precision_before_id infra.page.test_sql_integration.SqlIntegrationTest.test_skill_match_v2_confirmation_retry_and_activation
+exit=0; seconds=19.492
+
+final-maven
+./mvnw -o -B -Dtest=SkillMatchCalculatorTest,SkillsRefreshIsolationTest,SkillsPipelineIT,SkillsDigestServiceIT,DictionaryRequirementScannerTest,RequirementMatcherTest,RequirementsContractTest,RequirementsBContractTest,SkillDictionaryTest,SyntheticIngestionIT,LeverIngestionIT,OutboxMigrationIT,OutboxIT,GreenhouseIngestionIT,RuleEvaluationIT,LinkedInEnrichmentIT,HimalayasIntakeIT,SqsEvaluationIT,ScheduledBatchServiceTest -Dit.test=BatchStartupIT verify
+exit=0; seconds=219.439
+
+final-node
+node --test infra/page/tests/browser-session.test.js infra/page/tests/presentation.test.js infra/page/tests/read-recovery.test.js infra/page/tests/session-app.test.js
+exit=0; seconds=0.566
+
+final-website-python
+/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python -m unittest discover -s infra/page -p 'test_*.py' -v
+exit=0; seconds=191.782
+
+final-sql-reverse
+/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python /private/tmp/job-agent-phase10-3-final-verification/reverse_sql.py
+exit=0; seconds=188.929
+
+final-telegram
+/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python -m unittest discover -s infra/telegram -p 'test_*.py' -v
+exit=0; seconds=0.204
+
+final-contracts
+/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python -m unittest infra.page.test_skills_permissions infra.page.test_prepare_telegram_worker infra.release.tests.test_core infra.release.tests.test_contracts infra.release.tests.test_controller infra.release.tests.test_release_flow infra.release.tests.test_recovery -v
+exit=0; seconds=0.732
+
+final-browser
+node infra/page/tests/skills-v2-browser.cjs
+exit=0; seconds=14.069

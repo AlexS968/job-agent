@@ -341,6 +341,11 @@ SET LOCAL ROLE job_agent_page_reader;
         grants = "DO $grants$" + migration.split("DO $grants$", 1)[1]
         digest=(ROOT/"src/main/resources/db/migration/V53__disabled_skills_digest.sql").read_text()
         grants += "DO $acl$"+digest.split("DO $acl$",1)[1]
+        from infra.page import skills_permissions
+        current_grants = "\n".join(skills_permissions.APP_GRANTS)
+        current_grants += f"GRANT EXECUTE ON FUNCTION {skills_permissions.V2_WRITER_FUNCTION} TO job_agent_feedback_writer;"
+        current_grants += f"GRANT EXECUTE ON FUNCTION {skills_permissions.RANK_FUNCTION} TO job_agent_page_reader;"
+        grants += "DO $canonical$ BEGIN IF to_regprocedure('public.skills_match_fence(text,uuid)') IS NOT NULL THEN " + current_grants + " END IF; END $canonical$;"
         return self.c1_fixture(isolate_vacancies=True) + self.c1_vacancies() + """
 DO $$ DECLARE r text; BEGIN
  FOREACH r IN ARRAY ARRAY['job_agent_app','job_agent_page_reader','job_agent_feedback_writer'] LOOP
@@ -349,6 +354,358 @@ DO $$ DECLARE r text; BEGIN
  END LOOP;
 END $$;
 """ + grants
+
+    def test_skill_match_upgrade_preserves_prior_rows_and_frequency(self):
+        class Legacy(SqlIntegrationTest):
+            migration_ceiling = 55
+        Legacy.setUpClass()
+        self.addCleanup(Legacy.tearDownClass)
+        migration=next((ROOT / "src/main/resources/db/migration").glob("V57__*.sql")).read_text()
+        actor="'https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner'"
+        skill='78efb7c7-e1dd-4cfe-ae1f-a886914b2138'
+        zero='00000000-0000-0000-0000-000000000000'
+        before=self.skills_fixture()+f"""
+SELECT public.skills_inventory_write({actor},'alex-de',gen_random_uuid(),'{zero}','{skill}','{self.skills_payload()}')->>'saved';
+CREATE TEMP TABLE saved_legacy AS SELECT to_jsonb(a) previous FROM public.skill_assessments a;
+"""
+        after=f"""
+SELECT count(*) FROM public.skill_assessments a JOIN saved_legacy l ON to_jsonb(a)=l.previous;
+SELECT count(*) FROM public.skill_match_events;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT public.skills_read({actor},'ALL','assessment','{{"skillId":"{skill}"}}')->>'v2Active';
+WITH inventory AS(SELECT item,ord FROM jsonb_array_elements(public.skills_read({actor},'ALL','inventory','{{}}')->'items')
+ WITH ORDINALITY t(item,ord))
+SELECT bool_and(ord=ordered),bool_and(item?'frequencyComplete') FROM
+ (SELECT *,row_number() OVER(ORDER BY lower(item->>'name') COLLATE "C",item->>'name',item->>'skillId') ordered FROM inventory) sorted;
+SELECT count(*) FROM public.skills_match_order({actor},'alex-de');
+ROLLBACK;"""
+        self.assertEqual(['true','1','0','false','t|t','0'],Legacy.sql(before+migration+after))
+
+    def match_fixture(self):
+        migration = next((ROOT / "src/main/resources/db/migration").glob("V58__*.sql")).read_text()
+        runtime = "DO $batch_grants$" + migration.split("DO $batch_grants$",1)[1].split("END $batch_grants$;",1)[0] + "END $batch_grants$;"
+        return self.skills_fixture() + runtime + """
+INSERT INTO skill_match_accounts(namespace,activated_at) VALUES('c1-owner',now());
+INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version,
+ document,derived_dictionary,derived_strength,derived_constraints)
+ SELECT id,content_digest,'Required skills: Java',repeat('f',64),'READY','dictionary-scanner-b-v2/rendered-text-b-v2',
+ '{"extractionVersion":"dictionary-scanner-b-v2"}','dictionary-b-v1','strength-en-de-b-v2','constraints-en-de-b-v2'
+ FROM source_items WHERE id IN (88001,88002);
+"""
+
+    def test_skill_match_truthful_capture_states(self):
+        rows=self.sql(self.match_fixture()+"""
+DELETE FROM skill_public_requirements WHERE source_id=88001;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88001}')->>'state';
+RESET ROLE;
+UPDATE skill_public_requirements SET status='OVERSIZE' WHERE source_id=88002;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88002}')->>'state';
+RESET ROLE;
+UPDATE skill_public_requirements SET status='FAILED' WHERE source_id=88002;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88002}')->>'state';
+RESET ROLE;
+UPDATE skill_public_requirements SET status='READY' WHERE source_id=88002;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88002}')->>'state';
+RESET ROLE;
+UPDATE vacancy_evaluations SET decision='EXCLUDED' WHERE vacancy_id=88002;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88002}')->>'state';
+SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88002}')->>'reason';
+ROLLBACK;""")
+        self.assertEqual(['NO_EVIDENCE','OVERSIZE','FAILED','PENDING','UNAVAILABLE','NOT_ACTIONABLE'],rows)
+
+    def test_skill_match_scoped_dependency_and_classification_confirmation(self):
+        skill='78efb7c7-e1dd-4cfe-ae1f-a886914b2138'
+        actor="'https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner'"
+        zero='00000000-0000-0000-0000-000000000000'
+        classify=dict(action='skills_v2_classify',profile='alex-de',requestId=str(uuid.uuid4()),
+                      expectedRevision=zero,skillId=skill,payload=dict(classification='SOFT',dictionaryVersion='dictionary-b-v1'))
+        rows=self.sql(self.match_fixture()+f"""
+INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
+ dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
+ SELECT 'c1-owner','alex-de',source_id,source_revision,'{zero}','v2.0',
+ 'dictionary-b-v1','{{}}','{{}}','{{"section":"FITS","score":100,"items":[]}}',current_date,
+ public.skills_match_dependencies('c1-owner',CASE source_id WHEN 88001 THEN '["{skill}"]'::jsonb ELSE '[]' END)||'{{"overrides":[]}}'::jsonb
+ FROM skill_public_requirements;
+SET LOCAL ROLE job_agent_feedback_writer;
+SELECT skills_match_write({actor},'{json.dumps(classify)}')->>'saved';
+RESET ROLE;
+SELECT public.skills_match_fresh(c) FROM skill_match_calculations c ORDER BY source_id;
+SELECT count(*) FROM skill_match_current;
+SELECT count(*) FROM skill_match_events WHERE request->>'action'='skills_v2_classify';
+ROLLBACK;""")
+        self.assertEqual(['true','f','t','0','1'],rows)
+
+    def test_skill_match_inventory_position_includes_retained_inactive_identity(self):
+        skill='78efb7c7-e1dd-4cfe-ae1f-a886914b2138'
+        actor="'https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner'"
+        target='00000000-0000-4000-8000-000000000026'
+        rows=self.sql(self.skills_fixture()+f"""
+SELECT skills_inventory_write({actor},'alex-de',gen_random_uuid(),'00000000-0000-0000-0000-000000000000','{skill}','{self.skills_payload()}')->>'saved';
+UPDATE skill_dictionary SET active=false;
+INSERT INTO skill_dictionary(id,name,kind,aliases,active,created_version)
+ SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+ 'Synthetic skill '||lpad(n::text,2,'0'),'TECHNOLOGY','[]',true,'dictionary-b-v1'
+ FROM generate_series(1,32) n;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT jsonb_array_length(skills_read({actor},'ALL','inventory','{{}}')->'items');
+SELECT skills_read({actor},'ALL','inventory','{{"offset":20}}')->>'nextOffset';
+SELECT skills_read({actor},'ALL','assessment','{{"skillId":"{target}"}}')->>'position';
+SELECT count(*) FROM jsonb_array_elements(skills_read({actor},'ALL','inventory','{{"offset":20}}')->'items') item
+ WHERE item->>'skillId'='{target}';
+ROLLBACK;""")
+        self.assertEqual(['true','20',None,'26','1'],[None if v=='' else v for v in rows])
+
+    def test_skill_match_volume_population_and_query_plans(self):
+        source=(ROOT/'src/main/java/com/alexs/jobagent/skills/service/SkillScoreRefresh.java').read_text()
+        refresh=source.split('Work work=jdbc.query("""',1)[1].split('""",r->',1)[0]
+        for value in ["'alex-de'","'c1-owner'","'c1-owner'","'alex-de'","'v2.0'","'c1-owner'","'alex-de'","'{}'","'alex-de'","false","false"]:
+            refresh=refresh.replace('?',value,1)
+        rows=self.sql(self.match_fixture()+"""
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT 90000+n,88001,'synthetic:volume','volume-'||n,'Synthetic Java role','Germany',repeat('a',64)
+ FROM generate_series(1,600)n;
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT 90000+n,'synthetic:volume','volume-'||n,'synthetic:volume','volume-'||n,
+ 'https://example.test/volume/'||n,now(),'{}','synthetic-feed-v1','v1',repeat('a',64),repeat('a',64)
+ FROM generate_series(1,600)n;
+INSERT INTO vacancy_sources SELECT 90000+n,90000+n FROM generate_series(1,600)n;
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ SELECT 90000+n,90000+n,repeat('a',64),'https://example.test/volume/'||n FROM generate_series(1,600)n;
+INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version,
+ document,derived_dictionary,derived_strength,derived_constraints)
+ SELECT id,content_digest,'Required skills: Java',repeat('f',64),'READY','dictionary-scanner-b-v2/rendered-text-b-v2',
+ '{"extractionVersion":"dictionary-scanner-b-v2"}','dictionary-b-v1','strength-en-de-b-v2','constraints-en-de-b-v2'
+ FROM source_items WHERE id>90000;
+INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
+ dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
+ SELECT 'c1-owner','alex-de',source_id,source_revision,'00000000-0000-0000-0000-000000000000','v2.0',
+ 'dictionary-b-v1',jsonb_build_object('groups',jsonb_build_array(jsonb_build_object('importance','REQUIRED',
+ 'alternatives',jsonb_build_array(jsonb_build_object('id','78efb7c7-e1dd-4cfe-ae1f-a886914b2138'))))),
+ '{}','{"section":"INSUFFICIENT_DATA","coverage":0,"items":[]}',current_date,
+ (CASE WHEN source_id%3=0 THEN jsonb_set(public.skills_match_dependencies('c1-owner','["78efb7c7-e1dd-4cfe-ae1f-a886914b2138"]'),
+ '{skills,78efb7c7-e1dd-4cfe-ae1f-a886914b2138,assessment}','{"scale":"v2.0","level":0}')
+ ELSE public.skills_match_dependencies('c1-owner','["78efb7c7-e1dd-4cfe-ae1f-a886914b2138"]') END)||'{"overrides":[]}'::jsonb
+ FROM skill_public_requirements WHERE source_id>90000;
+SELECT count(*) FROM skills_match_population('alex-de','c1-owner');
+SELECT count(*) FROM telegram_selection('alex-de','c1-owner');
+EXPLAIN(ANALYZE,BUFFERS,FORMAT JSON) SELECT * FROM skills_match_ranking('c1-owner','alex-de');
+EXPLAIN(ANALYZE,BUFFERS,FORMAT JSON) SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','ALL','priorities','{}');
+"""+"EXPLAIN(ANALYZE,BUFFERS,FORMAT JSON) "+refresh+";ROLLBACK;")
+        self.assertEqual('602',rows[0])
+        self.assertEqual('2',rows[1])
+        # Preserve the actual plans and timings outside Git. This is a bounded local check.
+        directory=Path(os.environ.get('SKILLS_CORRECTION_EVIDENCE','/private/tmp/skills-v2-correction'))
+        directory.mkdir(parents=True,exist_ok=True)
+        (directory/'volume-plans.txt').write_text('\n'.join(rows[2:])+'\n')
+
+    def test_skill_match_pending_priorities_and_distinct_profile_union(self):
+        dictionary=json.loads((ROOT/'src/main/resources/requirements/dictionary-b-v1.json').read_text())
+        ids={e['name']:e['id'] for e in dictionary['entries']}
+        java,kotlin,docker=(ids[n] for n in ('Java','Kotlin','Docker'))
+        groups=[dict(importance='REQUIRED',alternatives=[dict(id=java,mandatoryAllowed=True)]),
+                dict(importance='PREFERRED',alternatives=[dict(id=kotlin,mandatoryAllowed=True)])]
+        required=json.dumps(dict(groups=groups));deps=json.dumps([java,kotlin])
+        actor="'https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner'"
+        def save(skill,level,revision):
+            return f"skills_match_write({actor},jsonb_build_object('action','skills_v2_assess','profile','alex-de','requestId',gen_random_uuid(),'expectedRevision',{revision},'skillId','{skill}','payload',jsonb_build_object('scale','v2.0','level',{level},'source','self','classification',null,'fact',null,'dictionaryVersion','dictionary-b-v1','from','[]'::jsonb)))"
+        unrelated=save(docker,2,"'00000000-0000-0000-0000-000000000000'")
+        relevant=save(java,0,"(SELECT data->>'revision' FROM saved)")
+        rows=self.sql(self.match_fixture()+f"""
+INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
+ dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
+ SELECT 'c1-owner',profile,source_id,source_revision,'00000000-0000-0000-0000-000000000000','v2.0',
+ 'dictionary-b-v1','{required}','{{}}','{{"section":"INSUFFICIENT_DATA","items":[]}}',current_date,
+ public.skills_match_dependencies('c1-owner','{deps}')||'{{"overrides":[]}}'::jsonb
+ FROM skill_public_requirements CROSS JOIN unnest(ARRAY['alex-de','alex-at']) profile;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT jsonb_array_length(skills_read({actor},'ALL','priorities','{{}}')->'items');
+SELECT item->>'requiredCount' FROM jsonb_array_elements(skills_read({actor},'ALL','priorities','{{}}')->'items') item WHERE item->>'skillId'='{java}';
+SET LOCAL ROLE job_agent_feedback_writer;
+CREATE TEMP TABLE saved AS SELECT {unrelated} data;
+DO $client$ BEGIN PERFORM set_config('fixture.revision',(SELECT data->>'revision' FROM saved),true); END $client$;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skills_read({actor},'alex-de','card','{{"vacancyId":88001}}')->>'state';
+SELECT skills_read({actor},'alex-de','card','{{"vacancyId":88001}}')->>'writeRevision'=current_setting('fixture.revision');
+SET LOCAL ROLE job_agent_feedback_writer;
+SELECT {relevant}->>'saved';
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skills_read({actor},'alex-de','card','{{"vacancyId":88001}}')->>'state';
+SELECT jsonb_array_length(skills_read({actor},'ALL','priorities','{{}}')->'items');
+SELECT item->>'preferredCount' FROM jsonb_array_elements(skills_read({actor},'ALL','priorities','{{}}')->'items') item WHERE item->>'skillId'='{kotlin}';
+ROLLBACK;""")
+        self.assertEqual(['2','2','CURRENT','t','true','PENDING','1','2'],rows)
+
+    def test_skill_match_override_requires_both_profiles_and_invalidates_only_its_source(self):
+        actor="'https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner'"
+        skill='78efb7c7-e1dd-4cfe-ae1f-a886914b2138'
+        groups=json.dumps(dict(groups=[dict(importance='REQUIRED',alternatives=[dict(id=skill,mandatoryAllowed=True)])]))
+        request=dict(action='skills_v2_override',profile='alex-de',requestId=str(uuid.uuid4()),
+          expectedRevision='00000000-0000-0000-0000-000000000000',payload=dict(vacancyId=88001,sourceId=88001,
+          identity='IDENTITY',alternative=skill,target=4,importance=None,sourceRevision='a'*64))
+        encoded=json.dumps(request)
+        call=f"skills_match_write({actor},jsonb_set('{encoded}'::jsonb,'{{payload,identity}}',to_jsonb(current_setting('fixture.identity'))))"
+        rows=self.sql(self.match_fixture()+f"""
+INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
+ dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
+ SELECT 'c1-owner',profile,source_id,source_revision,'00000000-0000-0000-0000-000000000000','v2.0',
+ 'dictionary-b-v1','{groups}','{{}}','{{"section":"FITS","score":100,"items":[]}}',current_date,
+ public.skills_match_dependencies('c1-owner','["{skill}"]')||'{{"overrides":[]}}'::jsonb
+ FROM skill_public_requirements CROSS JOIN unnest(ARRAY['alex-de','alex-at']) profile;
+SET LOCAL ROLE job_agent_page_reader;
+DO $client$ BEGIN PERFORM set_config('fixture.identity',skills_read({actor},'alex-de','card','{{"vacancyId":88001}}')->>'identity',true); END $client$;
+RESET ROLE;
+UPDATE account_profile_grants SET can_decide=false WHERE profile_id='alex-at';
+SET LOCAL ROLE job_agent_feedback_writer;
+DO $check$ BEGIN
+ BEGIN PERFORM {call};RAISE EXCEPTION 'UNEXPECTED_CROSS_PROFILE_WRITE';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_SCOPE_DENIED' THEN RAISE;END IF;END;
+END $check$;
+RESET ROLE;
+SELECT count(*) FROM skill_match_events;
+UPDATE account_profile_grants SET can_decide=true WHERE profile_id='alex-at';
+SET LOCAL ROLE job_agent_feedback_writer;
+SELECT {call}->>'saved';
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skills_read({actor},'alex-de','card','{{"vacancyId":88001}}')->>'state';
+SELECT skills_read({actor},'alex-at','card','{{"vacancyId":88001}}')->>'state';
+SELECT skills_read({actor},'alex-de','card','{{"vacancyId":88002}}')->>'state';
+ROLLBACK;""")
+        self.assertEqual(['0','true','PENDING','PENDING','CURRENT'],rows)
+
+    def test_skill_match_unknown_union_impact_and_telegram_member_order(self):
+        dictionary=json.loads((ROOT/'src/main/resources/requirements/dictionary-b-v1.json').read_text())
+        ids={e['name']:e['id'] for e in dictionary['entries']}
+        graph={88007:['Java','Kotlin'],88001:['Java'],88002:['Kotlin'],88004:['Go'],88005:['Go'],88006:['Go'],88008:['Go']}
+        setup=self.match_fixture()+"""
+INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT 88000+n,88001,'himalayas','overlap-'||n,'Synthetic overlap','Germany',repeat('a',64)
+ FROM unnest(ARRAY[4,5,6,7,8]) n;
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,
+ fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT 88000+n,'himalayas','overlap-'||n,'himalayas','overlap-'||n,
+ 'https://example.test/overlap/'||n,now(),'{"locationRestrictions":["Germany","Austria"]}','himalayas-search-v1','v1',repeat('a',64),repeat('a',64)
+ FROM unnest(ARRAY[4,5,6,7,8])n;
+INSERT INTO vacancy_sources SELECT 88000+n,88000+n FROM unnest(ARRAY[4,5,6,7,8])n;
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url)
+ SELECT 88000+n,88000+n,repeat('a',64),'https://example.test/overlap/'||n FROM unnest(ARRAY[4,5,6,7,8])n;
+INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version)
+ SELECT id,content_digest,'Required skills: Go',repeat('f',64),'READY','dictionary-scanner-b-v2/rendered-text-b-v2'
+ FROM source_items WHERE id IN(88004,88005,88006,88007,88008);
+"""
+        for source,names in graph.items():
+            snapshot=json.dumps(dict(groups=[dict(importance='REQUIRED',alternatives=[dict(id=ids[name])]) for name in names]))
+            dependencies=json.dumps([ids[name] for name in names])
+            setup+=f"""
+INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
+ dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
+ VALUES('c1-owner','alex-de',{source},repeat('a',64),'00000000-0000-0000-0000-000000000000','v2.0','dictionary-b-v1',
+ '{snapshot}','{{}}','{{"section":"INSUFFICIENT_DATA","potential":100,"items":[]}}',current_date,
+ public.skills_match_dependencies('c1-owner','{dependencies}')||'{{"overrides":[]}}'::jsonb);
+"""
+        rows=self.sql(setup+"""
+SET LOCAL ROLE job_agent_page_reader;
+SELECT vacancy_id FROM skills_match_order('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de') ORDER BY ordinal;
+RESET ROLE;
+INSERT INTO telegram_browse_navigation(account_id,bot_id,chat_id,profile_id) SELECT id,'123',456,'alex-de' FROM agent_accounts WHERE role='OWNER' ON CONFLICT DO NOTHING;
+DO $open$ BEGIN PERFORM telegram_list_open((SELECT id FROM agent_accounts WHERE role='OWNER'),'alex-de','c1-owner','ASSESSMENT');END $open$;
+SELECT vacancy_id FROM telegram_browse_members ORDER BY ordinal;
+ROLLBACK;""")
+        self.assertEqual([str(i) for i in [88008,88006,88005,88004,88007,88002,88001,88008,88006,88005,88004,88007]],rows)
+
+    def test_skill_match_legacy_cache_identity_stays_idempotent(self):
+        legacy="""
+INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
+ dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since)
+ VALUES('c1-owner','alex-de',88001,repeat('a',64),'00000000-0000-0000-0000-000000000000','v2.0',
+ 'dictionary-b-v1','{}','{"legacySnapshot":true}','{"score":75,"legacy":true}',current_date) ON CONFLICT DO NOTHING;
+"""
+        rows=self.sql(self.match_fixture()+legacy+legacy+"""
+SELECT count(*) FROM skill_match_calculations;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001}')->>'state';
+RESET ROLE;
+INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
+ dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
+ VALUES('c1-owner','alex-de',88001,repeat('a',64),'00000000-0000-0000-0000-000000000000','v2.0',
+ 'dictionary-b-v1','{}','{}',jsonb_build_object('score',100,'items','[]'::jsonb,'largestLosses',jsonb_build_array(jsonb_build_object('names',(SELECT jsonb_agg(repeat('x',158)||n::text) FROM generate_series(1,14)n),'points',1))),current_date,
+ public.skills_match_dependencies('c1-owner','[]')||'{"overrides":[]}'::jsonb);
+SELECT count(*) FROM skill_match_calculations;
+SELECT owner_snapshot='{"legacySnapshot":true}'::jsonb AND result='{"score":75,"legacy":true}'::jsonb
+ FROM skill_match_calculations WHERE dependencies IS NULL;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT (summary ? 'largestLosses'),(details ? 'largestLosses'),octet_length(summary::text)<600 FROM
+ (SELECT skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88001}') summary,
+ skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card','{"vacancyId":88001}') details) proof;
+ROLLBACK;""")
+        self.assertEqual(['1','PENDING','2','t','f|t|t'],rows)
+
+    def test_skill_match_rank_uses_full_precision_before_id(self):
+        migration = next((ROOT / "src/main/resources/db/migration").glob("V57__*.sql")).read_text()
+        grants = "DO $acl$" + migration.split("DO $acl$", 1)[1]
+        rows = self.sql(self.skills_fixture() + grants + """
+INSERT INTO skill_match_accounts(namespace,activated_at) VALUES('c1-owner',now());
+INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version,
+ document,derived_dictionary,derived_strength,derived_constraints)
+ SELECT id,content_digest,'Required skills: Java',repeat('f',64),'READY','dictionary-scanner-b-v2/rendered-text-b-v2',
+ '{"extractionVersion":"dictionary-scanner-b-v2"}','dictionary-b-v1','strength-en-de-b-v2','constraints-en-de-b-v2'
+ FROM source_items WHERE id IN (88001,88002);
+INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
+ dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
+ SELECT 'c1-owner','alex-de',source_id,source_revision,'00000000-0000-0000-0000-000000000000','v2.0',
+ 'dictionary-b-v1','{}','{}',jsonb_build_object('section','FITS','score',
+ CASE source_id WHEN 88001 THEN 90.625 ELSE 90.61 END,'coverage',1,'satisfiedPreferred',0),current_date,public.skills_match_dependencies('c1-owner','[]')||'{"overrides":[]}'::jsonb
+ FROM skill_public_requirements WHERE source_id IN (88001,88002);
+INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
+ dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
+ SELECT namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,dictionary_version,
+ requirement_snapshot,owner_snapshot,'{"section":"BLOCKERS","score":0}',valid_since,'{"policy":"old","skills":{},"overrides":[]}'
+ FROM skill_match_calculations WHERE source_id=88001;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT vacancy_id FROM skills_match_order('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de')
+ ORDER BY ordinal;
+ROLLBACK;""")
+        self.assertEqual(['88001', '88002'], rows)
+
+    def test_skill_match_v2_confirmation_retry_and_activation(self):
+        migration = next((ROOT / "src/main/resources/db/migration").glob("V57__*.sql")).read_text()
+        grants = "DO $acl$" + migration.split("DO $acl$", 1)[1]
+        issuer = "'https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner'"
+        skill = '78efb7c7-e1dd-4cfe-ae1f-a886914b2138'
+        zero = '00000000-0000-0000-0000-000000000000'
+        request = dict(action='skills_v2_assess', profile='alex-de', expectedRevision=zero,
+                       requestId=str(uuid.uuid4()), skillId=skill, payload=dict(scale='v2.0', level=3,
+                       classification=None, fact=None, source='migration_confirmed',
+                       dictionaryVersion='dictionary-b-v1', **{'from': []}))
+        save = f"public.skills_match_write({issuer},'{json.dumps(request)}')"
+        read = f"public.skills_read({issuer},'alex-de','assessment','{json.dumps({'skillId':skill})}')"
+        rows = self.sql(self.skills_fixture() + grants + f"""
+SET LOCAL ROLE job_agent_feedback_writer;
+SELECT public.skills_inventory_write({issuer},'alex-de',gen_random_uuid(),'{zero}','{skill}','{self.skills_payload()}')->>'saved';
+SET LOCAL ROLE job_agent_page_reader;
+SELECT {read}->'v2', {read}->>'v2Active';
+SET LOCAL ROLE job_agent_feedback_writer;
+SELECT {save}->>'replayed';
+SELECT {save}->>'replayed';
+SET LOCAL ROLE job_agent_page_reader;
+SELECT {read}#>>'{{assessment,level}}', {read}#>>'{{v2,level}}', {read}->>'v2Active';
+RESET ROLE;
+SELECT previous_assessment->>'level' FROM public.skill_match_events;
+SET LOCAL ROLE job_agent_feedback_writer;
+SELECT public.skills_match_write({issuer},jsonb_build_object('action','skills_v2_activate','profile','ALL',
+ 'requestId',gen_random_uuid(),'expectedRevision',({save}->>'revision'),'payload','{{"confirm":true}}'::jsonb))->>'saved';
+SET LOCAL ROLE job_agent_page_reader;
+SELECT {read}->>'v2Active';
+SELECT jsonb_array_length(public.skills_read({issuer},'alex-de','history','{{"skillId":"{skill}"}}')->'items');
+RESET ROLE;
+SELECT count(*) FROM public.skill_assessments;
+ROLLBACK""")
+        self.assertEqual(['true','null|false','false','true','GOOD|3|false','GOOD','true','true','2','1'],rows)
 
     def test_skills_inventory_history_remap_and_owner_permissions(self):
         rows=self.sql(self.skills_fixture()+"""
@@ -3773,6 +4130,10 @@ ROLLBACK;
         from infra.page import skills_permissions as skills
         from infra.release.acl import contracts, query
         migration = (ROOT / "src/main/resources/db/migration/V55__skills_execution_boundaries.sql").read_text()
+        latest = next((ROOT / "src/main/resources/db/migration").glob("V57__*.sql")).read_text()
+        correction = next((ROOT / "src/main/resources/db/migration").glob("V58__*.sql")).read_text()
+        latest += "DO $acl$" + correction.split("DO $acl$",1)[1].split("END $acl$;",1)[0] + "END $acl$;"
+        migration += "DO $acl$" + latest.split("DO $acl$", 1)[1]
         signatures = ",".join("('%s')" % signature for signature, _ in skills.EXECUTION_CONTRACT)
         roles = ("job_agent_app", "job_agent_page_reader", "job_agent_feedback_writer",
                  "job_agent_telegram_worker")
@@ -3858,6 +4219,9 @@ SELECT has_function_privilege('skills_acl_parent','public.skills_acl_unrelated_p
             migration_ceiling = 54
         PriorSchemaFixture.setUpClass()
         self.addCleanup(PriorSchemaFixture.tearDownClass)
+        PriorSchemaFixture.sql((ROOT / "src/main/resources/db/migration/V55__skills_execution_boundaries.sql").read_text())
+        PriorSchemaFixture.sql(next((ROOT / "src/main/resources/db/migration").glob("V57__*.sql")).read_text())
+        PriorSchemaFixture.sql(next((ROOT / "src/main/resources/db/migration").glob("V58__*.sql")).read_text())
         self.check_skills_execution_boundaries(PriorSchemaFixture.sql)
         migration = (ROOT / "src/main/resources/db/migration/V55__skills_execution_boundaries.sql").read_text()
         for mode, expected in (("membership", "V55_INHERITED_EXECUTE"),

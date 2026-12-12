@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const {randomUUID} = require('node:crypto');
 
 class Element {
-  constructor(tag='div') { this.tag=tag; this.children=[]; this._text=''; this.value='ALL'; this.listeners={}; }
+  constructor(tag='div') { this.tag=tag; this.children=[]; this._text=''; this.value='ALL'; this.listeners={}; this.dataset={}; }
   append(...items) { this.children.push(...items); }
   replaceChildren(...items) { this.children=items; }
   set textContent(value) { this._text=value; this.children=[]; }

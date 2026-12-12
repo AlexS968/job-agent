@@ -38,7 +38,9 @@ class SkillsPipelineIT {
     @Autowired PlatformTransactionManager manager;
     @BeforeEach void reset() {
         jdbc.execute("SET client_min_messages=warning");
-        jdbc.execute("TRUNCATE skill_inventory_heads,account_external_identities,agent_accounts,source_items,vacancies,employers,agent_runs RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE skill_match_accounts,skill_inventory_heads,account_external_identities,agent_accounts,source_items,vacancies,employers,agent_runs RESTART IDENTITY CASCADE");
+        jdbc.execute("TRUNCATE telegram_intake_boundary");
+        jdbc.execute("SELECT telegram_start_corrected_intake()");
         jdbc.update("UPDATE skills_config SET source_ceiling=0,policy_version='matching-b-v3',dictionary_version='dictionary-b-v1',strength_version='strength-en-de-b-v2',constraint_version='constraints-en-de-b-v2' WHERE singleton");
     }
     @AfterEach void restoreProjectionAfterHistoricalV51Replay() {
@@ -87,6 +89,8 @@ class SkillsPipelineIT {
         long vacancy=jdbc.queryForObject("SELECT id FROM vacancies",Long.class);
         var profile=preservationProfile();evaluations.evaluate(profile,0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
         var before=primaryIdentity(vacancy);String fullInputBefore=jdbc.queryForObject("SELECT to_jsonb(i)::text FROM vacancy_evaluation_inputs i WHERE vacancy_id=?",String.class,vacancy);assertEquals(primary,before.frozenV3().sourceFields().get("description"));assertNotNull(before.context());
+        jdbc.execute("TRUNCATE telegram_intake_boundary");
+        jdbc.execute("SELECT telegram_start_corrected_intake()");
         jdbc.update("UPDATE skills_config SET source_ceiling=(SELECT max(id) FROM source_items)");
         // A later observation may legitimately change date/provenance context even in the pre-B-01 path.
         lever.ingest(site,new LeverListingDTO("preserve-lever","Java Backend Engineer","Germany",null,primary,"https://jobs.lever.co/example/preserve-lever",null,payload),OBSERVED.plusSeconds(3600));
@@ -109,6 +113,8 @@ class SkillsPipelineIT {
         greenhouse.ingest(board,new GreenhouseListingDTO("9001","Java Backend Engineer","Germany",primary,"https://boards.greenhouse.io/example/jobs/9001",OBSERVED.minusSeconds(86400),payload),OBSERVED);
         long vacancy=jdbc.queryForObject("SELECT id FROM vacancies",Long.class);var profile=preservationProfile();evaluations.evaluate(profile,0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
         var before=primaryIdentity(vacancy);String fullInputBefore=jdbc.queryForObject("SELECT to_jsonb(i)::text FROM vacancy_evaluation_inputs i WHERE vacancy_id=?",String.class,vacancy);assertEquals(primary,before.frozenV3().sourceFields().get("description"));assertNotNull(before.context());
+        jdbc.execute("TRUNCATE telegram_intake_boundary");
+        jdbc.execute("SELECT telegram_start_corrected_intake()");
         jdbc.update("UPDATE skills_config SET source_ceiling=(SELECT max(id) FROM source_items)");
         greenhouse.ingest(board,new GreenhouseListingDTO("9001","Java Backend Engineer","Germany",primary,"https://boards.greenhouse.io/example/jobs/9001",OBSERVED.minusSeconds(86400),payload),OBSERVED.plusSeconds(3600));
         var expectedAfterObservation=primaryIdentity(vacancy);assertUnchangedPrimary(before,expectedAfterObservation);
@@ -232,6 +238,8 @@ class SkillsPipelineIT {
         String pendingRevision=jdbc.queryForObject("SELECT content_digest FROM source_items WHERE id=?",String.class,pending);
         jdbc.update("INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version) VALUES(?,?,'Required skills: Go',?,'PENDING','dictionary-scanner-b-v1/rendered-text-b-v1')",pending,pendingRevision,new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO(Long.toString(pending),pendingRevision,"Required skills: Go").digest());
         jdbc.update("INSERT INTO skill_comparisons(namespace,profile_id,source_id,inventory_revision,dictionary_version,policy_version,strength_version,constraint_version,result) VALUES('skills-owner','alex-de',?,'00000000-0000-0000-0000-000000000000','dictionary-b-v1','matching-b-v1','strength-en-de-b-v1','constraints-en-de-b-v1','{}')",old);
+        jdbc.execute("TRUNCATE telegram_intake_boundary");
+        jdbc.execute("SELECT telegram_start_corrected_intake()");
         jdbc.update("UPDATE skills_config SET policy_version='matching-b-v1',strength_version='strength-en-de-b-v1',constraint_version='constraints-en-de-b-v1'");
         long floor=jdbc.queryForObject("SELECT source_ceiling FROM skills_config",Long.class);
         String boundary=jdbc.queryForObject("SELECT coalesce(jsonb_agg(to_jsonb(b)),'[]')::text FROM telegram_intake_boundary b",String.class);
@@ -254,6 +262,8 @@ class SkillsPipelineIT {
         assertEquals(0,count("review_feedback"));
     }
     @Test void enrollmentFloorExcludesReplayButAllowsNewPostingWithOldPublicationDate() {
+        jdbc.execute("TRUNCATE telegram_intake_boundary");
+        jdbc.execute("SELECT telegram_start_corrected_intake()");
         jdbc.update("UPDATE skills_config SET source_ceiling=?",Long.MAX_VALUE);
         ingest("1","Required skills: Java");assertEquals(0,count("skill_public_requirements"));
         long ceiling=jdbc.queryForObject("SELECT max(id) FROM source_items",Long.class);jdbc.update("UPDATE skills_config SET source_ceiling=?",ceiling);
@@ -287,6 +297,65 @@ class SkillsPipelineIT {
         ingest("2","技".repeat(100001));assertEquals(1,count("skill_public_requirements WHERE status='OVERSIZE' AND source_text IS NULL AND document IS NULL"));
         assertEquals(1,refresh.refreshUntil(Instant.now().plusSeconds(30)).publicReady());
     }
+    @Test void activatedAccountGetsNewSnapshotWhileLegacyComparisonRemainsUnchanged() {
+        owner();ingest("1","Required skills: Java");
+        evaluations.evaluate(preservationProfile(),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        refresh.refreshUntil(Instant.now().plusSeconds(30));
+        String old=jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(c) ORDER BY profile_id)::text FROM skill_comparisons c",String.class);
+        long vacancy=jdbc.queryForObject("SELECT id FROM vacancies",Long.class);
+        String revision="00000000-0000-0000-0000-000000000000";
+        String activate=json.writeValueAsString(Map.of("action","skills_v2_activate","profile","ALL","requestId",UUID.randomUUID(),
+            "expectedRevision",revision,"payload",Map.of("confirm",true)));
+        revision=jdbc.queryForObject("SELECT skills_match_write(?,?,?::jsonb)->>'revision'",String.class,ISSUER,"skills-owner",activate);
+        assertEquals("PENDING",state(vacancy));refresh.refreshUntil(Instant.now().plusSeconds(30));
+        String read="SELECT skills_read(?,?,'alex-de','card',jsonb_build_object('vacancyId',?))::text";
+        var first=json.readTree(jdbc.queryForObject(read,String.class,ISSUER,"skills-owner",vacancy));
+        assertEquals("CURRENT",first.path("state").asString());assertTrue(first.path("score").isNull());
+        var payload=json.createObjectNode().put("scale","v2.0").put("source","self").put("level",3)
+            .putNull("classification").putNull("fact").put("dictionaryVersion","dictionary-b-v1");
+        payload.putArray("from");
+        String assess=json.writeValueAsString(Map.of("action","skills_v2_assess","profile","alex-de","requestId",UUID.randomUUID(),
+            "expectedRevision",revision,"skillId","78efb7c7-e1dd-4cfe-ae1f-a886914b2138","payload",payload));
+        jdbc.queryForObject("SELECT skills_match_write(?,?,?::jsonb)::text",String.class,ISSUER,"skills-owner",assess);
+        assertEquals("PENDING",state(vacancy));refresh.refreshUntil(Instant.now().plusSeconds(30));
+        var second=json.readTree(jdbc.queryForObject(read,String.class,ISSUER,"skills-owner",vacancy));
+        assertEquals(100d,second.path("score").asDouble(),1e-6);
+        assertNotEquals(first.path("identity"),second.path("identity"));
+        assertEquals(old,jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(c) ORDER BY profile_id)::text FROM skill_comparisons c",String.class));
+        assertEquals(2,count("skill_match_calculations WHERE profile_id='alex-de'"));
+        var correction=Map.of("action","skills_v2_override","profile","alex-de","requestId",UUID.randomUUID(),
+            "expectedRevision",second.path("inventoryRevision").asString(),"payload",Map.of(
+                "vacancyId",vacancy,"sourceId",second.path("sourceId").asLong(),"identity",second.path("identity").asString(),"sourceRevision",second.path("sourceRevision").asString(),
+                "alternative","78efb7c7-e1dd-4cfe-ae1f-a886914b2138","target",4,"importance","REQUIRED"));
+        jdbc.queryForObject("SELECT skills_match_write(?,?,?::jsonb)::text",String.class,ISSUER,"skills-owner",json.writeValueAsString(correction));
+        assertEquals("PENDING",state(vacancy));refresh.refreshUntil(Instant.now().plusSeconds(30));
+        var corrected=json.readTree(jdbc.queryForObject(read,String.class,ISSUER,"skills-owner",vacancy));
+        assertEquals(80d,corrected.path("score").asDouble(),1e-6);
+        assertEquals(2,corrected.at("/items/0/alternatives/0/floor").asInt());
+        assertTrue(corrected.at("/items/0/overrides/0/recordedAt").isString());
+
+    }
+    @Test void persistedWordedFloorsProjectMinorAndSevereCategories() {
+        owner();
+        ingest("1","Requirements: Java (good), 5+ years\nDuties: Java");
+        ingest("2","Java expert required");
+        evaluations.evaluate(preservationProfile(),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        String revision=jdbc.queryForObject("SELECT skills_match_write(?,?,?::jsonb)->>'revision'",String.class,ISSUER,"skills-owner",
+            json.writeValueAsString(Map.of("action","skills_v2_activate","profile","ALL","requestId",UUID.randomUUID(),
+                "expectedRevision","00000000-0000-0000-0000-000000000000","payload",Map.of("confirm",true))));
+        var payload=json.createObjectNode().put("scale","v2.0").put("source","self").put("level",2)
+            .putNull("classification").putNull("fact").put("dictionaryVersion","dictionary-b-v1");
+        payload.putArray("from");
+        jdbc.queryForObject("SELECT skills_match_write(?,?,?::jsonb)::text",String.class,ISSUER,"skills-owner",
+            json.writeValueAsString(Map.of("action","skills_v2_assess","profile","alex-de","requestId",UUID.randomUUID(),
+                "expectedRevision",revision,"skillId","78efb7c7-e1dd-4cfe-ae1f-a886914b2138","payload",payload)));
+        assertEquals(0,refresh.refreshUntil(Instant.now().plusSeconds(30)).failed());
+        var rows=jdbc.queryForList("SELECT result->>'worst' state,result->>'category' category FROM skill_match_calculations WHERE profile_id='alex-de' ORDER BY source_id");
+        assertEquals(2,rows.size());
+        assertEquals("MINOR",rows.get(0).get("state"));assertEquals("yellow",rows.get(0).get("category"));
+        assertEquals("SEVERE",rows.get(1).get("state"));assertEquals("orange",rows.get(1).get("category"));
+    }
+
     @Test void actualApplicationRoleCapturesAndRefreshesWithOnlyTheAdditiveContract() throws Exception {
         owner();ingest("1","Required skills: Java");
         long source=jdbc.queryForObject("SELECT id FROM source_items",Long.class);
@@ -296,13 +365,19 @@ class SkillsPipelineIT {
         jdbc.execute("DO $$BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_app') THEN CREATE ROLE job_agent_app LOGIN PASSWORD 'synthetic_app_secret_123';END IF;END$$");
         jdbc.execute("GRANT USAGE ON SCHEMA public TO job_agent_app");
         // These are pre-existing source/input read contracts; V50 adds no source-table privileges.
-        jdbc.execute("GRANT SELECT(id,source_namespace,input_version,content_digest) ON source_items TO job_agent_app");
-        jdbc.execute("GRANT SELECT(source_item_id) ON vacancy_evaluation_inputs TO job_agent_app");
         String migration;
         try(var stream=getClass().getResourceAsStream("/db/migration/V50__dictionary_skill_inventory.sql")) {
             migration=new String(java.util.Objects.requireNonNull(stream).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
         }
         jdbc.execute(migration.substring(migration.indexOf("DO $grants$")));
+        try(var stream=getClass().getResourceAsStream("/db/migration/V57__versioned_skill_assessments.sql")) {
+            String v2=new String(java.util.Objects.requireNonNull(stream).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+            jdbc.execute(v2.substring(v2.indexOf("DO $batch_grants$")));
+        }
+        try(var stream=getClass().getResourceAsStream("/db/migration/V58__scoped_skill_comparison_dependencies.sql")) {
+            String correction=new String(java.util.Objects.requireNonNull(stream).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+            jdbc.execute(correction.substring(correction.indexOf("DO $batch_grants$"),correction.indexOf("END $batch_grants$;")+"END $batch_grants$;".length()));
+        }
         var datasource=new org.springframework.jdbc.datasource.SingleConnectionDataSource(POSTGRES.getJdbcUrl(),"job_agent_app","synthetic_app_secret_123",true);
         try {
             var runtimeJdbc=new JdbcTemplate(datasource);var runtimeManager=new org.springframework.jdbc.datasource.DataSourceTransactionManager(datasource);
@@ -311,10 +386,14 @@ class SkillsPipelineIT {
             new TransactionTemplate(runtimeManager).executeWithoutResult(tx->service.captureNew(source,"Required skills: Java"));
             assertEquals(1,count("skill_public_requirements"));
             var runtimeRefresh=new SkillsRefreshService(repo,new com.alexs.jobagent.skills.repository.SkillComparisonRepository(runtimeJdbc,json),
-                new com.alexs.jobagent.skills.config.SkillDictionaryConfiguration().reviewedSkillDictionary(),Clock.systemUTC(),json,runtimeManager);
+                new com.alexs.jobagent.skills.config.SkillDictionaryConfiguration().reviewedSkillDictionary(),Clock.systemUTC(),json,runtimeManager,
+                new com.alexs.jobagent.skills.service.SkillScoreRefresh(runtimeJdbc,json,new com.alexs.jobagent.skills.config.SkillDictionaryConfiguration().reviewedSkillDictionary(),Clock.systemUTC()));
             var refreshed=runtimeRefresh.refreshUntil(Instant.now().plusSeconds(30));
             assertEquals(1,refreshed.publicReady());assertEquals(2,refreshed.comparisonsSaved());assertEquals(0,refreshed.failed());
             assertEquals(1,count("skill_public_facts"));assertEquals(2,count("skill_comparisons"));
+            jdbc.update("INSERT INTO skill_match_accounts(namespace,activated_at) SELECT DISTINCT namespace,statement_timestamp() FROM skills_refresh_scopes()");
+            var scored=runtimeRefresh.refreshUntil(Instant.now().plusSeconds(30));
+            assertEquals(0,scored.failed());assertEquals(2,scored.comparisonsSaved());
             assertFalse(runtimeJdbc.queryForObject("SELECT has_table_privilege(current_user,'agent_accounts','SELECT')",Boolean.class));
             assertFalse(runtimeJdbc.queryForObject("SELECT has_column_privilege(current_user,'skill_public_requirements','source_text','UPDATE')",Boolean.class));
             assertThrows(org.springframework.dao.DataAccessException.class,()->runtimeJdbc.update("DELETE FROM skill_assessments"));

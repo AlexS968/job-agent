@@ -1,9 +1,30 @@
 """V55 additive skills ACLs. No account/bootstrap/credential or AWS authority changes."""
 
-MINIMUM_SCHEMA = 55
+MINIMUM_SCHEMA = 58
 READER_FUNCTION = "public.skills_read(text,text,text,text,jsonb,text)"
 WRITER_FUNCTION = "public.skills_inventory_write(text,text,text,uuid,uuid,uuid,jsonb)"
+RANK_FUNCTION = "public.skills_match_order(text,text,text)"
+V2_WRITER_FUNCTION = "public.skills_match_write(text,text,jsonb)"
 APP_GRANTS = (
+ 'GRANT EXECUTE ON FUNCTION public.skills_match_dependency_hash(jsonb) TO job_agent_app;',
+    'GRANT SELECT (namespace,skill_id,request_id) ON public.skill_match_classifications TO job_agent_app;',
+    'GRANT SELECT (namespace,profile_id,last_source) ON public.skill_match_refresh_progress TO job_agent_app;',
+    'GRANT INSERT (namespace,profile_id,last_source) ON public.skill_match_refresh_progress TO job_agent_app;',
+    'GRANT UPDATE (last_source) ON public.skill_match_refresh_progress TO job_agent_app;',
+    'GRANT SELECT (id,dependencies,requirement_snapshot,owner_snapshot,result,valid_since,computed_at,dependency_hash) ON public.skill_match_calculations TO job_agent_app;',
+    'GRANT EXECUTE ON FUNCTION public.skills_match_fence(text,uuid) TO job_agent_app;',
+    'GRANT INSERT (dependencies) ON public.skill_match_calculations TO job_agent_app;',
+    'GRANT SELECT (id,title,content_digest) ON public.vacancies TO job_agent_app;',
+    'GRANT SELECT (vacancy_id,source_item_id) ON public.vacancy_evaluation_inputs TO job_agent_app;',
+    'GRANT SELECT (id,source_namespace,input_version,content_digest) ON public.source_items TO job_agent_app;',
+    'GRANT EXECUTE ON FUNCTION public.skills_match_dependencies(text,jsonb) TO job_agent_app;',
+    'GRANT EXECUTE ON FUNCTION public.skills_match_fresh(public.skill_match_calculations) TO job_agent_app;',
+    'GRANT EXECUTE ON FUNCTION public.skills_match_population(text,text,bigint,uuid,boolean) TO job_agent_app;',
+    'GRANT SELECT (namespace,revision,activated_at) ON public.skill_match_accounts TO job_agent_app;',
+    'GRANT SELECT (namespace,skill_id,request_id) ON public.skill_match_current TO job_agent_app;',
+    'GRANT SELECT (namespace,request_id,request,created_at,revision) ON public.skill_match_events TO job_agent_app;',
+    'GRANT SELECT (namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,dictionary_version,valid_through) ON public.skill_match_calculations TO job_agent_app;',
+    'GRANT INSERT (namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,valid_through) ON public.skill_match_calculations TO job_agent_app;',
     'GRANT EXECUTE ON FUNCTION public.skills_digest_next() TO job_agent_app;',
     'GRANT EXECUTE ON FUNCTION public.skills_digest_queued(uuid,uuid,text) TO job_agent_app;',
     'GRANT SELECT (singleton,source_ceiling,dictionary_version,policy_version,strength_version,constraint_version,digest_enabled,digest_timezone) ON public.skills_config TO job_agent_app;',
@@ -28,7 +49,18 @@ APP_GRANTS = (
 
 
 # Exact signatures only. None means migrator/owner-only, including private browse delegates.
-EXECUTION_CONTRACT = (('public.telegram_browse_process(jsonb)', 'job_agent_telegram_worker'),
+EXECUTION_CONTRACT = (
+ ("public.skills_match_dependency_hash(jsonb)","job_agent_app"),
+ ("public.skills_match_classification(text,text)",None),
+ ("public.skills_match_fence(text,uuid)", "job_agent_app"),
+ ("public.skills_match_dependencies(text,jsonb)", "job_agent_app"),
+ ("public.skills_match_fresh(public.skill_match_calculations)", "job_agent_app"),
+ ("public.skills_match_population(text,text,bigint,uuid,boolean)", "job_agent_app"),
+ ("public.skills_match_requirement_context(public.skill_match_calculations)", None),
+ ("public.skills_comparison_view_before_dependencies(text,text,bigint,boolean,integer,integer,integer)", None),
+(RANK_FUNCTION, "job_agent_page_reader"),
+ ("public.skills_match_ranking(text,text)",None), (V2_WRITER_FUNCTION, 'job_agent_feedback_writer'),
+ ('public.telegram_browse_process(jsonb)', 'job_agent_telegram_worker'),
  ('public.telegram_browse_reconcile(jsonb)', 'job_agent_telegram_worker'),
  ('public.telegram_browse_claim(jsonb)', 'job_agent_telegram_worker'),
  ('public.telegram_browse_complete(jsonb)', 'job_agent_telegram_worker'),
@@ -79,10 +111,11 @@ def upgrade(rds, cluster, migrator):
     import prepare_feedback as feedback
     feedback.verify_schema(rds, cluster, migrator, minimum=MINIMUM_SCHEMA)
     for role, signature in (("job_agent_page_reader", READER_FUNCTION),
-                            ("job_agent_feedback_writer", WRITER_FUNCTION)):
+                            ("job_agent_feedback_writer", WRITER_FUNCTION),
+                            ("job_agent_feedback_writer", V2_WRITER_FUNCTION), ("job_agent_page_reader", RANK_FUNCTION)):
         feedback.execute(rds, cluster, migrator,
                          f"GRANT EXECUTE ON FUNCTION {signature} TO {role}")
 
     state = feedback.execute(rds, cluster, migrator, "SELECT boundary::text FROM (" + execution_boundary_sql() + ") result(boundary)")
     if feedback.base.one_text(state) not in ("true", "t"):
-        raise RuntimeError("Skills function execution boundary differs from V55")
+        raise RuntimeError("Skills function execution boundary differs from the skills ACL contract")

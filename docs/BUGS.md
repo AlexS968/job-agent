@@ -226,3 +226,27 @@ evidence and limits. This is not a waiver for new audit findings.
 See [website/archive handoff](PHASE_10_2_WEBSITE_ARCHIVE.md) for local results,
 limitations and the migration-before-page release requirement. BUG-001/003 and
 BUG-005/006 remain deferred; no historical extraction or paid collection was run.
+
+## Skills matching v2.0 — accepted publication follow-ups (2026-12-12)
+
+The affected independent re-review reported no blocking source defects and readiness
+for commit/PR. The Architect accepted publication preparation, authorized by the
+owner on 2026-12-12. These observations remain open; this is not a fix claim or
+blanket release acceptance. See [the implementation handoff](SKILL_MATCH_HANDOFF.md).
+
+| Review ID | Known behavior / limitation | Disposition and next review point |
+| --- | --- | --- |
+| O1 | Shared population omits the supported source/input-version allowlist. No unsupported current version was identified in the review. | Non-blocking for this PR; restore or explicitly revise the admission contract before adding a source/input version. |
+| O2 | Pending priorities can retain requirement importance from before a source-scoped override. | Non-blocking, labelled retained requirements; revisit pending-priority override freshness in the next matching correction. |
+| O3 | Local ranking/priorities cost is significant at 602 synthetic observations; production scale is unverified. | Keep the performance/release assessment and R4 gate open. Local timings are not production throughput. |
+| O4 | Java default classification uses matched alias text; SQL uses canonical names. They agree for the current dictionary. | Align or verify both paths before introducing aliases that affect classification. |
+| O5 | Explicit zero does not prefill for an existing v2 Not-assessed record; an unchanged legacy-only Save can create an explicit v2 Not-assessed record and suppress migration suggestions. | Known non-blocking UX limitations; correct and test in the next Skills UX correction. No implicit numeric level is inferred. |
+| O6 | The trusted app batch role can execute the namespace-parameterized SECURITY DEFINER population helper and see latest owner decisions. | Record the trusted-batch ACL rationale; reconsider before changing that role's trust boundary or account model. |
+| O7 | DECISIONS defaults to skill-match grouping; historical decisions appear under Other observations. | Current behavior recorded for this PR; NEWEST/OLDEST remain explicit chronological choices. |
+| O8 | Browser acceptance used 32 synthetic dictionary entries in isolated PostgreSQL and seeded score records. | Evidence clarification, not production dictionary expansion or a live full-stack scoring claim; calculation/persistence has separate Java integration evidence. |
+
+PR CI/Sonar, release security/artifacts, production effective grants and Flyway
+history (including any independently applied V56), deployment and live acceptance
+remain separate gates. The original owner save incident's cause remains unproven.
+Digest stays disabled. Existing B/C, real gold, recall, R4 and BUG-001/003 gates are
+unchanged.

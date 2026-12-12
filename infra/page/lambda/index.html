@@ -39,7 +39,7 @@
         <option value="EXCLUDED">Excluded by the current assessment</option>
         <option value="UNASSESSED">Without a current assessment</option></select></div><div class="filter"><label for="vacancy-source">Source</label><select id="vacancy-source"><option value="ALL">All sources</option>
         <option value="LINKEDIN">LinkedIn alerts</option><option value="HIMALAYAS">Himalayas</option>
-        <option value="CAREER_BOARDS">Verified company career boards</option></select></div><div class="filter"><label for="vacancy-sort">Source date order</label><select id="vacancy-sort"><option value="NEWEST">Newest first</option><option value="OLDEST">Oldest first</option></select></div></div>
+        <option value="CAREER_BOARDS">Verified company career boards</option></select></div><div class="filter"><label for="vacancy-sort">Source date order</label><select id="vacancy-sort"><option value="DEFAULT">Default order</option><option value="SKILL_MATCH">Skill match</option><option value="NEWEST">Newest first</option><option value="OLDEST">Oldest first</option></select></div></div>
       <details id="more-filters"><summary id="more-filters-label">More filters (0)</summary><div class="secondary-filters"><div class="filter"><label for="vacancy-publication">Source date evidence</label><select id="vacancy-publication"><option value="ALL">All source dates</option>
         <option value="KNOWN">Known source dates</option><option value="UNKNOWN">Unknown or unresolved source dates</option></select></div><div class="filter"><label for="vacancy-published-from">Source date from (inclusive UTC date)</label><input id="vacancy-published-from" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="publication-filter-help"></div><div class="filter"><label for="vacancy-published-to">Source date to (inclusive UTC date)</label><input id="vacancy-published-to" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="publication-filter-help"></div><div class="filter"><label for="vacancy-reviewed">Owner review</label><select id="vacancy-reviewed"><option value="ALL">All review states</option>
         <option value="UNREVIEWED">Unreviewed</option><option value="REVIEWED">Reviewed: a saved decision exists</option></select></div><div class="filter"><label for="vacancy-availability">Source availability</label><select id="vacancy-availability"><option value="ALL">All availability evidence</option>
@@ -148,19 +148,21 @@
   </section>
   <section id="skills-view" aria-labelledby="skills-heading" hidden>
     <h1 id="skills-heading">Skills inventory</h1>
-    <p>Assess your inventory in demand order. It is shared across your profiles, private to your account.
+    <p>Skills are listed A–Z. Your assessments are private and shared across your profiles.
       Demand is the selected sample of Interested vacancies, not the whole job market.</p>
     <div class="skills-controls">
       <label for="skills-scope">Sample profile<select id="skills-scope"><option value="alex-de">Germany</option><option value="alex-at">Austria</option><option value="ALL">All profiles — distinct vacancy union</option></select></label>
-      <label for="skills-mode">View<select id="skills-mode"><option value="inventory">Inventory in demand order</option><option value="demand">Repeated demand — at least two Interested vacancies</option></select></label>
+      <label for="skills-mode">View<select id="skills-mode"><option value="inventory">Inventory — A–Z</option><option value="demand">Repeated demand — at least two Interested vacancies</option></select></label>
       <button id="skills-reload" type="button">Reload skills</button>
     </div>
     <p>Standalone source mentions, negated requirements and display-only competencies do not count as requirement demand.
       Missing or partial evidence can omit requirements. No historical text is scanned to fill these gaps.</p>
     <p id="skills-state" role="status" tabindex="-1"></p>
     <p id="skills-freshness" role="status">Inventory saves immediately. Comparisons refresh after a successful existing evening batch (weekdays, Europe/Berlin); delays can extend across weekends or failures.</p>
-    <section id="skills-pending" aria-labelledby="skills-pending-heading" hidden><h2 id="skills-pending-heading">Retained assessment request</h2><p id="skills-pending-state" role="status"></p><div id="skills-pending-controls"></div></section>
-    <div id="skills-results"></div>
+    <section id="skills-pending" aria-labelledby="skills-pending-heading" hidden><h2 id="skills-pending-heading">Unconfirmed skill save</h2><p id="skills-pending-state" role="status"></p><div id="skills-pending-controls"></div></section>
+    <p id="skills-frequency-definition">Frequency is the number of distinct Interested vacancies with this skill as an applicant requirement, in Germany, Austria or their distinct All union. Partial evidence shows a lower bound (≥); Unknown is not zero.</p>
+    <div id="skills-matching-controls"></div>
+    <div id="skills-results" class="skills-table-wrap"></div>
     <nav class="pagination" aria-label="Skills pages"><button id="skills-previous" type="button" hidden>Previous skills</button><button id="skills-next" type="button" hidden>Next skills</button></nav>
     <section id="skills-editor" aria-labelledby="skills-editor-heading" hidden></section>
   </section>

@@ -22,11 +22,13 @@ public class SkillsRefreshService {
     private final SkillEvidenceRepository evidence;
     private final SkillComparisonRepository comparisons;
     private final SkillDictionary dictionary;
+    private final SkillScoreRefresh scoring;
     private final Clock clock;
     private final JsonMapper json;
     private final TransactionTemplate transaction;
     public SkillsRefreshService(SkillEvidenceRepository evidence,SkillComparisonRepository comparisons,SkillDictionary dictionary,
-            Clock clock,JsonMapper json,PlatformTransactionManager manager) {
+            Clock clock,JsonMapper json,PlatformTransactionManager manager,SkillScoreRefresh scoring) {
+        this.scoring=scoring;
         this.evidence=evidence;this.comparisons=comparisons;this.dictionary=dictionary;this.clock=clock;this.json=json;
         this.transaction=new TransactionTemplate(manager);
     }
@@ -87,6 +89,29 @@ public class SkillsRefreshService {
             if(!time(deadline))break;
             long cursor=0;
             try {
+                if(scoring.active(scope[0])) {
+                    var attempted=new java.util.HashSet<Long>();
+                    while(time(deadline)) {
+                        long position=cursor;
+                        boolean oldestLane=attempted.size()%2==0;
+                        long[] selected={position};
+                        try {
+                            var step=transaction.execute(tx->scoring.next(scope[0],scope[1],position,id->selected[0]=id,attempted));
+                            if(step==null)break;
+                            if(step.saved())saved++;
+                        } catch(RuntimeException failure) {
+                            preserveCancellation(failure);
+                            if(selected[0]==position)throw failure;
+                            failed++;
+                            LOG.warn("SKILLS_SCORE_REFRESH_DEFERRED");
+                        }
+                        cursor=selected[0];
+                        long finished=cursor;
+                        if(oldestLane)transaction.executeWithoutResult(tx->scoring.progress(scope[0],scope[1],finished));
+                    }
+                    checkInterrupted();
+                    continue;
+                }
                 while(time(deadline)) {
                     var inventory=comparisons.inventory(scope[0]);
                     var work=comparisons.next(scope[0],scope[1],cursor,inventory.revision(),dictionary.version(),RequirementsPolicy.approvedB().version(),RequirementLexicons.STRENGTH_VERSION,RequirementLexicons.CONSTRAINT_VERSION);

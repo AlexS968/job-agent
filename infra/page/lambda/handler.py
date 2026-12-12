@@ -62,7 +62,7 @@ BROWSE_CHOICES = {
     "geography":{"ALL","GERMANY","AUSTRIA","REMOTE_EUROPE","REMOTE_WORLDWIDE","UNKNOWN"},
     "arrangement":{"ALL","REMOTE","HYBRID","ONSITE","UNKNOWN"},
     "ownerDecision":{"ALL","INTERESTED","NOT_INTERESTED","NEED_MORE_INFO","NONE"},
-    "sort":{"NEWEST","OLDEST"},
+    "sort":{"NEWEST","OLDEST","SKILL_MATCH","DEFAULT"},
 }
 
 
@@ -391,7 +391,7 @@ ORDER BY /* output_order */
 SQL = ordered_vacancy_sql(SQL_TEMPLATE.replace("/* browse_filters */", ""), "NEWEST")
 
 
-def filtered_vacancy_sql(filters, cohort=None):
+def filtered_vacancy_sql(filters, cohort=None, actor=None):
     clauses, parameters = [], []
     if cohort in ("CURRENT", "HISTORICAL"):
         clauses.append("public.website_vacancy_cohort(vacancy_id) = :cohort")
@@ -420,6 +420,12 @@ def filtered_vacancy_sql(filters, cohort=None):
     template = SQL_TEMPLATE
     if cohort in ("CURRENT", "HISTORICAL", "DECISIONS"):
         template = template.replace("    AND (expires_at IS NULL OR expires_at > now())\n", "", 1)
+    if actor is not None and cohort in ("CURRENT","DECISIONS") and filters["sort"] in ("SKILL_MATCH","DEFAULT"):
+        template = template.replace("SELECT * FROM filtered ORDER BY", """SELECT filtered.*, match_order.ordinal AS skill_ordinal
+            FROM filtered LEFT JOIN public.skills_match_order(:rank_issuer,:rank_subject,:profile) match_order
+            USING(vacancy_id) ORDER BY match_order.ordinal NULLS LAST,""")
+        template = template.replace("ORDER BY /* output_order */", "ORDER BY entries.skill_ordinal NULLS LAST, /* output_order */")
+        parameters.extend([parameter("rank_issuer", actor[0]), parameter("rank_subject", actor[1])])
     return ordered_vacancy_sql(template.replace("/* browse_filters */",predicates), filters["sort"]), parameters
 
 # Exact owner/profile recovery uses the same projection, including supported expired
@@ -1327,7 +1333,7 @@ def read_page(event, client):
     except ValueError:
         return response(400, {"error": "Invalid vacancy filters, date range, pagination or exact lookup"})
     try:
-        sql, filter_parameters = filtered_vacancy_sql(filters, cohort)
+        sql, filter_parameters = filtered_vacancy_sql(filters, cohort, (session_context(event)["issuer"], owner_subject(event)))
         result = client.execute_statement(
             resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
             database="job_agent", sql=VACANCY_LOOKUP_SQL if vacancy_id is not None else sql,
@@ -1790,12 +1796,14 @@ def skills_write_input(event):
 def skills_error(error, write=False):
     # Inspect only constant database categories. Never return/log database text or private evidence.
     message = getattr(error, "response", {}).get("Error", {}).get("Message", "")
-    category = re.search(r"\bSKILLS_(ACTOR_DENIED|SCOPE_DENIED|CONFLICT|EXPLICIT_REMAP_REQUIRED|NOT_FOUND|NOT_ASSESSABLE|INPUT_INVALID|KIND_INPUT_INVALID|DUPLICATE_REMAP|PAGE_INVALID)\b", message)
+    category = re.search(r"\bSKILLS_(ACTOR_DENIED|SCOPE_DENIED|CONFLICT|EXPLICIT_REMAP_REQUIRED|NOT_FOUND|NOT_ASSESSABLE|INPUT_INVALID|KIND_INPUT_INVALID|DUPLICATE_REMAP|REQUIRED_EVIDENCE|PAGE_INVALID)\b", message)
     code = category.group(0) if category else None
     if code in ("SKILLS_ACTOR_DENIED", "SKILLS_SCOPE_DENIED"):
         return response(403, {"code": "SKILLS_FORBIDDEN", "error": "Owner or profile capability is unavailable."})
     if code in ("SKILLS_CONFLICT", "SKILLS_EXPLICIT_REMAP_REQUIRED"):
         return response(409, {"code": "SKILLS_CONFLICT", "error": "Inventory or dictionary changed. Keep the saved request and reload before deciding how to continue."})
+    if code == "SKILLS_REQUIRED_EVIDENCE":
+        return response(400, {"code": code, "error": "A mandatory qualification needs explicit wording. A mandatory soft skill also needs an observable criterion."})
     if code == "SKILLS_NOT_FOUND":
         return response(404, {"code": code, "error": "Skill is unavailable."})
     if code:
@@ -1830,7 +1838,7 @@ def read_skills(event, client):
             raise ValueError("Invalid query fields")
         scope = query.get("profile", "alex-de")
         action = query.get("action", "inventory")
-        if scope not in SKILL_SCOPES or action not in ("inventory", "demand", "assessment", "history", "card"):
+        if scope not in SKILL_SCOPES or action not in ("inventory", "demand", "assessment", "history", "card", "priorities"):
             raise ValueError("Invalid scope or action")
         args = {"offset": integer(query.get("offset", "0"), 0, 1024 if action == "card" else MAX_OFFSET), "limit": integer(query.get("limit", "20"), 1, MAX_PAGE)}
         if action in ("assessment", "history"):
@@ -1891,6 +1899,39 @@ def write_skills(event, client):
         return skills_error(error, write=True)
 
 
+SKILLS_V2_WRITE_SQL = """SELECT public.skills_match_write(:issuer,:subject,CAST(:request AS jsonb))::text"""
+
+
+def write_skills_v2(event, client, data):
+    if not authorized(event) or os.environ.get("PAGE_FEEDBACK_ENABLED") != "true":
+        return response(403, {"code": "SKILLS_FORBIDDEN", "error": "Assessment writes are unavailable."})
+    try:
+        keys = {"action", "profile", "requestId", "expectedRevision", "payload"}
+        if data["action"] in ("skills_v2_assess","skills_v2_classify"):
+            keys.add("skillId")
+            skills_uuid(data["skillId"])
+        if set(data) != keys or data["profile"] not in SKILL_SCOPES or not isinstance(data["payload"], dict):
+            raise ValueError("Invalid assessment")
+        skills_uuid(data["requestId"], request=True)
+        skills_uuid(data["expectedRevision"])
+    except (ValueError, KeyError, TypeError):
+        return response(400, {"code": "SKILLS_INVALID", "error": "Invalid assessment request."})
+    try:
+        records = client.execute_statement(resourceArn=os.environ["DB_CLUSTER_ARN"],
+            secretArn=os.environ["DB_FEEDBACK_SECRET_ARN"], database="job_agent", sql=SKILLS_V2_WRITE_SQL,
+            parameters=[parameter("issuer", session_context(event)["issuer"]), parameter("subject", owner_subject(event)),
+                        parameter("request", json.dumps(data))]).get("records", [])
+        if len(records) != 1:
+            raise ValueError("Unconfirmed save")
+        saved = json.loads(cell_value(records[0][0]))
+        if saved.get("saved") is not True or json.dumps(saved.get("request"), sort_keys=True) != json.dumps(data, sort_keys=True):
+            raise ValueError("Unconfirmed request")
+        skills_uuid(saved["revision"])
+        return response(200 if saved.get("replayed") else 201, saved)
+    except Exception as error:
+        return skills_error(error, write=True)
+
+
 def write_page_request(event, client):
     try:
         body = event.get("body")
@@ -1898,6 +1939,8 @@ def write_page_request(event, client):
             data = skills_json(body)
             if isinstance(data, dict) and data.get("action") == "skills_inventory":
                 return write_skills(event, client)
+            if isinstance(data, dict) and data.get("action") in ("skills_v2_assess", "skills_v2_activate", "skills_v2_override", "skills_v2_classify"):
+                return write_skills_v2(event, client, data)
     except (ValueError, TypeError, UnicodeError):
         return response(400, {"error": "Invalid request fields"})
     return write_feedback(event, client)

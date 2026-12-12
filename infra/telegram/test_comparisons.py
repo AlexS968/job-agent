@@ -13,6 +13,47 @@ class ComparisonTest(unittest.TestCase):
         return dict(view='CARD',locale=locale,profile='alex-de',filter='NORMAL',expanded=expanded,
                     counters=dict(total=10,position=2,undecided=4),actions={key:'c:'+'a'*32 for key in ['DETAILS','COLLAPSE','BACK','NEXT','MENU']},
                     card=dict(title='Java <&>',url='https://example.test/1',source='HIMALAYAS',comparison=value))
+    def test_v2_missing_skill_opens_an_explicit_web_assessment(self):
+        skill = '00000000-0000-4000-8000-000000000001'
+        term = dict(id=skill, name='Java', kind='TECHNOLOGY', target=3, floor=2)
+        data = dict(state='CURRENT', formulaVersion='v2.0', section='INSUFFICIENT_DATA',
+                    category='green', preliminary=True, coverage=0, potential=100,sourceId=5,sourceRevision='context',
+                    items=[dict(alternatives=[term], assessed={}, eligibility='UNKNOWN')])
+        for locale in ('en', 'de', 'ru'):
+            result = ui.render_screen(self.screen(data, True, locale), 'https://example.test')
+            urls = [b['url'] for row in result['reply_markup']['inline_keyboard'] for b in row if 'url' in b]
+            self.assertIn(f'https://example.test?assess={skill}&skillProfile=alex-de&skillVacancy=&skillSource=5&skillContext=context#skills', urls)
+            self.assertIn(f'https://example.test?assess={skill}&draft=zero&skillProfile=alex-de&skillVacancy=&skillSource=5&skillContext=context#skills', urls)
+            self.assertIn('🟢', result['text'])
+        data['items'][0]['assessed'][skill] = 0
+        self.assertNotIn('draft=zero', str(ui.render_screen(self.screen(data, True), 'https://example.test')))
+
+    def test_v2_qualification_explanations_are_localized_and_quotes_remain_verbatim(self):
+        skill='00000000-0000-4000-8000-000000000001'
+        quote='AWS certificate must be valid.'
+        data=dict(state='CURRENT',formulaVersion='v2.0',category='red',worst='BLOCKER',section='BLOCKERS',score=0,
+            items=[dict(importance='REQUIRED',eligibility='BLOCKER',points=0,
+                alternatives=[dict(id=skill,name='AWS certificate',kind='CERTIFICATION',target=3,floor=2,evidence=[dict(text=quote)])],
+                assessed={skill:dict(held=True,expiry='2020-01-01')},qualificationReasons={skill:'CERTIFICATE_EXPIRED'})])
+        for locale,word in [('en','certificate expired'),('de','Zertifikat abgelaufen'),('ru','сертификат просрочен')]:
+            text=ui.render_screen(self.screen(data,True,locale),'https://example.test')['text']
+            self.assertIn(word,text);self.assertIn(quote,text)
+            self.assertNotIn('CERTIFICATE_EXPIRED',text);self.assertNotIn('BLOCKER',text);self.assertNotIn('REQUIRED',text)
+
+    def test_v2_assessment_links_prioritize_required_and_preserve_profile_source_context(self):
+        preferred='00000000-0000-4000-8000-000000000001'
+        required='00000000-0000-4000-8000-000000000002'
+        def item(skill,name,importance):
+            return dict(importance=importance,assessed={},alternatives=[dict(id=skill,name=name,kind='TECHNOLOGY',target=3,floor=2)])
+        data=dict(state='CURRENT',formulaVersion='v2.0',sourceId=99,sourceRevision='context',
+                  items=[item(preferred,'Kotlin','PREFERRED'),item(required,'Java','REQUIRED')])
+        screen=self.screen(data,True);screen['profile']='alex-at';screen['card']['vacancyId']=7
+        result=ui.render_screen(screen,'https://example.test')
+        buttons=[b for row in result['reply_markup']['inline_keyboard'] for b in row if b.get('text','').startswith('Assess')]
+        self.assertEqual(['Assess · Java','Assess · Kotlin'],[b['text'] for b in buttons])
+        self.assertTrue(all('skillProfile=alex-at' in b['url'] and 'skillSource=99' in b['url']
+                            and 'skillContext=context' in b['url'] and 'skillVacancy=7' in b['url'] for b in buttons))
+
     def test_same_fixture_summary_details_and_keyboard(self):
         data=json.loads(FIXTURE.read_text())
         for locale in ('en','de','ru'):

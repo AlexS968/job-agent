@@ -5,7 +5,7 @@ const vm = require("node:vm");
 const path = require("node:path");
 
 class Element {
-  constructor(tag = "div") { this.tag = tag; this.children = []; this._text = ""; this.value = "ALL"; this.listeners = {}; }
+  constructor(tag = "div") { this.tag = tag; this.children = []; this._text = ""; this.value = "ALL"; this.listeners = {}; this.dataset={}; }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   set textContent(value) { this._text = value; this.children = []; }
@@ -527,7 +527,7 @@ test("unknown dates clear the range and reset filters preserves an unresolved ex
   assert.equal(storage.length,1);
   const params=new URL(urls.at(-1),"https://example.test").searchParams;
   assert.equal(params.get("publication"),"ALL");assert.equal(params.get("status"),"ALL");
-  assert.equal(params.get("sort"),"NEWEST");assert.equal(params.get("offset"),"0");
+  assert.equal(params.get("sort"),"DEFAULT");assert.equal(params.get("offset"),"0");
   assert.equal(context.document.querySelector("#vacancy-published-from").disabled,false);
   let submitted;
   context.crypto={randomUUID:()=>{throw Error("Must replay the pending request");}};
@@ -902,7 +902,7 @@ test("quality report renders safe outbound examples and leaves unsafe examples a
 // Real app.js skills flows; DOM and HTTP transport are synthetic, not a browser acceptance.
 const skillIdentity="78efb7c7-e1dd-4cfe-ae1f-a886914b2138", inventoryZero="00000000-0000-0000-0000-000000000000";
 const skillPayload=()=>({level:"NOT_ASSESSED",years:null,version:null,languageLevel:null,qualificationConfirmed:null,evidence:"",from:[],dictionaryVersion:"dictionary-b-v1"});
-const skillData=(extra={})=>({skill:{skillId:skillIdentity,name:"Java",kind:"TECHNOLOGY",active:true},assessment:null,
+const skillData=(extra={})=>({skill:{skillId:skillIdentity,name:"Java",kind:"TECHNOLOGY",active:true},assessment:null,v2:null,v2Revision:inventoryZero,
   remapFrom:[],previousAssessments:[],nextOffset:null,inventoryRevision:inventoryZero,dictionaryVersion:"dictionary-b-v1",...extra});
 const walkSkills=node=>[node,...(node?.children||[]).flatMap(n=>typeof n==="object"?walkSkills(n):[])];
 const skillControl=(context,label)=>walkSkills(context.document.querySelector("#skills-editor")).find(n=>n.tag==="label"&&n.textContent.startsWith(label)).children.find(n=>typeof n==="object");
@@ -910,29 +910,29 @@ const skillAction=(context,text)=>walkSkills(context.document.querySelector("#sk
 const skillReply=(body,status=200)=>({ok:status>=200&&status<300,status,json:async()=>body});
 function skillsApp(storage, data=skillData()) {
   const context=app(storage);context.location.hash="#skills";
-  context.skillRead=async url=>skillReply(new URL(url,"https://example.test").searchParams.get("action")==="assessment"?data:{items:[],nextOffset:null,inventoryRevision:inventoryZero,dictionaryVersion:"dictionary-b-v1"});
+  context.skillRead=async url=>skillReply(new URL(url,"https://example.test").searchParams.get("action")==="assessment"?data:{items:[{...data.skill,assessment:data.assessment,v2:data.v2,demand:0,frequencyComplete:false}],nextOffset:null,inventoryRevision:inventoryZero,dictionaryVersion:"dictionary-b-v1"});
   vm.runInContext('readRecovery.read=skillRead',context);return context;
 }
 const openSkills=context=>vm.runInContext('openSkillEditor("'+skillIdentity+'")',context);
 
-test("skills inventory renders selected demand order and separates display-only competencies",async()=>{
+test("skills inventory renders alphabetical rows and distinguishes partial frequency and classification",async()=>{
   const context=skillsApp();context.skillRead=async()=>skillReply({items:[
-    {skillId:skillIdentity,name:"Java",kind:"TECHNOLOGY",demand:4,active:true,assessment:skillPayload()},
-    {skillId:skillIdentity,name:"Teamwork",kind:"COMPETENCY",demand:0,assessment:null}],nextOffset:null});
+    {skillId:skillIdentity,name:"Java",kind:"TECHNOLOGY",classification:"HARD",frequencyObserved:4,frequencyComplete:true,demand:4,active:true,assessment:skillPayload()},
+    {skillId:skillIdentity,name:"Teamwork",kind:"COMPETENCY",classification:"SOFT",frequencyObserved:0,frequencyComplete:false,demand:0,assessment:null}],nextOffset:null});
   vm.runInContext('readRecovery.read=skillRead',context);await vm.runInContext('loadSkills()',context);
   const text=context.document.querySelector("#skills-results").textContent;
-  assert.ok(text.indexOf("Java")<text.indexOf("Teamwork"));assert.match(text,/Interested vacancies: 4/);assert.match(text,/Display-only competency/);
-  assert.equal(walkSkills(context.document.querySelector("#skills-results")).filter(n=>n.tag==="button").length,1);
+  assert.ok(text.indexOf("Java")<text.indexOf("Teamwork"));assert.match(text,/Hard.*4/);assert.match(text,/Soft.*Unknown/);
+  assert.equal(walkSkills(context.document.querySelector("#skills-results")).filter(n=>n.tag==="button").length,2);
 });
 
 test("skills Save seals full request before HTTP; uncertain save reloads and retries exactly",async()=>{
   const storage=new SessionStore(),context=skillsApp(storage);await openSkills(context);
-  skillControl(context,"Proficiency").value="GOOD";skillControl(context,"Your evidence").value="Synthetic note";
+  skillControl(context,"My assessment").value="3";
   const posts=[];context.fetch=async(_url,options)=>{const request=JSON.parse(options.body);posts.push(request);assert.match([...storage.data.keys()].join(),/skills-pending/);return skillReply({},503);};
-  await skillAction(context,"Save assessment").listeners.click();assert.equal(posts.length,1);
-  const retained=JSON.parse(JSON.stringify(vm.runInContext('readSkillPending()',context)));assert.equal(retained.payload.level,"GOOD");
+  await skillAction(context,"Save").listeners.click();assert.equal(posts.length,1);
+  const retained=JSON.parse(JSON.stringify(vm.runInContext('readSkillPending()',context)));assert.equal(retained.payload.level,3);
   const restored=skillsApp(storage);restored.request=retained;
-  restored.fetch=async(_url,options)=>{assert.deepEqual(JSON.parse(options.body),retained);return skillReply({saved:true,replayed:true,requestId:retained.requestId,skillId:retained.skillId,payload:retained.payload,revision:"11111111-1111-4111-8111-111111111111"});};
+  restored.fetch=async(_url,options)=>{assert.deepEqual(JSON.parse(options.body),retained);return skillReply({saved:true,replayed:true,request:retained,revision:"11111111-1111-4111-8111-111111111111"});};
   await vm.runInContext('sendSkillRequest(request)',restored);assert.equal(vm.runInContext('readSkillPending()',restored),null);
   assert.match(restored.document.querySelector("#skills-freshness").textContent,/already saved/);
 });
@@ -941,25 +941,25 @@ test("skills cancel/storage failure and unresolved UUID conflict never fabricate
   const context=skillsApp();await openSkills(context);let posts=0;context.fetch=async()=>{posts++;return skillReply({},409);};
   await skillAction(context,"Cancel").listeners.click();assert.equal(posts,0);assert.equal(vm.runInContext('readSkillPending()',context),null);
   await openSkills(context);context.sessionStorage.setItem=()=>{throw Error("Synthetic storage blocked");};
-  await skillAction(context,"Save assessment").listeners.click();assert.equal(posts,0);
+  await skillAction(context,"Save").listeners.click();assert.equal(posts,0);
   assert.match(context.document.querySelector("#skills-editor").textContent,/storage blocked/);
   const conflict=skillsApp();await openSkills(conflict);conflict.fetch=async()=>skillReply({},409);
-  await skillAction(conflict,"Save assessment").listeners.click();assert.ok(vm.runInContext('readSkillPending()',conflict));
-  assert.match(conflict.document.querySelector("#skills-state").textContent,/conflicts/);
+  await skillAction(conflict,"Save").listeners.click();assert.ok(vm.runInContext('readSkillPending()',conflict));
+  assert.match(conflict.document.querySelector("#skills-editor").textContent,/conflicts/);
   for(const [status,label] of [[400,/rejected as invalid/],[403,/not authorized/]]) {
     const denied=skillsApp();await openSkills(denied);denied.fetch=async()=>skillReply({},status);
-    await skillAction(denied,"Save assessment").listeners.click();assert.ok(vm.runInContext('readSkillPending()',denied));
-    assert.match(denied.document.querySelector("#skills-state").textContent,label);
+    await skillAction(denied,"Save").listeners.click();assert.ok(vm.runInContext('readSkillPending()',denied));
+    assert.match(denied.document.querySelector("#skills-editor").textContent,label);
   }
 });
 
 test("language/qualification controls require explicit evidence and do not infer generic levels",async()=>{
-  for(const [kind,label,value,field] of [["LANGUAGE","Confirmed CEFR","C1","languageLevel"],["CERTIFICATION","Qualification evidence","yes","qualificationConfirmed"]]) {
+  for(const [kind,label,value,field] of [["LANGUAGE","Language level","C1","language"],["CERTIFICATION","Certificate","yes","held"]]) {
     const context=skillsApp(undefined,skillData({skill:{skillId:skillIdentity,name:kind,kind,active:true}}));await openSkills(context);
     assert.equal(walkSkills(context.document.querySelector("#skills-editor")).filter(n=>n.tag==="label"&&n.textContent.startsWith("Proficiency")).length,0);
     skillControl(context,label).value=value;let captured;
     context.fetch=async(_url,options)=>{captured=JSON.parse(options.body);return skillReply({},503);};
-    await skillAction(context,"Save assessment").listeners.click();assert.equal(captured.payload.level,"NOT_ASSESSED");assert.equal(captured.payload[field],kind==="LANGUAGE"?"C1":true);
+    await skillAction(context,"Save").listeners.click();assert.equal(captured.payload.level,null);assert.equal(kind==="LANGUAGE"?captured.payload.fact:captured.payload.fact[field],kind==="LANGUAGE"?"C1":true);
   }
 });
 
@@ -967,20 +967,33 @@ test("explicit remap preserves conflicting old evidence, never clones levels, an
   const old=["aaaaaaaa-aaaa-4aaa-8aaa-000000000001","aaaaaaaa-aaaa-4aaa-8aaa-000000000002"];
   const data=skillData({remapFrom:old,previousAssessments:old.map((id,i)=>({skillId:id,name:"Old "+i,assessment:{...skillPayload(),level:i?"EXCELLENT":"BASIC",evidence:"Prior evidence "+i}}))});
   const context=skillsApp(undefined,data);await openSkills(context);let posts=[];context.fetch=async(_url,options)=>{posts.push(JSON.parse(options.body));return skillReply({},503);};
-  assert.equal(skillControl(context,"Proficiency").value,"NOT_ASSESSED");assert.match(context.document.querySelector("#skills-editor").textContent,/Prior evidence 0.*Prior evidence 1/);
-  await skillAction(context,"Save assessment").listeners.click();assert.equal(posts.length,0);
-  skillControl(context,"I reviewed").checked=true;skillControl(context,"Proficiency").value="GOOD";
-  await skillAction(context,"Save assessment").listeners.click();assert.equal(posts.length,1);assert.deepEqual(posts[0].payload.from,old);assert.equal(posts[0].skillId,skillIdentity);assert.equal(posts[0].payload.level,"GOOD");
+  assert.equal(skillControl(context,"My assessment").value,"");assert.match(context.document.querySelector("#skills-editor").textContent,/Prior evidence 0.*Prior evidence 1/);
+  await skillAction(context,"Save").listeners.click();assert.equal(posts.length,0);
+  skillControl(context,"I reviewed").checked=true;skillControl(context,"My assessment").value="3";
+  await skillAction(context,"Save").listeners.click();assert.equal(posts.length,1);assert.deepEqual(posts[0].payload.from,old);assert.equal(posts[0].skillId,skillIdentity);assert.equal(posts[0].payload.level,3);
 });
 
 test("late skills completion after owner/session change cannot clear a newer owner's pending record",async()=>{
   const context=skillsApp();await openSkills(context);let finish;context.fetch=()=>new Promise(resolve=>{finish=resolve;});
-  const write=skillAction(context,"Save assessment").listeners.click();await Promise.resolve();
+  const write=skillAction(context,"Save").listeners.click();await Promise.resolve();
   const pending=JSON.parse(JSON.stringify(vm.runInContext('readSkillPending()',context)));
   vm.runInContext('feedbackOwner="new-owner";sessionEpoch="new-epoch";',context);
   context.sessionStorage.setItem("job-agent-skills-pending-v1:"+encodeURIComponent("new-owner"),JSON.stringify(pending));
   finish(skillReply({saved:true,requestId:pending.requestId,skillId:pending.skillId,payload:pending.payload,revision:"11111111-1111-4111-8111-111111111111"}));await write;
   assert.equal(context.sessionStorage.length,2);assert.ok(vm.runInContext('readSkillPending()',context));
+});
+
+test("legacy pending assessments retain their original payload and exact retry receipt",async()=>{
+  const storage=new SessionStore(), context=skillsApp(storage);
+  const old={action:"skills_inventory",requestId:"11111111-1111-4111-8111-111111111111",profile:"alex-de",
+    expectedRevision:inventoryZero,skillId:skillIdentity,payload:{...skillPayload(),level:"GOOD",years:4}};
+  context.legacy=old;vm.runInContext("sealSkillRequest(feedbackOwner,legacy)",context);
+  context.fetch=async(_url,options)=>{
+    assert.deepEqual(JSON.parse(options.body),old);
+    return skillReply({saved:true,replayed:true,requestId:old.requestId,skillId:old.skillId,payload:old.payload,revision:old.requestId});
+  };
+  await vm.runInContext("sendSkillRequest(legacy)",context);
+  assert.equal(vm.runInContext("readSkillPending()",context),null);
 });
 
 const comparisonFixture=JSON.parse(fs.readFileSync(path.join(__dirname,"fixtures/comparison.json"),"utf8"));
@@ -1036,4 +1049,16 @@ test("negated comparison evidence is separate from assessable partitions",()=>{
   context.comparison=value;const panel=vm.runInContext('comparisonPanel(comparison,true)',context);
   assert.match(panel.textContent,/Negated requirement — excluded from requirement counts/);
   assert.match(panel.textContent,/Docker not required/);
+});
+
+test("v2 writes preserve unrelated panels while override invalidation stays source scoped",()=>{
+  const context=app();context.value={state:"CURRENT",formulaVersion:"v2.0",section:"FITS",score:100,sourceId:11};
+  const first=vm.runInContext('comparisonPanel(value,false,{vacancyId:1})',context);
+  context.value={...context.value,sourceId:22};
+  const second=vm.runInContext('comparisonPanel(value,false,{vacancyId:2})',context);
+  context.document.querySelectorAll=()=>[first,second];
+  vm.runInContext('invalidateDisplayedComparisons({action:"skills_v2_assess"})',context);
+  assert.match(first.textContent,/100/);assert.match(second.textContent,/100/);
+  vm.runInContext('invalidateDisplayedComparisons({action:"skills_v2_override",payload:{vacancyId:1,sourceId:11}})',context);
+  assert.match(first.textContent,/pending/);assert.match(second.textContent,/100/);
 });

@@ -1,0 +1,5 @@
+{
+  "version": "skill-requirements-v2.1",
+  "java_resource_equals_immutable_sql_snapshot": true,
+  "canonical_json_sha256": "fd7b103a2304e95ea097988f87075a1bdb022b2f859dfe708508609243e94300"
+}
