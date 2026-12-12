@@ -125,11 +125,12 @@ public class SkillsRefreshService {
 
     private RefreshAttempt scoredAttempt(String[] scope, long position, long[] selected, Set<Long> attempted) {
         try {
-            var step = transaction.execute(tx -> scoring.next(scope[0], scope[1], id -> selected[0] = id, attempted));
-            if (step == null) {
+            var selection = Objects.requireNonNull(transaction.execute(tx ->
+                Optional.ofNullable(scoring.next(scope[0], scope[1], id -> selected[0] = id, attempted))));
+            if (selection.isEmpty()) {
                 return new RefreshAttempt(false, 0, 0);
             }
-            return new RefreshAttempt(true, step.saved() ? 1 : 0, 0);
+            return new RefreshAttempt(true, selection.orElseThrow().saved() ? 1 : 0, 0);
         } catch (RuntimeException failure) {
             preserveCancellation(failure);
             if (selected[0] == position) {
@@ -146,9 +147,9 @@ public class SkillsRefreshService {
             var document = new RequirementContractValidator().parse(work.document(), source);
             var result = new RequirementMatcher(dictionary, RequirementsPolicy.approvedB()).match(document, source, inventory);
             String projection = projection(result);
-            Integer inserted = transaction.execute(tx -> comparisons.save(work, inventory.revision(), dictionary.version(),
-                result.matchingVersion(), result.strengthVersion(), result.constraintVersion(), projection));
-            return new RefreshAttempt(true, inserted == null ? 0 : inserted, 0);
+            int inserted = Objects.requireNonNull(transaction.execute(tx -> comparisons.save(work, inventory.revision(), dictionary.version(),
+                result.matchingVersion(), result.strengthVersion(), result.constraintVersion(), projection)));
+            return new RefreshAttempt(true, inserted, 0);
         } catch (RuntimeException failure) {
             preserveCancellation(failure);
             LOG.warn("SKILLS_PRIVATE_REFRESH_FAILED");
