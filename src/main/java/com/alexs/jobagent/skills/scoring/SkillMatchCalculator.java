@@ -83,45 +83,78 @@ public final class SkillMatchCalculator {
         if (optional.assessed > 0) fraction = REQUIRED_SHARE * fraction + PREFERRED_SHARE * optional.earned / optional.assessed;
         return Math.min(cap, SCALE * fraction);
     }
-    public Result calculate(List<Requirement> requirements) {
-        Basket required = new Basket(), optional = new Basket();
+    /** Accumulates the two baskets in requirement order, independently of display projection. */
+    private static final class Totals {
+        final Basket required = new Basket(), optional = new Basket();
+        final List<Group> groups = new ArrayList<>();
         State worst = State.MET;
-        int satisfied = 0;
-        var groups = new ArrayList<Group>();
-        for (var requirement : requirements) {
+        int satisfied;
+
+        void add(Requirement requirement) {
             Group group = resolve(requirement);
             groups.add(group);
             if (requirement.importance() == Importance.REQUIRED) {
                 required.add(requirement.weight(), group.fulfilment());
-                if (group.state() != State.UNKNOWN && group.state().ordinal() > worst.ordinal()) worst = group.state();
+                if (group.state() != State.UNKNOWN && group.state().ordinal() > worst.ordinal()) {
+                    worst = group.state();
+                }
             } else {
                 optional.add(requirement.weight(), group.fulfilment());
-                if (requirement.importance() == Importance.PREFERRED && Double.valueOf(1).equals(group.fulfilment())) satisfied++;
+                if (requirement.importance() == Importance.PREFERRED && Double.valueOf(1).equals(group.fulfilment())) {
+                    satisfied++;
+                }
             }
         }
-        boolean hasRequired = required.possible > 0;
-        double missing = required.possible - required.assessed;
-        double cap = switch (worst) { case BLOCKER -> BLOCKER_CAP; case SEVERE -> SEVERE_CAP; default -> SCALE; };
-        Double score = score(required.earned, required.assessed, hasRequired, optional, cap);
-        Double potential = missing == 0 ? null : score(required.earned + missing, required.possible, true, optional, cap);
-        Double coverage = hasRequired ? required.assessed / required.possible : null;
-        Section section;
-        if (worst == State.BLOCKER) section = Section.BLOCKERS;
-        else if (worst == State.SEVERE) section = Section.SERIOUS_SHORTFALL;
-        else if (score == null || coverage == null || coverage < MIN_COVERAGE) section = Section.INSUFFICIENT_DATA;
-        else section = Section.FITS;
-        var items = new ArrayList<Item>();
-        for (int index = 0; index < requirements.size(); index++) {
-            var requirement = requirements.get(index);
-            var group = groups.get(index);
+
+        double cap() {
+            return switch (worst) {
+                case BLOCKER -> BLOCKER_CAP;
+                case SEVERE -> SEVERE_CAP;
+                default -> SCALE;
+            };
+        }
+
+        Item contribution(Requirement requirement, Group group, boolean hasRequired) {
             boolean isRequired = requirement.importance() == Importance.REQUIRED;
             double share = 1;
-            if (hasRequired && optional.assessed > 0) share = isRequired ? REQUIRED_SHARE : PREFERRED_SHARE;
+            if (hasRequired && optional.assessed > 0) {
+                share = isRequired ? REQUIRED_SHARE : PREFERRED_SHARE;
+            }
             var basket = isRequired ? required : optional;
-            Double points = group.fulfilment() == null ? null : SCALE * share * requirement.weight() / basket.assessed * group.fulfilment();
+            Double points = group.fulfilment() == null ? null
+                : SCALE * share * requirement.weight() / basket.assessed * group.fulfilment();
             Double loss = points == null ? null : SCALE * share * requirement.weight() / basket.assessed - points;
-            items.add(new Item(requirement, group.fulfilment(), isRequired ? group.state() : null, points, loss));
+            return new Item(requirement, group.fulfilment(), isRequired ? group.state() : null, points, loss);
         }
-        return new Result(VERSION, section, worst, missing > 0, !hasRequired, score, coverage, potential, satisfied, List.copyOf(items));
+    }
+
+    private static Section section(State worst, Double score, Double coverage) {
+        if (worst == State.BLOCKER) {
+            return Section.BLOCKERS;
+        }
+        if (worst == State.SEVERE) {
+            return Section.SERIOUS_SHORTFALL;
+        }
+        if (score == null || coverage == null || coverage < MIN_COVERAGE) {
+            return Section.INSUFFICIENT_DATA;
+        }
+        return Section.FITS;
+    }
+
+    public Result calculate(List<Requirement> requirements) {
+        var totals = new Totals();
+        requirements.forEach(totals::add);
+        boolean hasRequired = totals.required.possible > 0;
+        double missing = totals.required.possible - totals.required.assessed;
+        Double score = score(totals.required.earned, totals.required.assessed, hasRequired, totals.optional, totals.cap());
+        Double potential = missing == 0 ? null
+            : score(totals.required.earned + missing, totals.required.possible, true, totals.optional, totals.cap());
+        Double coverage = hasRequired ? totals.required.assessed / totals.required.possible : null;
+        var items = new ArrayList<Item>();
+        for (int index = 0; index < requirements.size(); index++) {
+            items.add(totals.contribution(requirements.get(index), totals.groups.get(index), hasRequired));
+        }
+        return new Result(VERSION, section(totals.worst, score, coverage), totals.worst, missing > 0,
+            !hasRequired, score, coverage, potential, totals.satisfied, List.copyOf(items));
     }
 }

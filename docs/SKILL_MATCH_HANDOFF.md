@@ -282,3 +282,83 @@ or reverse-order suites were repeated because their execution logic is unchanged
 Local verification ran on macOS, not a Linux runner; a subsequent GitHub CI run
 is still required before claiming that the remote failure is resolved. No
 production operations, commits or pushes occurred; digest remains disabled.
+
+## PR #121 Sonar maintainability / coverage correction — 2026-12-12
+
+Base: `10e7ab92cd427d278adb83eb6123821704bd7a04`, branch
+`codex/skills-ui-scoring-v2`; owner-confirmed remote run 49020060735 reported
+79.8% new-code coverage (80% required), A reliability/security/maintainability
+ratings, and the 15 targeted HIGH maintainability findings. This pass does not
+claim a replacement remote analysis.
+
+| Targeted finding(s) | Correction |
+|---|---|
+| S3776 ScoringRequirements.extract | Explicit line context, logical separator tracking and coherent target/floor/years/language constraint interpretation |
+| S3776 ScoringRequirements.deduplicate | Group/term indexing, standalone redundancy and overlap classification separated from snapshot assembly |
+| S3776 SkillMatchCalculator.calculate | Ordered basket aggregation, contribution projection and section selection; formulas unchanged |
+| S3776 SkillScoreRefresh.next | Load owner/dependency/override evidence, derive assessment/projection/validity and persist a complete calculation snapshot |
+| S3776 SkillScoreRefresh.overridden / qualification | Group/target correction and factual certificate/education interpretation separated, without changing scope or floors |
+| Six S1192 literals | Named default/explicit provenance and overrides/importance/level/expiry keys |
+| Three S3973 locations | Explicit braces for classification and projection loops/conditionals |
+
+Public signatures, transaction ownership and the order of JDBC operations remain
+unchanged. All seven SQL text blocks and the complete formula-constant block were
+compared with the base and are unchanged. No policy/version change is needed for
+this behavior-preserving refactor. Historical snapshot/receipt semantics and
+applied migrations are untouched. No suppression, threshold, exclusion or
+dependency/configuration change was introduced.
+
+Retained prior JaCoCo XML identified uncovered education interpretation, weak
+certificate/override branches and policy classification/error handling. New
+SkillMatchPolicyTest, ScoringRequirementsTest and SkillScoreRefreshTest cover
+vocabulary validation, deterministic defaults, exact evidence offsets, years/floor
+provenance, negation, observable soft criteria, unresolved dependencies, certificate
+expiry/validity, academic type/level/field, language facts, accumulated corrections,
+OR-aware effects, no-work, rejected saves and failed inserts. The refresh unit
+fixture replaces only JDBC transport; it does not pretend to validate SQL races
+or authorization. Existing SkillsPipelineIT validates real PostgreSQL persistence,
+roles and transaction behavior; SkillsRefreshIsolationTest preserves isolation.
+
+Final command (existing local images inspected once, offline and actual no-pull):
+```sh
+TESTCONTAINERS_PULL_POLICY=com.alexs.jobagent.LocalImagesOnlyPullPolicy \
+TESTCONTAINERS_RYUK_CONTAINER_IMAGE=testcontainers/ryuk:0.14.0 \
+./mvnw -o -B \
+  -Dtest=SkillMatchPolicyTest,ScoringRequirementsTest,SkillScoreRefreshTest,SkillMatchCalculatorTest,SkillsPipelineIT,SkillsRefreshIsolationTest \
+  test org.jacoco:jacoco-maven-plugin:0.8.15:report
+```
+
+Final result: **48 passed, 0 failures/errors/skips**, including all preserved
+T1–T14/subcase assertions. Source identity:
+`9a710b1dfd0fd64e56e72c956843e3e719c13fb23926e4d14a04a42039f8ee41`. Each selected class ran on the final edited Java source.
+A fresh JaCoCo execution file was used; earlier execution data was archived.
+
+| Entire affected source file, including nested classes | Lines | Branches |
+|---|---|---|
+| SkillScoreRefresh.java | 222/222 (100.0%) | 122/131 (93.13%) |
+| SkillMatchPolicy.java | 27/29 (93.1%) | 25/26 (96.15%) |
+| SkillMatchCalculator.java | 96/98 (97.96%) | 109/121 (90.08%) |
+| ScoringRequirements.java | 201/202 (99.5%) | 184/201 (91.54%) |
+
+This is the six-class focused test scope and whole-file local JaCoCo coverage,
+not Sonar's PR/new-code coverage or a full-project coverage claim. Resource
+loading/identity failure paths in SkillMatchPolicy remain partly uncovered;
+tests do not manufacture broken packaged resources just to execute those lines.
+Exact commands, manifests, final XML/HTML report and failures are retained under
+`/private/tmp/job-agent-pr121-sonar/` (report: `work/target/site/jacoco/`).
+
+Execution history: the first attempt failed compilation because a short JDBC
+lambda was ambiguous between callback/extractor overloads; an explicit void block
+fixed it. The next 48-test pass predates the final coherent context-record cleanup
+and remains separate evidence. All 48 tests and JaCoCo were repeated after that
+cleanup; earlier execution data was not merged. Documentation was added only
+after the final source-guarded run. Tracked/untracked whitespace and guarded
+source transfer are recorded with the final receipt.
+
+Request affected independent review of these refactors, regression tests and
+coverage evidence. New remote Sonar analysis must confirm new-code coverage
+>=80% and resolution of the targeted HIGH issues; no local Sonar result is
+claimed. No broader suites were repeated: UI/Python/Telegram, migrations and
+release behavior are byte-identical. All existing B/release/C/activation gates,
+real-gold/R4/recall and BUG-001/003 observations remain open; digest stays disabled.
+No production/external calls, downloads, commits, pushes or PR actions occurred.

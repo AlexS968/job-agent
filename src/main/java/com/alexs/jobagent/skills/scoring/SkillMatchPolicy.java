@@ -34,9 +34,18 @@ public final class SkillMatchPolicy {
     }
 
     public static String classification(String kind,String name) {
-        for(var value:RULES.path("hardKinds"))if(value.asString().equals(kind))return "HARD";
-        if(kind.equals("COMPETENCY"))for(var value:RULES.path("softNames"))
-            if(value.asString().equals(name.toLowerCase(java.util.Locale.ROOT)))return "SOFT";
+        for (var value : RULES.path("hardKinds")) {
+            if (value.asString().equals(kind)) {
+                return "HARD";
+            }
+        }
+        if (kind.equals("COMPETENCY")) {
+            for (var value : RULES.path("softNames")) {
+                if (value.asString().equals(name.toLowerCase(java.util.Locale.ROOT))) {
+                    return "SOFT";
+                }
+            }
+        }
         return "UNCLASSIFIED";
     }
     private static final List<Double> COEFFICIENTS = List.of(0d, .2, .5, .8, 1d);
