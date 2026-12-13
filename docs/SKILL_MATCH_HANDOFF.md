@@ -474,3 +474,85 @@ gold/R4/recall, BUG-001/003 and live acceptance gates remain unchanged. Digest i
 disabled. The only external operations were the requested read-only GitHub/Sonar
 inventory; no production/provider operations, remote writes/analysis invocation,
 commit, push, PR, deployment or activation occurred.
+
+## Skills Save authorization configuration correction — 2026-12-13
+
+Branch `codex/fix-skills-save-config`; base
+`ad6a302fc2af155f990bafaf9fb7482d9cf6a812` (merged PR #122). The worktree was clean.
+Initial checkout was the previous CI branch; local main was stale and the required
+merge object absent. One approved `git fetch origin main` obtained the exact base;
+the new branch was created from verified origin/main. Local main and unrelated
+worktrees/files were not reset or overwritten.
+
+**Cause and correction.** The page environment advertises writes through
+PAGE_FEEDBACK_ENABLED, but aws_lambda_function.vacancy_feedback lacked it. The
+POST /feedback handler checks this flag before either legacy or v2 skill SQL.
+The sole production change is:
+```hcl
+PAGE_FEEDBACK_ENABLED = tostring(var.enable_vacancy_feedback)
+```
+inside the feedback Lambda environment. The existing toggle/opt-in conditions,
+CUSTOM cookie authorizer, session/CSRF, owner/profile/account boundaries, protected
+SQL functions, exact receipts, retry/CAS and history remain unchanged. No handler,
+UI, IAM, database privilege, migration, activation or digest changes. BUG-009 stays
+open for release/owner acceptance. The old original unconfirmed-write incident is
+not retroactively claimed successful.
+
+**Connected regression.** New infra/page/test_feedback_configuration.py extracts
+the actual feedback resource's environment and resolves its declared simple HCL
+references using synthetic inputs. It does not import the old test class's flag
+setup or inject any absent flag; patch.dict(clear=True) removes inherited flags.
+It invokes the real page.handler POST route with a synthetic verified authorizer
+context and mocks only Data API transport. It is a strict fixture evaluator for
+the current declarations, not a Terraform/provider interpreter or deployed-state
+probe. Terraform's own fmt parser checks the modified file.
+
+- Red: before wiring, the new positive test failed all four legacy/v2 × account
+  foundation on/off subcases: expected 201, actual 403. No alternative runtime
+  environment was supplied.
+- Green: 6/6 new configuration methods passed. They verify SQL/secret/actor inputs,
+  validated 201 receipt, identical sealed retry parameters with a 200 replay,
+  unchanged request input, false/missing flags and invalid/expired owner rejection
+  without SQL, and mismatch receipt -> 503. A mutation removes only the real
+  writer declaration and reproduces /config offering editing while Save returns
+  403. The actual route/integration still binds POST /feedback to the protected
+  writer. No real owner assessment or pending request was used.
+- Final focused run: **21/21**, zero failures/errors/skips, 0.035 s test time.
+  Selected new configuration tests, the 8 existing Skills handler tests, existing
+  session/CSRF denial cases and 5 affected release identity/plan/grant contracts.
+  No stubs/dependency installs. Existing real SDK/PyJWT environment was reused.
+- `terraform fmt -check -diff infra/terraform/vacancy_page.tf`: PASS.
+  Tracked/new-file whitespace and source-preservation checks: PASS.
+
+Exact final command list, source manifest and red/final logs:
+`/private/tmp/job-agent-skills-save-config/{verify.py,results.json,tested-source.json,red-regression.log,focused.log}`.
+Tested source identity:
+`e31f746f7b5f7a0765c076514cbd9509fb3290849a87b51c0e9a000f24ae8588`.
+The last fixture edit retained the same confirmed revision on exact replay; all
+21 focused tests were repeated afterward. Only documentation was updated after
+the guarded final check. The intentional red
+run is preserved separately; there was no unexpected local test failure. Full
+application/SQL suites, Maven, Docker, scans, builds, Terraform init/plan/apply and
+production/API calls were not repeated or run. The only external operation was
+the authorized Git read above. No commit/push/PR/deployment occurred.
+
+**Release and acceptance.** Publish through normal PR/main CI and the existing
+release pipeline. For this isolated delta, actual components() classification is
+infrastructure-only, and unchanged plan_scope accepts the synthetic feedback
+environment update without permission changes. Reuse unchanged runtime archives
+and the existing Java image; no Java task replacement or migration is expected.
+No actual production baseline/plan was read here: review the real saved plan and
+stop on unrelated pending artifacts/resources or permissions rather than silently
+expanding authorization. Expected change is the feedback Lambda environment.
+After authorized rollout, the owner retries the original retained request, waits
+for confirmed success, reloads and checks History. Do not create a replacement ID,
+automatically replay a real pending write or declare the original Save successful
+before that acceptance.
+
+**Separate next task retained:** owner-reported BatchStartupIT 496 seconds in main
+CI run 49105871525. First instrument each child JVM scenario/duration/exit status
+without secrets; then propose measured optimization. See the separate follow-up
+in CI_PARALLELIZATION_HANDOFF.md. No startup instrumentation, tuning or sharding
+is included in this fix. Existing B/C, real-gold/R4/BUG and activation gates remain
+unchanged, and digest stays disabled. Request affected independent review of the
+one-line environment wiring and the connected configuration/handler regression.

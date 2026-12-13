@@ -204,6 +204,27 @@ those to the owner rather than assuming this deferral accepts them.
   collection or new deployment was performed to close it.
 
 
+## BUG-009 — Skills Save is rejected before SQL because the writer flag is absent
+
+Status: **LOCAL CORRECTION VERIFIED; release and owner acceptance pending**
+(2026-12-13). The owner reported Skills Save 403. At merged PR #122 base
+`ad6a302fc2af155f990bafaf9fb7482d9cf6a812`, the page Lambda declares
+PAGE_FEEDBACK_ENABLED but the feedback Lambda handling POST /feedback does not.
+The shared handler requires that flag for legacy and v2 assessment writes, so
+editing can be offered while Save is rejected before SQL.
+
+The local correction wires the existing enable_vacancy_feedback toggle into the
+writer environment; no auth, CSRF, namespace, SQL/IAM privileges, migration or UI
+change. A regression derives its environment from the actual Terraform declaration
+and calls the real handler with mocked Data API transport. It failed before the
+one-line fix and passed afterward; missing/false flags and unauthorized actors
+remain rejected without a SQL call. See [the configuration handoff](SKILL_MATCH_HANDOFF.md#skills-save-authorization-configuration-correction--2026-12-13).
+
+No production state was inspected or changed, and the owner's retained request was
+not accessed/replayed. Keep this bug open until the reviewed release is applied
+and the owner retries the original retained Save, confirms success, then checks
+reload and History. Do not infer that the original assessment was saved.
+
 ## Related accepted security follow-up
 
 The owner temporarily accepted the recorded 29 Medium and 8 Low release-image
