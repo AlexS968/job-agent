@@ -282,6 +282,7 @@ resource "aws_lambda_function" "vacancy_feedback" {
       DB_CLUSTER_ARN             = aws_rds_cluster.db.arn
       COGNITO_ISSUER             = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.page[0].id}"
       DB_FEEDBACK_SECRET_ARN     = var.page_feedback_secret_arn
+      PAGE_FEEDBACK_ENABLED      = tostring(var.enable_vacancy_feedback)
       ACCOUNT_FOUNDATION_ENABLED = tostring(var.enable_account_foundation)
     }
   }

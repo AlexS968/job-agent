@@ -133,3 +133,18 @@ or revert; no application/schema rollback is needed for this delta.
 Startup instrumentation, JVM tuning, sharding, fixture reuse, PR evidence reuse,
 rulesets/protection, PR concurrency and Skills Save are excluded. Existing phase,
 security/artifact, real-gold/R4/BUG and activation gates remain unchanged.
+
+## Retained separate startup-test performance follow-up — 2026-12-13
+
+Owner-reported main CI [49105871525](https://github.com/AlexS968/job-agent/actions/runs/49105871525)
+spent **496 seconds in BatchStartupIT**. This observation was supplied by the
+owner; the Skills Save configuration task did not reread logs or rerun startup
+tests. It is not a measured explanation of the time inside each child process.
+
+Retain a separate next task after the Skills Save correction: instrument each
+child JVM with a safe scenario identifier, duration and exit status, without
+arguments/environment/credentials or private payload logging. Preserve existing
+timeouts, isolation and child-JVM JaCoCo. Review those measurements before proposing
+optimization. No instrumentation, JVM tuning, sharding, container reuse or new
+monitoring was implemented by the configuration fix; none is silently authorized
+for deployment. The earlier CI split evidence/acceptance remains separate.
