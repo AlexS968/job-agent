@@ -13,6 +13,7 @@ class SkillsPermissionContractTest(unittest.TestCase):
         migration=(ROOT/'src/main/resources/db/migration/V50__dictionary_skill_inventory.sql').read_text()+(ROOT/'src/main/resources/db/migration/V53__disabled_skills_digest.sql').read_text()
         migration += next((ROOT/'src/main/resources/db/migration').glob('V57__*.sql')).read_text()
         migration += next((ROOT/'src/main/resources/db/migration').glob('V58__*.sql')).read_text()
+        migration += next((ROOT/'src/main/resources/db/migration').glob('V59__*.sql')).read_text()
         for grant in skills.APP_GRANTS:
             self.assertIn(grant,migration)
         self.assertIn("REVOKE ALL ON FUNCTION %s FROM PUBLIC",migration)
@@ -30,14 +31,14 @@ class SkillsPermissionContractTest(unittest.TestCase):
         self.assertEqual('2012-10-17',policy['Version'])
         self.assertEqual([{'Sid':'WakeExistingTelegramWorkerForSkillsDigest','Effect':'Allow','Action':'sqs:SendMessage','Resource':'${existing_telegram_fifo_arn}'}],policy['Statement'])
 
-    def test_upgrade_requires_v58_and_checks_effective_boundary(self):
+    def test_upgrade_requires_v59_and_checks_effective_boundary(self):
         # The real SDK is imported by the existing operator module; calls are mocked.
         import sys
         sys.path.insert(0,str(ROOT/'infra/page'))
         import prepare_feedback
         with patch.object(prepare_feedback,'verify_schema') as schema,patch.object(prepare_feedback,'execute',return_value={'records':[[{'stringValue':'true'}]]}) as execute:
             skills.upgrade('synthetic-rds','cluster','migrator')
-        schema.assert_called_once_with('synthetic-rds','cluster','migrator',minimum=58)
+        schema.assert_called_once_with('synthetic-rds','cluster','migrator',minimum=59)
         self.assertEqual([('synthetic-rds','cluster','migrator','GRANT EXECUTE ON FUNCTION '+skills.READER_FUNCTION+' TO job_agent_page_reader'),
                           ('synthetic-rds','cluster','migrator','GRANT EXECUTE ON FUNCTION '+skills.WRITER_FUNCTION+' TO job_agent_feedback_writer')],
                          [c.args for c in execute.call_args_list[:2]])
@@ -51,6 +52,7 @@ class SkillsPermissionContractTest(unittest.TestCase):
         migration = (ROOT/'src/main/resources/db/migration/V55__skills_execution_boundaries.sql').read_text()
         migration += next((ROOT/'src/main/resources/db/migration').glob('V57__*.sql')).read_text()
         migration += next((ROOT/'src/main/resources/db/migration').glob('V58__*.sql')).read_text()
+        migration += next((ROOT/'src/main/resources/db/migration').glob('V59__*.sql')).read_text()
         for signature, caller in skills.EXECUTION_CONTRACT:
             with self.subTest(signature=signature):
                 self.assertIn("'" + signature + "'", migration)

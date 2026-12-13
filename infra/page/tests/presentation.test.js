@@ -10,7 +10,9 @@ class Element {
   replaceChildren(...children) { this.children = children; }
   set textContent(value) { this._text = value; this.children = []; }
   get textContent() { return this._text + this.children.map(c => c.textContent ?? c).join(" "); }
-  setAttribute() {}
+  setAttribute(name,value) { this[name]=String(value); }
+  removeAttribute(name) { delete this[name]; }
+  focus() { this.focused=true; }
   get selectedOptions() { return [{textContent:this.value}]; }
   addEventListener(name, callback) { this.listeners[name] = callback; }
 }
@@ -28,7 +30,7 @@ function app(storage = new SessionStore(), owner = "synthetic-owner") {
     if (!elements.has(key)) elements.set(key, new Element());
     return elements.get(key);
   }, querySelectorAll: () => [], createElement: tag => new Element(tag)};
-  const context = vm.createContext({document, URL, URLSearchParams, TextEncoder, crypto:require("node:crypto").webcrypto, sessionStorage: storage,
+  const context = vm.createContext({document, URL, URLSearchParams, TextEncoder, Blob, crypto:require("node:crypto").webcrypto, sessionStorage: storage,
     atob: value => Buffer.from(value,"base64").toString("binary"),
     location: {href: "https://example.test/", hash: ""}, window: {addEventListener() {}},
     fetch: async () => ({ok: true, json: async () => ({feedbackEnabled: true})}),
@@ -483,7 +485,7 @@ test("paired provider publication fields explain compatibility, contradiction an
 
 
 function pageResponse(items=[],total=items.length,nextOffset=null) {
-  return {ok:true,json:async()=>({items,total,nextOffset,enrichment:{}})};
+  return {ok:true,json:async()=>({items,total,nextOffset,enrichment:{},skills:"NORMAL",skillsCounts:{normal:total,excluded:0}})};
 }
 function useReads(context,read) {
   context.readRequest=read;vm.runInContext("readRecovery.read = readRequest",context);
@@ -911,7 +913,7 @@ const skillReply=(body,status=200)=>({ok:status>=200&&status<300,status,json:asy
 function skillsApp(storage, data=skillData()) {
   const context=app(storage);context.location.hash="#skills";
   context.skillRead=async url=>skillReply(new URL(url,"https://example.test").searchParams.get("action")==="assessment"?data:{items:[{...data.skill,assessment:data.assessment,v2:data.v2,demand:0,frequencyComplete:false}],nextOffset:null,inventoryRevision:inventoryZero,dictionaryVersion:"dictionary-b-v1"});
-  vm.runInContext('readRecovery.read=skillRead',context);return context;
+  vm.runInContext('readRecovery.read=(...args)=>skillRead(...args)',context);return context;
 }
 const openSkills=context=>vm.runInContext('openSkillEditor("'+skillIdentity+'")',context);
 
@@ -919,7 +921,7 @@ test("skills inventory renders alphabetical rows and distinguishes partial frequ
   const context=skillsApp();context.skillRead=async()=>skillReply({items:[
     {skillId:skillIdentity,name:"Java",kind:"TECHNOLOGY",classification:"HARD",frequencyObserved:4,frequencyComplete:true,demand:4,active:true,assessment:skillPayload()},
     {skillId:skillIdentity,name:"Teamwork",kind:"COMPETENCY",classification:"SOFT",frequencyObserved:0,frequencyComplete:false,demand:0,assessment:null}],nextOffset:null});
-  vm.runInContext('readRecovery.read=skillRead',context);await vm.runInContext('loadSkills()',context);
+  vm.runInContext('readRecovery.read=(...args)=>skillRead(...args)',context);await vm.runInContext('loadSkills()',context);
   const text=context.document.querySelector("#skills-results").textContent;
   assert.ok(text.indexOf("Java")<text.indexOf("Teamwork"));assert.match(text,/Hard.*4/);assert.match(text,/Soft.*Unknown/);
   assert.equal(walkSkills(context.document.querySelector("#skills-results")).filter(n=>n.tag==="button").length,2);
@@ -1061,4 +1063,257 @@ test("v2 writes preserve unrelated panels while override invalidation stays sour
   assert.match(first.textContent,/100/);assert.match(second.textContent,/100/);
   vm.runInContext('invalidateDisplayedComparisons({action:"skills_v2_override",payload:{vacancyId:1,sourceId:11}})',context);
   assert.match(first.textContent,/pending/);assert.match(second.textContent,/100/);
+});
+
+test("confirmed save closes only its editor, focuses Edit, updates row and survives return",async()=>{
+  const context=skillsApp();await vm.runInContext('loadSkills()',context);await openSkills(context);
+  skillControl(context,"My assessment").value="0";
+  context.skillRead=async()=>skillReply(skillData({v2:{scale:"v2.0",level:0,fact:null,source:"self"}}));
+  context.fetch=async(_url,options)=>skillReply({saved:true,request:JSON.parse(options.body),revision:skillIdentity});
+  await skillAction(context,"Save").listeners.click();
+  assert.equal(context.document.querySelector("#skills-editor").hidden,true);
+  assert.equal(vm.runInContext('skillEditorRow',context),null);
+  assert.equal(vm.runInContext('skillEntries[0].editButton.focused',context),true);
+  assert.match(context.document.querySelector("#skills-results").textContent,/0 — None/);
+  assert.match(context.document.querySelector("#skills-confirmation").textContent,/Saved: Java/);
+  context.location.hash="#source-report";vm.runInContext('closeSkillEditor({focus:false})',context);
+  context.location.hash="#skills";
+  assert.equal(context.document.querySelector("#skills-editor").hidden,true);
+});
+
+test("Cancel retains uncertain UUID/payload, clears busy after response, and stale success cannot close a new editor",async()=>{
+  const context=skillsApp();await vm.runInContext('loadSkills()',context);await openSkills(context);
+  let finish;context.fetch=(_url,options)=>new Promise(resolve=>{finish=()=>resolve(skillReply({saved:true,request:JSON.parse(options.body),revision:skillIdentity}));});
+  const pending=skillAction(context,"Save").listeners.click();
+  const original=vm.runInContext('skillCanonical(readSkillPending())',context);
+  assert.equal(context.document.querySelector("#skills-view")["aria-busy"],"true");
+  await skillAction(context,"Cancel").listeners.click();
+  assert.equal(context.document.querySelector("#skills-editor").hidden,true);
+  assert.equal(vm.runInContext('skillCanonical(readSkillPending())',context),original);
+  await openSkills(context);const generation=vm.runInContext('skillsEditorGeneration',context);
+  finish();await pending;
+  assert.equal(vm.runInContext('skillsEditorGeneration',context),generation);
+  assert.equal(context.document.querySelector("#skills-editor").hidden,false);
+  assert.equal(context.document.querySelector("#skills-view")["aria-busy"],"false");
+});
+
+const exportItem=(n,extra={})=>({skillId:`00000000-0000-4000-8000-${String(n).padStart(12,"0")}`,name:`Skill ${String(n).padStart(2,"0")}`,kind:"TECHNOLOGY",classification:"HARD",active:true,assessment:null,v2:null,...extra});
+function exportApp(rows, mutate=page=>page) {
+  const context=skillsApp(), reads=[],copies=[];
+  // Blob URL transport and clipboard are explicit browser API fakes, not browser acceptance.
+  class ExportURL extends URL {static createObjectURL(){return "blob:synthetic-complete-export";}static revokeObjectURL(){}}
+  context.URL=ExportURL;context.ClipboardItem=class{constructor(data){this.data=data;}};
+  context.navigator={clipboard:{write:async data=>copies.push(data[0].data)}};
+  context.skillRead=async url=>{
+    const query=new URL(url,"https://example.test").searchParams,offset=Number(query.get("offset")),limit=Number(query.get("limit"));reads.push(offset);
+    const page={scope:"alex-de",action:"inventory",offset,items:rows.slice(offset,offset+limit),nextOffset:offset+limit<rows.length?offset+limit:null,inventoryRevision:inventoryZero,v2Revision:inventoryZero,v2Active:false,dictionaryVersion:"dictionary-b-v1"};
+    return skillReply(mutate(page,reads.length,query));
+  };
+  return {context,reads,copies};
+}
+
+test("assessment export traverses all rows, fences final revision, preserves zero/legacy and excludes Frequency",async()=>{
+  const rows=Array.from({length:32},(_,i)=>exportItem(i+1));
+  rows[0].v2={scale:"v2.0",level:0,fact:null};rows[1].assessment={...skillPayload(),level:"GOOD"};rows[31].active=false;
+  const {context,reads,copies}=exportApp(rows);
+  await vm.runInContext('copySkillsAssessments()',context);
+  assert.deepEqual(reads,[0,20,0]);assert.equal(copies.length,1);
+  const tsv=await copies[0]["text/plain"].text(),html=await copies[0]["text/html"].text();
+  assert.equal(tsv.trim().split("\r\n").length,33);
+  assert.match(tsv,/0 — None/);assert.match(tsv,/No v2 assessment confirmed.*Legacy proficiency — GOOD/);
+  assert.match(tsv,/Skill 32/);assert.doesNotMatch(tsv,/Frequency|frequencyObserved/);
+  assert.match(html,/Vacancy frequency is not included/);
+  assert.match(context.document.querySelector("#skills-export-state").textContent,/Copied all 32/);
+  assert.equal(context.document.querySelector("#skills-export-download").hidden,false);
+});
+
+test("export escapes HTML and formula cells, preserves specialist facts and offers download when clipboard fails",async()=>{
+  const rows=[exportItem(1,{name:'=HYPERLINK("bad") <img src=x onerror=bad>',v2:{scale:"v2.0",level:0,fact:null}}),
+    exportItem(2,{kind:"LANGUAGE",v2:{scale:"v2.0",level:null,fact:"C1"}}),
+    exportItem(3,{kind:"CERTIFICATION",v2:{scale:"v2.0",level:null,fact:{held:false}}})];
+  const {context,copies}=exportApp(rows);await vm.runInContext('copySkillsAssessments()',context);
+  const html=await copies[0]["text/html"].text();assert.doesNotMatch(html,/<img|<script/);assert.match(html,/&#39;=HYPERLINK/);assert.match(html,/CEFR: C1/);assert.match(html,/Not held/);
+  context.navigator.clipboard.write=async()=>{throw Error("Denied");};
+  await vm.runInContext('copySkillsAssessments()',context);
+  assert.match(context.document.querySelector("#skills-export-state").textContent,/Clipboard was unavailable/);
+  assert.equal(context.document.querySelector("#skills-export-download").hidden,false);
+});
+
+test("export rejects incomplete, duplicated and mixed-version pagination without publishing partial files",async()=>{
+  const rows=Array.from({length:32},(_,i)=>exportItem(i+1));
+  for(const mutate of [
+    (page,n)=>n===2?{...page,v2Revision:skillIdentity}:page,
+    (page,n)=>n===3?{...page,inventoryRevision:skillIdentity}:page,
+    (page,n)=>n===2?{...page,items:[rows[0],...page.items.slice(1)]}:page,
+    page=>({...page,nextOffset:0}),
+    page=>({...page,nextOffset:undefined}),
+    page=>({...page,v2Revision:undefined}),
+    page=>({...page,scope:"ALL"})]) {
+    const {context,copies}=exportApp(rows,mutate);await vm.runInContext('copySkillsAssessments()',context);
+    assert.equal(copies.length,0);assert.equal(context.document.querySelector("#skills-export-download").hidden,true);
+    assert.match(context.document.querySelector("#skills-export-state").textContent,/Nothing was exported/);
+  }
+  const {context,copies}=exportApp(Array.from({length:1021},(_,i)=>exportItem(i+1)));
+  await vm.runInContext('copySkillsAssessments()',context);assert.equal(copies.length,0);
+  assert.match(context.document.querySelector("#skills-export-state").textContent,/pagination range/);
+});
+
+test("export read failure and scope change preserve retained requests and never publish completion",async()=>{
+  const {context,copies}=exportApp([exportItem(1)]);
+  context.retained={action:"skills_inventory",requestId:skillIdentity,profile:"alex-de",expectedRevision:inventoryZero,skillId:skillIdentity,payload:skillPayload()};
+  vm.runInContext("sealSkillRequest(feedbackOwner,retained)",context);
+  const sealed=vm.runInContext('skillCanonical(readSkillPending())',context);
+  context.skillRead=async()=>skillReply({},500);await vm.runInContext('copySkillsAssessments()',context);
+  assert.equal(vm.runInContext('skillCanonical(readSkillPending())',context),sealed);assert.equal(copies.length,0);
+  let resolve;context.skillRead=()=>new Promise(r=>{resolve=r;});
+  const pending=vm.runInContext('copySkillsAssessments()',context);
+  vm.runInContext('clearSkillExport();skillsScope="ALL"',context);resolve(skillReply({}));await pending;
+  assert.equal(copies.length,0);assert.equal(context.document.querySelector("#skills-export-state").textContent,"");
+});
+
+test("corrupt retained storage cannot leave a finished operation looking busy",()=>{
+  const context=skillsApp();context.sessionStorage.setItem("job-agent-skills-pending-v1:"+encodeURIComponent(context.sessionOwner),"not JSON");
+  vm.runInContext('skillsWriteBusy=true;renderSkillsBusy();skillsWriteBusy=false;renderSkillPending()',context);
+  assert.equal(context.document.querySelector("#skills-view")["aria-busy"],"false");
+  assert.match(context.document.querySelector("#skills-pending-state").textContent,/needs attention/);
+});
+
+test("Skills selector sends independent partition and status, resets offset, preserves sort and uses server counts",async()=>{
+  const context=app(),urls=[];
+  useReads(context,async url=>{urls.push(url);const q=new URL(url,'https://example.test').searchParams;
+    return skillReply({items:[decisionItem()],total:2,nextOffset:null,skills:q.get('skills'),skillsCounts:{normal:7,excluded:2}});});
+  context.document.querySelector('#vacancy-skills').value='EXCLUDED';
+  context.document.querySelector('#vacancy-status').value='EXCLUDED';
+  context.document.querySelector('#vacancy-sort').value='OLDEST';
+  vm.runInContext('offset=40',context);await context.document.querySelector('#vacancy-skills').listeners.change();
+  const q=new URL(urls[0],'https://example.test').searchParams;
+  assert.equal(q.get('skills'),'EXCLUDED');assert.equal(q.get('status'),'EXCLUDED');assert.equal(q.get('sort'),'OLDEST');assert.equal(q.get('offset'),'0');
+  assert.match(context.document.querySelector('#skills-list-counts').textContent,/Normal: 7.*Excluded by Skills: 2.*total: 2/);
+  assert.equal(context.document.querySelector('#items').children.length,1); // No client-side partition filtering.
+});
+
+test("late Skills partition responses cannot replace a newer selection or counts",async()=>{
+  const context=app();let finish;
+  useReads(context,async()=>new Promise(resolve=>{finish=resolve;}));
+  const old=vm.runInContext('load()',context);
+  useReads(context,async()=>skillReply({items:[decisionItem({title:'Selected excluded'})],total:1,nextOffset:null,skills:'EXCLUDED',skillsCounts:{normal:8,excluded:1}}));
+  context.document.querySelector('#vacancy-skills').value='EXCLUDED';await context.document.querySelector('#vacancy-skills').listeners.change();
+  finish(pageResponse([decisionItem({title:'Late normal'})],8));await old;
+  assert.match(context.document.querySelector('#items').textContent,/Selected excluded/);
+  assert.doesNotMatch(context.document.querySelector('#items').textContent,/Late normal/);
+  assert.match(context.document.querySelector('#skills-list-counts').textContent,/Normal: 8/);
+});
+
+const exclusionData=(extra={})=>({excluded:true,state:'CURRENT',reason:'MANDATORY_BLOCKER',blockerCount:1,calculationId:'9007199254740991',formulaVersion:'v2.0',sourceId:88001,sourceRevision:'original',...extra});
+const exclusionItem=(extra={})=>decisionItem({skillsExclusion:exclusionData(),detailsAvailable:true,comparison:{state:'PENDING'},...extra});
+const storedDetails=card=>card.children.find(n=>n.tag==='details'&&['Details','Collapse'].includes(n.children[0]?.textContent));
+
+test("protected Details preserves decimal calculation strings and labels UPDATED evidence",async()=>{
+  const context=app(),urls=[];context.item=exclusionItem();
+  useReads(context,async url=>{urls.push(url);const q=new URL(url,'https://example.test').searchParams;
+    if(q.get('view')==='skills')return skillReply({state:'CURRENT',formulaVersion:'v2.0',identity:'9007199254740990',sourceId:88001,sourceRevision:'original',items:[],skillsExclusion:exclusionData({calculationId:'9007199254740990'}),reasonContext:'UPDATED',expectedCalculationId:'9007199254740991'});
+    return skillReply({profile:'alex-de',items:[context.item]});});
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context),details=storedDetails(card);details.open=true;await details.listeners.toggle();
+  assert.match(details.textContent,/current calculation, not the earlier exclusion reason/);
+  assert.equal(urls.length,2);
+  for(const url of urls)assert.equal(new URL(url,'https://example.test').searchParams.get('expectedCalculationId'),'9007199254740991');
+  assert.equal(typeof context.item.skillsExclusion.calculationId,'string');
+});
+
+test("CONTEXT_CHANGED refetches exact card before offering new evidence, with no silent substitution",async()=>{
+  const context=app(),urls=[];context.item=exclusionItem();
+  const replacement=exclusionItem({title:'Current refreshed card',skillsExclusion:exclusionData({sourceId:88002,sourceRevision:'replacement'})});
+  let exact=0;
+  useReads(context,async url=>{urls.push(url);const q=new URL(url,'https://example.test').searchParams;
+    if(q.get('view')==='skills')return skillReply({state:'CONTEXT_CHANGED',reasonContext:'UPDATED',skillsExclusion:replacement.skillsExclusion});
+    return skillReply({profile:'alex-de',items:[++exact===1?context.item:replacement]});});
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context),details=storedDetails(card);details.open=true;await details.listeners.toggle();
+  assert.equal(exact,2);assert.match(card.textContent,/Current refreshed card/);assert.match(card.textContent,/Current card refreshed; open Details/);
+  assert.doesNotMatch(card.textContent,/current calculation, not the earlier/);
+  assert.equal(new URL(urls[2],'https://example.test').searchParams.has('expectedCalculationId'),false);
+});
+
+test("a late Details response is fenced after partition changes",async()=>{
+  const context=app();context.item=exclusionItem();let finish;
+  useReads(context,()=>new Promise(resolve=>{finish=resolve;}));
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context),details=storedDetails(card);details.open=true;const pending=details.listeners.toggle();
+  vm.runInContext('vacancyContext++',context);finish(skillReply({profile:'alex-de',items:[exclusionItem({descriptionExcerpt:'Must not render stale details'})]}));await pending;
+  assert.doesNotMatch(details.textContent,/Must not render stale details/);
+});
+
+test("confirmed write invalidates an existing export but never clears a newer export generation",async()=>{
+  for(const newer of [false,true]) {
+    const {context}=exportApp([exportItem(1)]);await vm.runInContext('copySkillsAssessments()',context);
+    context.retained={action:'skills_inventory',profile:'alex-de',requestId:skillIdentity,skillId:skillIdentity,expectedRevision:inventoryZero,payload:skillPayload()};
+    vm.runInContext('sealSkillRequest(feedbackOwner,retained)',context);let finish;
+    context.fetch=()=>new Promise(resolve=>{finish=()=>resolve(skillReply({saved:true,requestId:skillIdentity,skillId:skillIdentity,payload:skillPayload(),revision:skillIdentity}));});
+    const pending=vm.runInContext('sendSkillRequest(retained)',context);
+    if(newer)vm.runInContext('clearSkillExport();document.querySelector("#skills-export-state").textContent="Newer export";document.querySelector("#skills-export-download").hidden=false',context);
+    finish();await pending;
+    assert.equal(context.document.querySelector('#skills-export-download').hidden,!newer);
+    assert.equal(context.document.querySelector('#skills-export-state').textContent,newer?'Newer export':'');
+  }
+});
+
+test("fact-based exports distinguish applicable numeric levels from confirmed facts and missing assessments",()=>{
+  const context=app();context.rows=[exportItem(1,{kind:'LANGUAGE',v2:{scale:'v2.0',level:null,fact:'C1'}}),
+    exportItem(2,{kind:'CERTIFICATION',v2:{scale:'v2.0',level:null,fact:{held:false}}}),
+    exportItem(3,{kind:'EDUCATION',v2:{scale:'v2.0',level:null,fact:{type:'ACADEMIC',level:'MASTER'}}}),
+    exportItem(4,{kind:'LANGUAGE',v2:{scale:'v2.0',level:null,fact:null}}),exportItem(5)];
+  const cells=vm.runInContext('rows.map(skillExportCells)',context);
+  for(const row of cells.slice(0,3))assert.equal(row[3],'Not applicable — see confirmed fact');
+  for(const row of cells.slice(3))assert.equal(row[3],'Not assessed');
+});
+
+test("Details rejects numeric calculation IDs without coercion and never sends an unsafe expected identity",async()=>{
+  const context=app();context.item=exclusionItem({skillsExclusion:exclusionData({calculationId:123})});let reads=0;
+  useReads(context,async()=>{reads++;return skillReply({});});
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context),details=storedDetails(card);details.open=true;await details.listeners.toggle();
+  assert.equal(reads,0);assert.match(details.textContent,/calculation identity is unavailable/);
+});
+
+test("empty partitions keep server counts and invalid counts never become a fabricated zero",async()=>{
+  const context=app();context.document.querySelector('#vacancy-skills').value='EXCLUDED';
+  useReads(context,async()=>skillReply({items:[],total:0,nextOffset:null,skills:'EXCLUDED',skillsCounts:{normal:9,excluded:0}}));
+  await vm.runInContext('load()',context);assert.match(context.document.querySelector('#skills-list-counts').textContent,/Normal: 9.*Excluded by Skills: 0/);
+  useReads(context,async()=>skillReply({items:[],total:0,nextOffset:null,skills:'EXCLUDED'}));
+  await vm.runInContext('load()',context);assert.equal(context.document.querySelector('#skills-list-counts').textContent,'');
+  assert.match(context.document.querySelector('#state').textContent,/counts are unavailable/);
+});
+
+test("paged comparison keeps the original expected calculation and rejects mixing updated evidence",async()=>{
+  const context=app(),urls=[];context.item=exclusionItem({expectedCalculationId:'123'});
+  context.comparison={state:'CURRENT',formulaVersion:'v2.0',identity:'124',sourceId:88001,sourceRevision:'original',items:[],nextOffset:1};
+  context.panel=vm.runInContext('comparisonPanel(comparison,true,item,"alex-de")',context);context.panel.isConnected=true;
+  useReads(context,async url=>{urls.push(url);return skillReply({state:'CURRENT',identity:'125',reasonContext:'UPDATED',items:[{unresolved:{text:'New evidence must not mix with old page'}}]});});
+  const more=walkSkills(context.panel).find(n=>n.tag==='button'&&n.textContent==='More comparison evidence');more.remove=()=>{};
+  await more.listeners.click();
+  const q=new URL(urls[0],'https://example.test').searchParams;
+  assert.equal(q.get('expectedCalculationId'),'123');assert.equal(q.get('sourceId'),'88001');assert.equal(q.get('offset'),'1');
+  assert.match(context.panel.textContent,/Skills calculation updated/);assert.doesNotMatch(context.panel.textContent,/New evidence/);
+});
+
+test("Details refresh read failure remains visible and reopening retries",async()=>{
+  const context=app();context.item=exclusionItem({comparison:{state:'CURRENT',formulaVersion:'v2.0',identity:'123',sourceId:88001,sourceRevision:'original',items:[],nextOffset:1}});
+  let exactReads=0;
+  useReads(context,async url=>{
+    const query=new URL(url,'https://example.test').searchParams;
+    if(query.get('view')==='skills')return skillReply(query.get('offset')==='1'
+      ?{state:'CONTEXT_CHANGED',reasonContext:'UPDATED'}:context.item.comparison);
+    exactReads++;
+    return exactReads===2?skillReply({},500):skillReply({profile:'alex-de',items:[{...context.item,descriptionExcerpt:exactReads===3?'Retry succeeded with current evidence':undefined}]});
+  });
+  const card=vm.runInContext('renderVacancy(item,"alex-de")',context),details=storedDetails(card);
+  details.open=true;await details.listeners.toggle();
+  const panel=walkSkills(details).find(n=>n.className==='skills-comparison');panel.isConnected=true;
+  const more=walkSkills(panel).find(n=>n.tag==='button'&&n.textContent==='More comparison evidence');more.remove=()=>{};
+  await more.listeners.click();
+  assert.equal(exactReads,2);
+  assert.equal(details.open,true);
+  assert.match(details.textContent,/Stored details could not be loaded/);
+  assert.doesNotMatch(details.textContent,/Reading the current vacancy before showing evidence/);
+  details.open=false;await details.listeners.toggle();
+  details.open=true;await details.listeners.toggle();
+  assert.equal(exactReads,3);
+  assert.match(details.textContent,/Retry succeeded with current evidence/);
 });

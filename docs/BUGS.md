@@ -271,3 +271,50 @@ history (including any independently applied V56), deployment and live acceptanc
 remain separate gates. The original owner save incident's cause remains unproven.
 Digest stays disabled. Existing B/C, real gold, recall, R4 and BUG-001/003 gates are
 unchanged.
+
+## Skills assessment export — explicit scope and deferred Frequency (2026-12-13)
+
+Owner-approved frontend scope: **Copy Skills assessments** exports every inventory
+row with assessment fields; **Vacancy frequency is not included.** Complete means
+all inventory assessment rows, not every column on screen. Frequency export is a
+separate deferred enhancement requiring a backend snapshot/revision contract for
+the Interested-vacancy sample, profile union and evidence completeness. Assessment
+revision heads alone cannot prove frequency consistency. Larger inventories beyond
+the existing offset range also need a separately agreed continuation contract; the
+frontend must refuse partial export. No Python/SQL change in this increment.
+
+Uncommitted editor lifecycle/export implementation and focused browser/Node
+verification are recorded in `docs/SKILL_MATCH_HANDOFF.md`. This is not deployment,
+native Word/Excel acceptance or proof that the owner's original retained Save has
+succeeded. BUG-009 and other live acceptance requirements retain their own gates.
+
+
+## Skills exclusion review follow-up X6 — Ranking freshness alignment
+
+Owner disposition, 2026-12-13: record as an explicit follow-up for this increment;
+no ranking formula/default change is included in the exclusion patch. The ranking
+helper can use a retained result when the stricter requirement-context or
+valid-since checks used by exclusion/Details no longer qualify that result. A
+vacancy may reappear in NORMAL with a stale ranking position. Visible freshness
+and exclusion state remain authoritative; ranking does not establish a current
+mandatory BLOCKER. Align the freshness predicates in a separately scoped matching
+correction and verify ordering/reappearance across all supported sorts. See
+[the exclusion contract](SKILLS_EXCLUSION_CONTRACT.md). Not fixed by this task.
+
+
+## Skills exclusion review R2 — Unicode Details can lose graceful truncation
+
+Owner disposition, 2026-12-13: LOW–MEDIUM, non-blocking; accepted as a known
+limitation for this release. **DEFERRED, NOT RESOLVED.** No R2 implementation or
+additional R2 tests are included in the final R1 correction.
+
+The SQL Details bound counts 24,000 UTF-8 octets, while response serialization
+uses ensure_ascii. Cyrillic can expand from 2 to 6 bytes per character and emoji
+from 4 to 12. A 20-item fixture containing `😀Пример` repeated 60 times is about
+19.2 KB at the SQL boundary and 57.6 KB serialized. Together with the surrounding
+card it can produce 413 VACANCY_CARD_TOO_LARGE. Previously the attachment path
+trimmed comparison items to a serialized 22 KB with pageTruncated/nextOffset.
+The 64,000-byte response bound still holds. Likelihood is low for mostly ASCII
+DE/AT text. A future scoped fix may restore serialized-size item trimming before
+the final exact-card size loop, or make the SQL bound escape-aware. Current
+release acceptance does not mean graceful truncation has been restored.

@@ -556,3 +556,335 @@ in CI_PARALLELIZATION_HANDOFF.md. No startup instrumentation, tuning or sharding
 is included in this fix. Existing B/C, real-gold/R4/BUG and activation gates remain
 unchanged, and digest stays disabled. Request affected independent review of the
 one-line environment wiring and the connected configuration/handler regression.
+
+## Skills editor lifecycle and assessment export — 2026-12-13
+
+Uncommitted frontend increment on `codex/skills-ui-export`, from verified merged
+`origin/main` `680d7b28884f63de64371c7bb0f48f21acb5a666` (PR #123 included).
+Local main was left unchanged. One approved fetch obtained that base. No owner
+files, isolated drafts or other worktrees were copied, reset or removed.
+
+### Behavior and evidence boundary
+
+- A complete validated Save/replay receipt updates the row, closes only the
+  initiating editor generation, focuses its Edit button and reports a short
+  confirmation outside the editor. A subsequent best-effort assessment read can
+  refresh the row; failure is reported separately from the confirmed write.
+- Cancel clears the editor host and row state. Leaving Skills closes the editor;
+  returning preserves the selected inventory page without restoring a completed
+  editor. Closing never deletes or retries a retained request. A late response
+  cannot close a newer editor. Failed/unconfirmed writes retain entered values
+  through their sealed payload and keep the existing exact recovery path.
+- Busy state follows actual reads/writes/export, not disabled buttons. Even an
+  unreadable retained record cannot leave a finished operation looking busy.
+- Source inspection established that the previous success path deliberately
+  left the editor open, navigation retained its state, and all disabled buttons
+  used a wait cursor. The reported original manual-Cancel failure was not
+  independently reproduced or assigned an invented cause. Current Cancel and
+  navigation behavior passed in Chrome. This increment does not prove that the
+  owner's historical unconfirmed write succeeded; PR #123's missing writer flag
+  and its separate post-release owner acceptance remain distinct evidence.
+
+### Complete export contract
+
+The action is **Copy Skills assessments**. Its visible notice is **Vacancy
+frequency is not included.** The owner explicitly approved assessment-only export.
+“Complete” means every inventory row with these seven columns, not every screen
+column: Skill / Task, Kind, Classification, Confirmed level, Confirmed fact,
+Confirmation status, Legacy value. Retained inactive identities are included by
+using inventory, even when the visible screen is demand or a later page. Explicit
+zero, no v2 confirmation, confirmed Not assessed, specialist facts and original
+legacy scales remain distinct. Unconfirmed local requests are not exported as
+confirmed values and are never modified/replayed by export.
+
+HTML and TSV/plain-text clipboard representations are built only after traversal
+and revision checks succeed; a complete downloadable UTF-8 TSV is also offered.
+Clipboard denial reports “Prepared”, not “Copied”. HTML is escaped and potential
+spreadsheet formulas are prefixed safely in both representations. Embedded TSV
+quotes/newlines are escaped. No executable links or markup are generated from data.
+
+Each bounded inventory page must match scope/action/offset, schema, dictionary
+version, legacy inventory revision, v2 revision and activation state. The client
+follows actual nextOffset, rejects missing/backward/skipped offsets, duplicate
+identities, read failures and mixed revisions, and makes a final first-page
+revision/identity check. No partial file is offered after failure. Session, owner,
+scope and export-generation fences prevent stale publication. API revisions are
+optimistic consistency evidence; this is not a long-lived database snapshot.
+
+Existing API limits remain explicit: page size at most 20, offsets through 1000
+(at most 51 data pages, plus one final read), and an 8 MiB local output safety
+limit. If the inventory cannot be fully traversed within that API contract, the
+client refuses export rather than silently truncating. Larger inventories need a
+separately agreed backend continuation contract. **Frequency export is deferred**:
+it needs a backend snapshot/revision contract covering the Interested sample,
+source/evidence completeness and profile union, rather than only assessment heads.
+No Python, SQL, IAM, Terraform, Telegram, migration, API or vacancy-selector change
+was made for this increment. Java artifacts can be reused; release is through the
+existing reviewed pipeline, with the changed website archive and no expected
+migration or new API resource. No release was executed.
+
+### Focused checks and execution history
+
+Evidence directory: `/private/tmp/job-agent-skills-ui-export`.
+
+- Real SDK/JWT and SQL harness imports: passed in the existing isolated Python
+  environment. No SDK/JWT stub or dependency installation.
+- Initial two-file Node run: 77/77. New tests initially exposed fixture mistakes
+  (the fake retained an old read function; a test tried to open a non-present
+  export skill). Failures are retained in `node-second.log` and `node-third.log`;
+  fixture routing/setup were corrected without weakening assertions.
+- Final production-source Node run: **99/99**, zero failures/skips, 0.496 s
+  (`node --test infra/page/tests/*.test.js`, `node-final-2.log`). Covers editor
+  generations/focus, row updates, exact retained recovery, zero/legacy/specialist
+  export values, inactive rows, HTML/formula safety, clipboard fallback, read and
+  revision failures, duplicate/loop/missing pagination, API limit and session/scope
+  changes. DOM/clipboard fakes are explicitly unit-test transports, not browser
+  acceptance.
+- Real Chrome + isolated PostgreSQL: final **PASS**, `browser-5.log`. The unchanged
+  Python bridge invokes production handler/SQL under runtime reader/writer roles
+  with 32 synthetic dictionary entries. Existing `postgres:17.11-alpine` image ID
+  `sha256:25a89970a83255ae96484d709005bb35aa71f7455f941bc1634514f31c5d5c62`;
+  harness `JOB_AGENT_TEST_NO_PULL=1` enforces `--pull=never`; no downloads.
+  Browser: inline adjacency, visible controls, A–Z 20+12 pages, failure/Cancel,
+  retained UUID/payload, lost confirmation/reload/exact retry, focus after replay,
+  navigation/return, stale response preserving a newer editor, History,
+  explicit-zero persistence after reload and 375px layout all passed.
+  It copied all 32 rows as actual HTML + TSV, verified 224 HTML data cells and
+  downloaded byte-identical complete TSV after simulated clipboard denial.
+  A rejected second-page read offered no partial download. Error/late-response
+  injection is confined to the browser fixture; normal persistence uses real SQL.
+- Browser runs 1/2 failed on fixture assumptions: Review this save is not offered
+  when the retained row is already visible (Edit is), and returning to Skills
+  preserves page 2. Run 3 truthfully fell back to download when the headless tab
+  lacked focus; bringing the tab to front allowed actual clipboard verification.
+  Run 4 passed; run 5 added actual fallback-file verification. Application source
+  is byte-identical across successful runs 4/5. One syntax check used the wrong
+  cwd and was immediately repeated successfully from the repository. A diagnostic
+  localhost probe was denied by sandbox networking and yielded no browser result;
+  the authorized runner's own diagnostics established the outcome instead.
+- Commands/source manifests, final preservation and whitespace receipts are in
+  `COMMANDS.txt`, `browser-5-source.json` and `final-receipt.json`. Tracked/untracked
+  whitespace and JS syntax checks passed. No unrelated Java/Python/Telegram suites,
+  builds or scans were repeated. No production, AWS, provider, Telegram or owner
+  assessment calls, commits, pushes, PRs or deployment. Digest remains disabled.
+
+Screenshots: `browser-5/skills-table.png`, `browser-5/skills-editor.png`,
+`browser-5/skills-export.png`. Browser output: `browser-5/skills-assessments.html`,
+`browser-5/skills-assessments.tsv`, `browser-5/downloads/skills-assessments.tsv`.
+Native Word/Excel paste/import has **not** been checked. Browser clipboard MIME,
+safe content and actual download were checked; do not describe them as native-app
+acceptance. Remote CI/Sonar, affected independent review and deployment/owner live
+acceptance remain outstanding. Other Phase 10.3/release/activation gates and the
+recorded startup-test instrumentation follow-up are unchanged.
+
+## Frontend follow-up — Skills exclusion selector and U2/U4 (2026-12-13)
+
+Same branch/base and prior editor/export work preserved. The owner approved the
+Backend/Architect selector contract and explicitly authorized coordination. No
+Python, SQL, Telegram, migration, IAM or Terraform source was edited in this
+frontend worktree. Backend changes remain owned by
+`codex/skills-vacancy-exclusion`; see its `docs/SKILLS_EXCLUSION_CONTRACT.md`.
+The earlier assessment-only export scope and Frequency/cursor deferrals remain.
+
+| Item | Implementation / focused evidence |
+| --- | --- |
+| Selector | Visible **Normal / Excluded by Skills**, initial NORMAL; sends `skills=NORMAL|EXCLUDED`. Added to the existing selection/reload contract; selection/profile/filter changes reset offset. Existing sort choices and `status=EXCLUDED` remain independent. No post-pagination card filtering. |
+| Counts | Render server `skillsCounts.normal`, `.excluded` and selected `total`; validate echoed selection and count/total consistency. Empty partitions keep counts; absent/inconsistent metadata fails visibly rather than fabricating zero. Counts are cleared on replacement reads/session end. |
+| Fencing | Existing list request/owner/session/selection fencing retained. New selection-context generation fences Details across selector/profile/filter changes. It deliberately does not cancel reads of still-visible cards merely because Next started. Detached cards cannot publish late evidence. |
+| Reasons | Cards use `skillsExclusion`; non-current/missing evidence remains truthful. Protected exact/card reads carry the original decimal-string `expectedCalculationId`, including comparison pagination. Numeric IDs are rejected without coercion. |
+| Updated/context | UPDATED is explicitly labelled as current evidence, not the old exclusion reason. Changed sources/revisions or CONTEXT_CHANGED trigger a protected exact-card refetch; the refreshed card offers fresh Details without substituting old evidence. Changed calculation identity during more-evidence pagination clears the old panel and requests reopening instead of mixing pages. |
+| U2 | After a fully validated confirmed write/replay, invalidate the prepared export URL/download/status only if its generation still matches the generation captured when this write started. A late response cannot clear a newer export; uncertain/rejected writes do not claim confirmation. Covers assessment/classification/activation/override receipts without altering them. |
+| U4 | Confirmed language/certificate/education facts use **Not applicable — see confirmed fact** in the numeric-level export column. Truly unassessed and explicit zero remain distinct. |
+
+### Final-source verification and corrections
+
+Evidence root: `/private/tmp/job-agent-skills-ui-export-followup`.
+
+- **Node 109/109 PASS**, zero skips/failures (`node-final.log`): all four existing
+  frontend test files, including real session/read-recovery consumers. Added
+  selector/status/sort/offset/count, late selection, decimal-string rejection,
+  UPDATED/CONTEXT_CHANGED, comparison-page identity, U2 and fact-based U4 tests.
+  Existing list/session fixtures were updated with actual server count fields;
+  no production flag was silently injected or authorization assertion removed.
+- Initial Node failures due to the newly required response metadata were fixed
+  in fixture envelopes. One genuine correction to the first frontend draft was
+  needed: fencing every Details response by list-request number also blocked
+  still-visible cards while Next was pending. A separate selection-context fence
+  restored that existing behavior. `node-red.log` and `node-1.log` retain failures;
+  subsequent clean runs cover the corrected application source.
+- Approved heavy scope: one image inspection, then two sequential real Chrome /
+  isolated PostgreSQL scenarios. Existing postgres:17.11-alpine image
+  `sha256:25a89970a83255ae96484d709005bb35aa71f7455f941bc1634514f31c5d5c62`;
+  `JOB_AGENT_TEST_NO_PULL=1`, no downloads, existing real SDK/PyJWT environment.
+- **32-row inventory/export browser PASS** (`browser-inventory-1.log`), including
+  the previous editor/clipboard/fallback/recovery checks plus confirmed-write
+  invalidation of the prepared export. It used the real combined handler/V59
+  contract; the unchanged Python inventory bridge remains backend-owned code.
+- **Selector browser PASS** (`browser-selector-4.log`): actual page handler and
+  runtime-role PostgreSQL statements, not an unrelated mocked HTTP dataset.
+  NORMAL88002 / EXCLUDED88001, both counts1+1, selected total, preserved OLDEST and
+  independent status, protected current Details, late authenticated read fencing,
+  replacement calculation UPDATED, changed-source exact refetch and final
+  NORMAL2 / EXCLUDED0 empty partition all passed. Backend's isolated-only fixture
+  controls use `X-Scenario-Key: local-skills-only`; no production assessment exists.
+- Earlier selector attempts are preserved: run1 read counts before DOM readiness;
+  run2 held the transport promise and blocked the deliberate single-read queue;
+  run3 tried holding Response.json, but read-recovery materializes text and creates
+  a new Response. The final fixture holds an already completed authenticated read
+  after that real recovery boundary. These are fixture corrections, not changes
+  to session/retry/transport behavior or suppressed failures.
+- Source manifests: `overlay-source.json` through `overlay-source-4.json` identify
+  frontend and byte-identical backend inputs separately. The isolated integration
+  copy is not the tracked frontend repository; backend files were never copied
+  into this worktree. `final-receipt.json` records final identities, whitespace and
+  unrelated-file preservation. `COMMANDS.txt` and per-run logs retain exact checks.
+  No broad Java/Maven/PostgreSQL module, Python/Telegram suite, scan or remote CI
+  rerun was performed for this frontend follow-up.
+
+Screenshots: `browser-selector-4/{excluded-skills-details,updated-skills-reason,
+changed-source-recovery}.png`; the inventory screenshots remain under
+`browser-inventory-1`. Native Word/Excel acceptance remains unperformed.
+
+### Integration / release limits
+
+The browser result establishes the frontend contract against the exact recorded
+backend overlay, not a future V59 revision. Backend reported an ongoing X1–X8
+correction pass (including migration guards/NULL-source and release instructions).
+Those findings are not closed by frontend checks. Check its final receipt and
+repeat only affected integration if runtime contracts change. Independent affected
+review, normal PR/main CI/Sonar and separately authorized coordinated deployment
+remain required. The selector must not ship ahead of a compatible handler/schema;
+missing count projection is a visible read error, not an unfiltered fallback.
+Use Backend/Architect's corrected rollout order rather than inferring it here.
+No deployment, activation, real owner writes, collection, AWS/provider/Telegram
+calls, commit, push or PR. Digest remains disabled. Larger-inventory cursor and
+Frequency export remain separately scoped backend enhancements.
+
+### Owner-resumed pinned integration — 2026-12-13
+
+This supersedes only the preceding pending-backend integration status. The owner
+resumed frontend work and pinned the reviewed backend at
+`/Users/alex/.codex/worktrees/skills-vacancy-exclusion/job-agent`, receipt
+`docs/evidence/skills-exclusion-review/receipt.json`, source identity
+`30270b916d4a31d2393e302d3450f5ddc09ddef6a1f5cd0fe6aadfaf67bed49a`.
+Every one of its 14 source-manifest hashes was verified before and after the
+checks. The backend worktree was read-only; its files were copied byte-identically
+only into the isolated integration tree. No further UI behavior correction was
+needed during resumption: the existing complete frontend diff was preserved.
+
+Authoritative final evidence:
+
+- **109/109 Node PASS** remains applicable: application and Node-test source hashes
+  are unchanged. Full affected frontend files, including session/read-recovery
+  consumers, ran in `node-final.log`; no result from a pre-fix Node run is counted.
+- **Inventory/export real browser PASS**, `browser-inventory-pinned.log`: 32-row
+  production UI / real handler / runtime-role PostgreSQL; Save/replay closes the
+  editor, focus, Cancel, reload/navigation, failed/uncertain recovery, late response,
+  history, explicit zero, multi-page HTML/TSV clipboard and byte-identical download,
+  U2 confirmed-write export invalidation and 375px layout.
+- **Selector real browser PASS**, `browser-selector-pinned.log`: NORMAL/EXCLUDED,
+  server counts/selected totals, unchanged OLDEST/status, late authenticated result,
+  protected current and UPDATED evidence, changed-source exact refetch without old
+  evidence substitution, and empty excluded results. This result uses all 14
+  backend files from the exact owner-approved manifest, not just runtime files.
+- The previously authorized candidate run also completed successfully; its runtime
+  hashes matched this backend but eight test/renderer dependencies were still from
+  the earlier overlay. It remains supplementary evidence only. Both final browser
+  scenarios were repeated after refreshing the complete pinned manifest. Logs
+  `browser-inventory-final.log` / `browser-selector-final.log` are not substituted
+  for the two `*-pinned.log` receipts.
+- Real SDK/PyJWT environment reused; no installs/stubs. Two sequential isolated
+  PostgreSQL containers, existing image and `--pull=never`; no broad SQL, Java,
+  Telegram or benchmark rerun. No backend defects were observed in these scenarios.
+  Backend's accepted-deferred R2 remains separately recorded, not resolved here.
+
+Final frontend source identity (seven source/test files):
+`77c29add48d93e4009beb7865ba0d9b0c001bd4b33969f8559e9c506be4f5055`.
+Manifest/commands, per-run logs, post-run preservation/whitespace and final receipt:
+`/private/tmp/job-agent-skills-ui-export-followup/{pinned-overlay-manifest.json,
+pinned-backend-receipt.json,COMMANDS.txt,final-receipt.json}`.
+Screenshots are under `browser-selector-pinned` and `browser-inventory-pinned`.
+All prior evidence and failed attempts remain preserved.
+
+Frontend changes remain uncommitted on `codex/skills-ui-export`, base
+`680d7b28884f63de64371c7bb0f48f21acb5a666`. Tracked/untracked whitespace and final
+source/preservation guards passed. No backend file edits, commit/push/deploy,
+production assessment, collection, AWS/provider/Telegram calls or digest activation.
+Request narrow independent review of selector/Details fencing and U2/U4 plus the
+preserved editor/export changes. Normal remote CI/Sonar, compatible coordinated
+release and owner live acceptance remain separate gates. Frequency/cursor and
+native Word/Excel acceptance retain their explicit previous limitations.
+
+
+### F1 only — recover from a failed changed-context Details refresh (2026-12-13)
+
+`refreshCurrentCard` now handles its own read failure in the visible card Details
+container and resets `loaded=false`, allowing close/reopen to retry. The error
+includes that retry instruction. Existing owner/session/profile/selection and
+connected-card fencing is checked before starting and before any result/error
+publication; late replies cannot update a replaced card. No other review finding
+or backend file was changed.
+
+One new focused production-JavaScript regression follows actual Details → More
+comparison evidence → CONTEXT_CHANGED → failed exact-card refresh. Red reproduced
+the stuck “Reading the current vacancy…” state. Green verifies a visible read error,
+no perpetual loading text, and a successful new read after close/reopen.
+
+Command: `node --test --test-name-pattern='Details refresh read failure remains
+visible and reopening retries' infra/page/tests/presentation.test.js`.
+Result: **1/1 PASS**, zero skips/failures; syntax and tracked/untracked whitespace
+PASS. Logs/source/preservation receipt: `/private/tmp/job-agent-skills-ui-export-f1`.
+No full Node/browser/SQL suites or benchmarks were repeated, as requested. Prior
+109/109 and browser PASS remain historical evidence for pre-F1 source, not a claim
+of a new consolidated run. Backend remains exactly
+`30270b916d4a31d2393e302d3450f5ddc09ddef6a1f5cd0fe6aadfaf67bed49a`.
+Updated frontend source identity: `4d91476c5974f3f6afd5049e51485deeb25bef937b08b7d31d4ada4c11d696c4`.
+Only app.js, its presentation test and this handoff changed in this correction;
+all previous uncommitted work remains preserved. No commit/push/deploy. Other
+review findings and release/acceptance limits are unchanged.
+
+## PR #124 CI fixture corrections and local full-run preparation — 2026-12-13
+
+Worktree `skills-ui-exclusion-integration/job-agent`, branch
+`codex/skills-ui-exclusion-integration`, HEAD
+`fcd1d0ba7e171a641dd1f3d340215f892238a640`; initial tree clean. The original
+frontend/backend worktrees and accepted receipts were not changed.
+
+| CI cause | Correction | Focused evidence |
+| --- | --- | --- |
+| Seven Java migration-count assertions still expected57 | Exact expectations now58 after V59 (the version sequence has no V56). Data, idempotency/repeat and retained-upgrade assertions remain. | Six targeted Surefire methods + BatchStartupIT.emptyDatabaseAndRepeatStart: **7 tests, 0 failures/errors/skips**, offline verify BUILD SUCCESS, 23.629s. |
+| Shared comparison test referenced removed COMPARISONS_SQL | Execute handler.filtered_vacancy_sql with actor and real statement parameters under job_agent_page_reader; assert both returned vacancies, compact CURRENT projection, protected detail parity, source mismatch and denied low-level function access. Fixture installs canonical reader.GRANTS/feedback.READ_COLUMNS because roles are created after migrations. No manual broadened production grant or retired code restored. | Final single-case projection run **1/1 PASS**, 3.605s. |
+| Digest change expected STALE | Expected NO_EVIDENCE: current source revision no longer has matching captured evidence. Earlier stale-policy/strength, account-isolation and grant-revocation checks remain unchanged. | Freshness/isolation case passed in the initial two-case run; its final body is unchanged since that pass. |
+
+Execution/failure history is retained in `/private/tmp/job-agent-pr124-ci`:
+`focused-sql.log` has one PASS (freshness) and one ERROR (projection fixture's
+parameter regex matched SQL POSIX `[:alpha:]`). `focused-sql-repeat.log` records
+its corrected binder then missing reader view grants. Installing the exact
+existing operator contracts resolved that fixture-only problem.
+`focused-sql-final.log` is the clean projection PASS; `focused-maven.log` is the
+seven-method Maven PASS. This is affected per-case verification, not one invented
+clean combined two-case run. No production-runtime defect was identified in these
+paths. No Maven/SQL broad suite or benchmark was run for this correction.
+
+New runner: `infra/tests/local_full.py`; instructions/CI parity and configurable
+existing cache paths: `docs/LOCAL_FULL_VERIFICATION.md`. The tests directory is
+already non-runtime in the real release classifier, so the tool does not add
+runtime components/candidate builds to this correction. No classifier, workflow,
+IAM, database migration or product code was changed.
+
+Three cheap runner control-flow tests passed after final edits: group failure
+continues independent work; missing prerequisites/budget produce BLOCKED/SKIPPED
+without execution; zero-exit empty/skipped suites are not misreported successful.
+Main/generated guard AST and wrapper shell syntax passed. `--prepare-only`
+verified real SDK/JWT pins, Java21, Node24.10.0, Chrome, Terraform1.17.1 and existing
+provider/Linux session archive inputs. Read-only image inspection found all needed
+local image tags. Bootstrap source/version attestation remains part of its future
+run; presence alone is not claimed equivalent to the CI image build.
+
+**FULL RUN NOT EXECUTED.** The Architect must authorize it separately after review.
+The runner logs all groups, real exit codes/counts, before/after source identity,
+independent failures and a final PASS/FAIL/BLOCKED/SKIPPED table. Missing prerequisites,
+unexpected skips, drift, timeout, cleanup failure or incomplete execution give a
+nonzero overall exit. Credentials are excluded; no pulls/installs or release
+publication occur. See the instructions for separate GitHub/Sonar/artifact gates.
+Current focused results do not establish remote PR CI or Sonar success.

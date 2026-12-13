@@ -864,12 +864,24 @@ FROM source_items CROSS JOIN(VALUES('alex-de'),('alex-at')) profiles(p) WHERE id
 """.replace('__COMPARISON__',"'"+json.dumps(value).replace("'","''")+"'")
 
     def test_skills_comparison_shared_projection_and_runtime_access(self):
-        query=page.COMPARISONS_SQL
-        bindings=dict(issuer='https://cognito-idp.us-east-1.amazonaws.com/synthetic',subject='c1-owner',profile='alex-de',action='card_summary',items=json.dumps([dict(vacancy=88001,source=88001)]),legacy_owner='')
-        for key in sorted(bindings,key=len,reverse=True):query=query.replace(':'+key,"'"+bindings[key].replace("'","''")+"'")
-        batch=self.sql(self.comparison_fixture()+"SET LOCAL ROLE job_agent_page_reader;"+query+";ROLLBACK;")
-        self.assertEqual('CURRENT',json.loads(batch[0])['88001']['state'])
-        self.assertNotIn('items',json.loads(batch[0])['88001'])
+        # Execute the handler's current one-statement list/Skills projection, not
+        # the retired comparison attachment query or a copied SQL approximation.
+        query, parameters=page.filtered_vacancy_sql(page.browse_filters({}), 'CURRENT',
+            ('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner'))
+        bindings={p['name']:next(iter(p['value'].values())) for p in parameters}
+        bindings.update(profile='alex-de',source='ALL',status='ALL',owner='c1-owner',legacy_owner='',
+                        limit=20,offset=0,skills='NORMAL',skills_exact='false',expected_calculation='')
+        query=re.sub(r'(?<!:):([a-z_]+)',lambda m:m[0] if m[1] not in bindings else str(bindings[m[1]]) if type(bindings[m[1]]) is int
+                     else "'"+str(bindings[m[1]]).replace("'","''")+"'",query)
+        # This fixture creates runtime roles after migrations; install the same
+        # column/function contracts as the actual reader/feedback operators.
+        grants=';'.join(reader.GRANTS)+';GRANT SELECT ('+','.join(feedback.READ_COLUMNS)+') ON public.review_feedback TO job_agent_page_reader;'
+        batch=self.sql(self.comparison_fixture()+grants+"SET LOCAL ROLE job_agent_page_reader;"
+            +"SELECT jsonb_build_object('vacancy',q.vacancy_id,'comparison',q.comparison::jsonb) FROM ("+query+") q;ROLLBACK;")
+        projected={row['vacancy']:row['comparison'] for row in map(json.loads,batch)}
+        self.assertEqual({88001,88002},set(projected))
+        self.assertEqual('CURRENT',projected[88001]['state'])
+        self.assertNotIn('items',projected[88001])
         rows=self.sql(self.comparison_fixture()+"""
 SET LOCAL ROLE job_agent_page_reader;
 SELECT public.skills_read('https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner','alex-de','card_summary','{"vacancyId":88001,"sourceId":88001}')::text;
@@ -918,7 +930,9 @@ DO $$BEGIN BEGIN PERFORM public.skills_read('https://cognito-idp.us-east-1.amazo
 EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_ACTOR_DENIED' THEN RAISE;END IF;END;END $$;
 ROLLBACK;
 """)
-        self.assertEqual(['PENDING','PENDING','STALE','STALE'],rows)
+        # Changing the source revision removes matching current capture evidence;
+        # the earlier stale-policy check remains distinct from missing evidence.
+        self.assertEqual(['PENDING','PENDING','STALE','NO_EVIDENCE'],rows)
 
     def test_skills_comparison_dense_detail_and_telegram_screen(self):
         rows=self.sql(self.comparison_fixture()+"""
@@ -4138,6 +4152,8 @@ ROLLBACK;
         correction = next((ROOT / "src/main/resources/db/migration").glob("V58__*.sql")).read_text()
         latest += "DO $acl$" + correction.split("DO $acl$",1)[1].split("END $acl$;",1)[0] + "END $acl$;"
         migration += "DO $acl$" + latest.split("DO $acl$", 1)[1]
+        visibility = next((ROOT / "src/main/resources/db/migration").glob("V59__*.sql")).read_text()
+        migration += "DO $acl$" + visibility.split("DO $acl$",1)[1].split("END $acl$;",1)[0] + "END $acl$;"
         signatures = ",".join("('%s')" % signature for signature, _ in skills.EXECUTION_CONTRACT)
         roles = ("job_agent_app", "job_agent_page_reader", "job_agent_feedback_writer",
                  "job_agent_telegram_worker")
@@ -4226,6 +4242,7 @@ SELECT has_function_privilege('skills_acl_parent','public.skills_acl_unrelated_p
         PriorSchemaFixture.sql((ROOT / "src/main/resources/db/migration/V55__skills_execution_boundaries.sql").read_text())
         PriorSchemaFixture.sql(next((ROOT / "src/main/resources/db/migration").glob("V57__*.sql")).read_text())
         PriorSchemaFixture.sql(next((ROOT / "src/main/resources/db/migration").glob("V58__*.sql")).read_text())
+        PriorSchemaFixture.sql(next((ROOT / "src/main/resources/db/migration").glob("V59__*.sql")).read_text())
         self.check_skills_execution_boundaries(PriorSchemaFixture.sql)
         migration = (ROOT / "src/main/resources/db/migration/V55__skills_execution_boundaries.sql").read_text()
         for mode, expected in (("membership", "V55_INHERITED_EXECUTE"),
