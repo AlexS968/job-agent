@@ -1,6 +1,10 @@
 import json
+import collections
+import copy
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from infra.release.core import *
@@ -49,12 +53,203 @@ class ContractTest(unittest.TestCase):
         self.assertEqual('restore',c.outputs.call_args.args[0]['deploy_action'])
 
     def test_required_ci_not_removed_or_silently_skipped(self):
-        ci=workflow('ci.yml')
-        self.assertEqual(CHECKS,{j['name'] for j in ci['jobs'].values()})
-        steps=ci['jobs']['build']['steps'];text='\n'.join(s.get('run','') for s in steps)
-        for command in ('./mvnw -B clean verify','discover -s infra/page','test-session.sh','test-local.sh','infra.release.ci'):
-            self.assertIn(command,text)
-        self.assertIn('infra/page/session/package.py','\n'.join(s.get('run','') for s in ci['jobs']['terraform']['steps']))
+        ci = workflow('ci.yml')
+        jobs = ci['jobs']
+        self.assertEqual({'Build and test', 'Terraform validate', 'Sonar Quality Gate'}, CHECKS)
+        names = collections.Counter(job['name'] for job in jobs.values())
+        for name in CHECKS:
+            self.assertEqual(1, names[name], name)
+        producers = ('java', 'page', 'candidates')
+        self.assertEqual(3, len({jobs[key]['name'] for key in producers}))
+        for key in producers:
+            self.assertNotIn(jobs[key]['name'], CHECKS)
+            self.assertNotIn('needs', jobs[key])
+            self.assertNotIn('if', jobs[key])
+            self.assertNotIn('continue-on-error', jobs[key])
+            self.assertTrue(all('continue-on-error' not in step for step in jobs[key]['steps']))
+            self.assertTrue(all('if' not in step for step in jobs[key]['steps'] if 'run' in step))
+        self.assertEqual('Build and test', jobs['build']['name'])
+        self.assertEqual({'push': {'branches': ['main']}, 'pull_request': {'branches': ['main']}}, ci['on'])
+        self.assertNotIn('concurrency', ci)
+        for job in jobs.values():
+            self.assertEqual('ubuntu-latest', job['runs-on'])
+
+    def test_ci_mandatory_commands_have_one_independent_owner(self):
+        ci = workflow('ci.yml')
+        commands = {
+            'java': ['./mvnw -B clean verify'],
+            'page': [
+                'python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock',
+                'bash infra/page/session/test-session.sh',
+                'node --test infra/page/tests/browser-session.test.js infra/page/tests/session-app.test.js infra/page/tests/presentation.test.js',
+                'python3 -m unittest infra.batch.tests.test_reassess_stored',
+                "python3 -m unittest discover -s infra/page -p 'test_*.py' -v",
+                'python3 -m unittest discover -s infra/release/tests -v'],
+            'candidates': [
+                'python3 -m infra.release.ci --output .release-ci',
+                'docker buildx build --platform linux/amd64 --file infra/bootstrap/Dockerfile --tag job-agent-bootstrap:phase5b-local --load .',
+                'bash infra/bootstrap/test-local.sh'],
+            'terraform': ['python3 infra/page/session/package.py'],
+        }
+        for owner, expected in commands.items():
+            for command in expected:
+                locations = [key for key, job in ci['jobs'].items() for step in job['steps']
+                             for _ in range(step.get('run', '').count(command))]
+                self.assertEqual([owner], locations, command)
+        page_runs = [step['run'].strip() for step in ci['jobs']['page']['steps'] if 'run' in step]
+        self.assertEqual(commands['page'], page_runs)
+        candidate_runs = '\n'.join(step.get('run', '') for step in ci['jobs']['candidates']['steps'])
+        self.assertNotIn('pip install', candidate_runs)
+        candidate_steps = ci['jobs']['candidates']['steps']
+        candidate_build = next(i for i, step in enumerate(candidate_steps) if step.get('run') == commands['candidates'][0])
+        candidate_upload = next(i for i, step in enumerate(candidate_steps) if step.get('with', {}).get('name') == 'release-candidate-${{ github.sha }}')
+        bootstrap = next(i for i, step in enumerate(candidate_steps) if commands['candidates'][1] in step.get('run', ''))
+        self.assertLess(candidate_build, candidate_upload)
+        self.assertLess(candidate_upload, bootstrap)
+        self.assertEqual({'GH_TOKEN': '${{ github.token }}', 'RELEASE_BASELINE_SHA': '${{ vars.RELEASE_BASELINE_SHA }}'},
+                         candidate_steps[candidate_build]['env'])
+        for key in ('page', 'candidates'):
+            setup = [step for step in ci['jobs'][key]['steps'] if step.get('uses', '').startswith('actions/setup-python@')]
+            self.assertEqual(1, len(setup))
+            self.assertEqual({'python-version': '3.12'}, setup[0]['with'])
+        java_setup = [step for step in ci['jobs']['java']['steps'] if step.get('uses', '').startswith('actions/setup-java@')]
+        self.assertEqual(1, len(java_setup))
+        self.assertEqual({'distribution': 'temurin', 'java-version': '21', 'cache': 'maven'}, java_setup[0]['with'])
+
+    def test_ci_aggregate_always_requires_complete_producer_results(self):
+        gate = workflow('ci.yml')['jobs']['build']
+        self.assertEqual(['java', 'page', 'candidates'], gate['needs'])
+        self.assertEqual('always()', gate['if'])
+        self.assertEqual({}, gate['permissions'])
+        self.assertEqual(1, len(gate['steps']))
+        step = gate['steps'][0]
+        self.assertEqual('bash', step['shell'])
+        self.assertEqual({'PRODUCER_RESULTS': '${{ toJSON(needs) }}'}, step['env'])
+        self.assertNotIn('uses', step)
+        self.assertNotIn('secrets.', json.dumps(gate))
+        self.assertNotIn('./mvnw', step['run'])
+        self.assertNotIn('docker ', step['run'])
+
+    def test_ci_actual_aggregate_command_matrix(self):
+        command = workflow('ci.yml')['jobs']['build']['steps'][0]['run']
+        producers = ('java', 'page', 'candidates')
+        success = {key: {'result': 'success', 'outputs': {}} for key in producers}
+        cases = [('all-success', json.dumps(success), True)]
+        for key in producers:
+            for status in ('failure', 'skipped', 'cancelled'):
+                value = copy.deepcopy(success)
+                value[key]['result'] = status
+                cases.append((key + '-' + status, json.dumps(value), False))
+            value = copy.deepcopy(success)
+            del value[key]
+            cases.append((key + '-missing', json.dumps(value), False))
+            value = copy.deepcopy(success)
+            del value[key]['result']
+            cases.append((key + '-missing-result', json.dumps(value), False))
+            value[key] = 'success'
+            cases.append((key + '-malformed-object', json.dumps(value), False))
+        for status in ('SUCCESS', ' success', 'success ', '', None, True, [], {}):
+            value = copy.deepcopy(success)
+            value['java']['result'] = status
+            cases.append(('malformed-status-' + repr(status), json.dumps(value), False))
+        value = copy.deepcopy(success)
+        value['unexpected'] = {'result': 'success'}
+        cases.append(('unexpected-producer', json.dumps(value), False))
+        cases.extend((name, value, False) for name, value in (
+            ('missing-environment', None), ('empty-environment', ''), ('invalid-json', '{'),
+            ('array', '[]'), ('null', 'null'), ('boolean', 'true'), ('scalar', '1'),
+            ('duplicate-producer', '{"java":{"result":"failure"},' + json.dumps(success)[1:]),
+            ('duplicate-result', json.dumps(success).replace('"result": "success"', '"result":"failure","result":"success"', 1))))
+        receipts = []
+        for name, raw, expected in cases:
+            with self.subTest(name=name):
+                env = {'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH']}
+                for key in ('TMPDIR', 'HOME', 'SYSTEMROOT'):
+                    if key in os.environ:
+                        env[key] = os.environ[key]
+                if raw is not None:
+                    env['PRODUCER_RESULTS'] = raw
+                result = subprocess.run(['bash', '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', command],
+                                        env=env, capture_output=True, text=True, timeout=5)
+                self.assertEqual(0 if expected else 1, result.returncode, result.stdout + result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                if expected:
+                    self.assertEqual('All required producers succeeded', result.stdout.strip())
+                else:
+                    self.assertIn(result.stderr.strip(), ('Missing or malformed producer evidence',
+                        'Incomplete or unexpected producer evidence', 'Every required producer must succeed'))
+                receipts.append({'case': name, 'expected_success': expected, 'exit': result.returncode})
+        if output := os.environ.get('CI_GATE_MATRIX_EVIDENCE'):
+            Path(output).write_text(json.dumps(receipts, indent=2) + '\n')
+
+    def test_ci_sonar_depends_only_on_java_and_current_run_artifact(self):
+        ci = workflow('ci.yml')
+        sonar = ci['jobs']['sonar']
+        self.assertEqual('java', sonar['needs'])
+        expected = ("github.event_name == 'push' || (github.event_name == 'pull_request' && "
+                    "github.event.pull_request.head.repo.full_name == github.repository && "
+                    "github.event.pull_request.user.type != 'Bot' && github.actor != 'dependabot[bot]')")
+        self.assertEqual(expected, ' '.join(sonar['if'].split()))
+        tested_ref = "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}"
+        for key in ('java', 'page', 'candidates', 'sonar'):
+            checkout = [step for step in ci['jobs'][key]['steps'] if step.get('uses', '').startswith('actions/checkout@')]
+            self.assertEqual(1, len(checkout))
+            self.assertEqual({'ref': tested_ref, 'fetch-depth': 0}, checkout[0]['with'])
+        downloads = [step for step in sonar['steps'] if step.get('uses', '').startswith('actions/download-artifact@')]
+        self.assertEqual(1, len(downloads))
+        self.assertEqual({'name': 'sonar-analysis-inputs', 'path': 'target'}, downloads[0]['with'])
+        tested = next(step for step in sonar['steps'] if step.get('name') == 'Verify tested revision and analysis inputs')
+        self.assertEqual({'EXPECTED_SHA': tested_ref}, tested['env'])
+        self.assertEqual('test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"\n'
+                         'test -s target/site/jacoco/jacoco.xml\n'
+                         'test -f target/classes/com/alexs/jobagent/JobAgentApplication.class\n'
+                         'test -f target/test-classes/com/alexs/jobagent/ModuleBoundaryTest.class\n', tested['run'])
+        upload = next(step for step in ci['jobs']['java']['steps'] if step.get('name') == 'Upload Sonar analysis inputs')
+        self.assertEqual({'name': 'sonar-analysis-inputs',
+            'path': 'target/classes/\ntarget/test-classes/\ntarget/site/jacoco/jacoco.xml\n',
+            'if-no-files-found': 'error', 'retention-days': 1}, upload['with'])
+        self.assertNotIn('if', upload)
+        java_steps = ci['jobs']['java']['steps']
+        built = next(i for i, step in enumerate(java_steps) if step.get('run') == './mvnw -B clean verify')
+        verified = next(i for i, step in enumerate(java_steps) if step.get('name') == 'Verify analysis inputs')
+        self.assertLess(built, verified)
+        self.assertLess(verified, java_steps.index(upload))
+        self.assertEqual('test -s target/site/jacoco/jacoco.xml\n'
+                         'test -f target/classes/com/alexs/jobagent/JobAgentApplication.class\n'
+                         'test -f target/test-classes/com/alexs/jobagent/ModuleBoundaryTest.class\n',java_steps[verified]['run'])
+        scan = next(step for step in sonar['steps'] if step.get('name') == 'Analyze with SonarQube Cloud and wait for Quality Gate')
+        self.assertEqual('${{ secrets.SONAR_TOKEN }}', scan['env']['SONAR_TOKEN'])
+        for key, job in ci['jobs'].items():
+            if key != 'sonar':
+                self.assertNotIn('secrets.', json.dumps(job))
+
+    def test_historical_and_parallel_ci_keep_exact_release_gates(self):
+        run = {'workflow_id': CI_WORKFLOW_ID, 'path': CI_WORKFLOW_PATH, 'event': 'push',
+               'head_branch': 'main', 'head_repository': {'id': REPO_ID},
+               'conclusion': 'success', 'head_sha': 'a' * 40}
+        historical = [{'name': name, 'conclusion': 'success'} for name in sorted(CHECKS)]
+        producers = [{'name': name, 'conclusion': 'success'} for name in
+                     ('Java build and tests', 'Page and SQL tests', 'Release candidates and bootstrap')]
+        for jobs in (historical, historical + producers):
+            validate_ci(run, jobs)
+            for name in CHECKS:
+                for status in ('failure', 'skipped', 'cancelled', None):
+                    invalid = copy.deepcopy(jobs)
+                    next(job for job in invalid if job['name'] == name)['conclusion'] = status
+                    with self.subTest(name=name, status=status), self.assertRaises(ReleaseError):
+                        validate_ci(run, invalid)
+                with self.assertRaises(ReleaseError):
+                    validate_ci(run, [job for job in jobs if job['name'] != name])
+                with self.assertRaises(ReleaseError):
+                    validate_ci(run, jobs + [{'name': name, 'conclusion': 'success'}])
+            for change in ({'event': 'pull_request'}, {'conclusion': 'failure'}, {'conclusion': 'cancelled'},
+                           {'head_branch': 'feature'}, {'head_repository': {'id': 0}}):
+                with self.subTest(change=change), self.assertRaises(ReleaseError):
+                    validate_ci(dict(run, **change), jobs)
+
+    def test_workflow_only_delta_has_no_runtime_components(self):
+        self.assertEqual([], components(['.github/workflows/ci.yml', 'infra/release/tests/test_contracts.py',
+                                         'docs/CI_PARALLELIZATION_HANDOFF.md']))
 
     def test_terraform_ci_checks_the_committed_lock_readonly_before_validation(self):
         steps=workflow('ci.yml')['jobs']['terraform']['steps']
@@ -71,15 +266,16 @@ class ContractTest(unittest.TestCase):
             for step in stage['steps']:
                 self.assertNotIn('TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE',step.get('run',''))
 
-    def test_ci_deployment_read_is_scoped_to_build(self):
+    def test_ci_deployment_read_is_scoped_to_candidates(self):
         ci=workflow('ci.yml')
         self.assertEqual({'contents':'read'},ci['permissions'])
-        self.assertEqual({'contents':'read','deployments':'read'},ci['jobs']['build']['permissions'])
-        for name in ('terraform','sonar'):
+        self.assertEqual({'contents':'read','deployments':'read'},ci['jobs']['candidates']['permissions'])
+        self.assertEqual({},ci['jobs']['build']['permissions'])
+        for name in ('java','page','terraform','sonar'):
             self.assertEqual({'contents':'read'},ci['jobs'][name]['permissions'])
 
     def test_release_candidate_upload_includes_hidden_output_directory(self):
-        steps=workflow('ci.yml')['jobs']['build']['steps']
+        steps=workflow('ci.yml')['jobs']['candidates']['steps']
         uploads=[s for s in steps if s.get('with',{}).get('name')=='release-candidate-${{ github.sha }}']
         self.assertEqual(1,len(uploads))
         upload=uploads[0]
@@ -88,6 +284,19 @@ class ContractTest(unittest.TestCase):
         self.assertIs(True,upload['with']['include-hidden-files'])
         self.assertEqual('error',upload['with']['if-no-files-found'])
         self.assertTrue(any(s.get('run')=='python3 -m infra.release.ci --output .release-ci' for s in steps))
+        self.assertEqual("github.event_name == 'push'",upload['if'])
+        self.assertEqual(7,upload['with']['retention-days'])
+        all_uploads=[step for job in workflow('ci.yml')['jobs'].values() for step in job['steps']
+                     if step.get('uses','').startswith('actions/upload-artifact@')]
+        self.assertEqual(3,len(all_uploads))
+        for step in all_uploads:
+            self.assertEqual('actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',step['uses'])
+        self.assertEqual(1,sum(step['with'].get('name')=='release-candidate-${{ github.sha }}' for step in all_uploads))
+        session=next(step for step in all_uploads if step['with'].get('name')=='release-session-${{ github.sha }}')
+        self.assertEqual("github.event_name == 'push'",session['if'])
+        self.assertEqual({'name':'release-session-${{ github.sha }}','path':'infra/page/session/.session.zip',
+            'include-hidden-files':True,'if-no-files-found':'error','retention-days':7},session['with'])
+
 
     def test_private_artifacts_never_uploaded_by_production_workflow(self):
         w=workflow('production-release.yml')
