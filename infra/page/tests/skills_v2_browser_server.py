@@ -100,8 +100,8 @@ class Handler(BaseHTTPRequestHandler):
             java_projection=dict(section='INSUFFICIENT_DATA',worst='MET',category='green',score=None,coverage=0,preliminary=True,potential=100,
                 items=[dict(alternatives=[java_term],eligibility='UNKNOWN',importance='REQUIRED',points=None,assessed={},assessmentEffects={ids['Java']:'BLOCKER_POSSIBLE'})])
             java_doc=json.dumps(java_projection).replace("'","''")
-            java_requirements=json.dumps(dict(groups=[dict(importance='REQUIRED',core=False,importanceUncertain=False,alternatives=[java_term])])).replace("'","''")
-            requirements=json.dumps(dict(groups=[dict(importance='REQUIRED',core=False,importanceUncertain=False,alternatives=[term])])).replace("'","''")
+            java_requirements=json.dumps(dict(extractionVersion='skill-requirements-v2.2',groups=[dict(importance='REQUIRED',core=False,importanceUncertain=False,alternatives=[java_term])])).replace("'","''")
+            requirements=json.dumps(dict(extractionVersion='skill-requirements-v2.2',groups=[dict(importance='REQUIRED',core=False,importanceUncertain=False,alternatives=[term])])).replace("'","''")
             DB.sql(f"""
 INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version,
  document,derived_dictionary,derived_strength,derived_constraints)

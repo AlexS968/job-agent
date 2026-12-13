@@ -34,8 +34,10 @@ public final class ScoringRequirements {
     public ScoringRequirements(SkillDictionary dictionary) {
         this.dictionary=dictionary;
         String aliases=String.join("|",dictionary.aliases().keySet().stream()
-            .sorted(Comparator.comparingInt(String::length).reversed()).map(Pattern::quote).toList());
-        names=Pattern.compile("(?iu)(?<![\\p{L}\\p{N}_])(?:"+aliases+")(?![\\p{L}\\p{N}_])");
+            .sorted(Comparator.comparingInt(String::length).reversed()).map(alias -> Pattern.quote(alias) + (alias.equalsIgnoreCase("C++")
+                ? "(?=(?:[0-9]{2})?(?![\\p{L}\\p{N}_+#]))"
+                : "(?![\\p{L}\\p{N}_+#])")).toList());
+        names=Pattern.compile("(?iu)(?<![\\p{L}\\p{N}_+#])(?:"+aliases+")");
     }
     private static Pattern words(String pattern) {return Pattern.compile("(?iu)\\b(?:"+pattern+")\\b");}
     public static int languageLevel(String level) {
@@ -246,6 +248,10 @@ public final class ScoringRequirements {
         return cut.find()?text.substring(0,cut.start()):text;
     }
     private static Importance headingImportance(String heading) {
+        // This explicit applicant-requirements heading affects private scoring only.
+        if (RequirementLexicons.normalized(heading).replaceFirst(":$", "").equals("about you")) {
+            return Importance.REQUIRED;
+        }
         return switch(RequirementLexicons.section(heading)) {
             case REQUIRED -> Importance.REQUIRED;case PREFERRED -> Importance.PREFERRED;
             default -> DUTIES.matcher(heading).find()?Importance.MENTIONED:null;

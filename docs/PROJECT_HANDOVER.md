@@ -1,5 +1,20 @@
 # Job Agent — Project Handover Summary
 
+## Local implementation handoff — 2026-12-13
+
+Uncommitted minimal Skills correction from main `e5d5147`: private C++ version/
+About You parsing, current NOT_CANDIDATE browse admission, additive V60 freshness,
+and bounded stored-only recalculation. See [the focused handoff](SKILLS_CPP_TARGETING_FIX.md)
+for exact commands, results, source receipt, release/recovery and deferred gates.
+Post-review B1 and the concrete stored-only operator have passed focused checks
+(one offline package, 5 Java/PG and 4 launcher tests). The operator now awaits
+narrow review; its command and evidence are linked in that handoff. No full local
+run has started; the owner explicitly placed it after this narrow review.
+Independent review, one owner-approved full local run, publication/CI, agreed release
+and live owner website/Telegram acceptance remain required. No cloud/provider calls,
+commit, push, deployment or real owner writes were performed by this task. Earlier
+handover sections below are historical and do not describe this patch's release.
+
 ## Current handoff — 2026-12-10
 
 Main/released revision: 24ce0895b8e2dd8da039f16e0498efcd48861f65; release run

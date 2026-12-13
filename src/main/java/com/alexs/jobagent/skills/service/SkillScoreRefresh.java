@@ -36,6 +36,9 @@ public class SkillScoreRefresh {
         return next(ns,profile,selected,new HashSet<>());
     }
     public Step next(String ns,String profile,java.util.function.LongConsumer selected,Set<Long> attempted) {
+        return nextStored(ns,profile,selected,attempted,null);
+    }
+    Step nextStored(String ns,String profile,java.util.function.LongConsumer selected,Set<Long> attempted,Set<Long> allowed) {
         boolean recent=attempted.size()%2==1;
         ResultSetExtractor<Optional<Work>> extractor = rows -> {
             if (!rows.next()) {
@@ -61,13 +64,14 @@ public class SkillScoreRefresh {
             LEFT JOIN skill_match_refresh_progress p ON p.namespace=a.namespace AND p.profile_id=?
             WHERE w.status='READY' AND w.source_text IS NOT NULL
              AND NOT w.source_id=ANY(?::bigint[])
+             AND (?::bigint[] IS NULL OR w.source_id=ANY(?::bigint[]))
              AND EXISTS(SELECT FROM skills_refresh_scopes() WHERE namespace=a.namespace AND profile_id=?)
              AND NOT EXISTS(SELECT FROM current_calculations c
               WHERE c.source_id=w.source_id AND c.source_revision=w.source_revision)
             ORDER BY CASE WHEN ? THEN 0 WHEN w.source_id>coalesce(p.last_source,0) THEN 0 ELSE 1 END,
              CASE WHEN ? THEN -w.source_id ELSE w.source_id END LIMIT 1
             """, extractor,
-            profile,ns,ns,profile,SkillMatchPolicy.VERSION,ns,profile,attempted.toArray(Long[]::new),profile,recent,recent));
+            profile,ns,ns,profile,SkillMatchPolicy.VERSION,ns,profile,attempted.toArray(Long[]::new),allowed==null?null:allowed.toArray(Long[]::new),allowed==null?null:allowed.toArray(Long[]::new),profile,recent,recent));
         if (selection.isEmpty()) {
             return null;
         }
@@ -128,6 +132,9 @@ public class SkillScoreRefresh {
         var raw = jdbc.queryForObject("SELECT skills_match_dependencies(?,?::jsonb)::text",
             String.class, ns, json.writeValueAsString(ids));
         var snapshot = (tools.jackson.databind.node.ObjectNode) json.readTree(raw);
+        if (!SkillMatchPolicy.EXTRACTION_VERSION.equals(snapshot.path("policy").asString())) {
+            throw new IllegalStateException("SKILLS_EXTRACTION_VERSION_MISMATCH");
+        }
         snapshot.set(OVERRIDES, json.readTree(jdbc.queryForObject("""
             SELECT coalesce(jsonb_agg(request_id ORDER BY request_id),'[]')::text
             FROM skill_match_events WHERE namespace=? AND request->>'action'='skills_v2_override'
@@ -320,7 +327,7 @@ public class SkillScoreRefresh {
               JOIN source_items si ON si.id=i.source_item_id AND si.content_digest=v.content_digest WHERE i.source_item_id=?)
             ON CONFLICT DO NOTHING
             """,ns,profile,work.id(),work.sourceRevision(),work.revision(),SkillMatchPolicy.VERSION,work.dictionary(),
-            json.writeValueAsString(Map.of("groups",snapshot.groups(),"unresolved",snapshot.unresolved(),"extracted",extracted,OVERRIDES,overrides)),json.writeValueAsString(ownerUsed),json.writeValueAsString(projection),validity.since(),validity.through(),dependencies.snapshot(),
+            json.writeValueAsString(Map.of("extractionVersion",SkillMatchPolicy.EXTRACTION_VERSION,"groups",snapshot.groups(),"unresolved",snapshot.unresolved(),"extracted",extracted,OVERRIDES,overrides)),json.writeValueAsString(ownerUsed),json.writeValueAsString(projection),validity.since(),validity.through(),dependencies.snapshot(),
             ns,work.revision(),ns,json.writeValueAsString(dependencies.ids()),dependencies.snapshot(),ns,profile,work.id());
         return new Step(work.id(),saved==1);
     }

@@ -7,7 +7,18 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class ScoringRequirementsTest {
-    private final ScoringRequirements extraction = new ScoringRequirements(ProposedSkillDictionary.create());
+    private final ScoringRequirements extraction = new ScoringRequirements(testDictionary());
+
+    private static com.alexs.jobagent.evaluation.requirements.model.SkillDictionary testDictionary() {
+        var original=ProposedSkillDictionary.create();
+        var definitions=new java.util.ArrayList<>(original.aliases().values().stream().distinct()
+            .map(original::definition).toList());
+        definitions.add(new com.alexs.jobagent.evaluation.requirements.model.SkillDictionary.DefinitionDTO(
+            com.alexs.jobagent.evaluation.requirements.model.SkillId.parse("aaaaaaaa-aaaa-4aaa-8aaa-000000000060"),
+            com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.Kind.TECHNOLOGY,
+            java.util.List.of("C#"),"synthetic-only"));
+        return new com.alexs.jobagent.evaluation.requirements.model.SkillDictionary("synthetic",definitions,java.util.List.of());
+    }
 
     @Test void clauseNegationAndPreferredStrengthKeepExactRetainedOffsets() {
         String source="Header\nRequired skills: Java not required, Kotlin preferred";
@@ -78,4 +89,41 @@ class ScoringRequirementsTest {
         var ascii=extraction.extract("", "Java 24.0 required", Map.of()).groups().getFirst().alternatives().getFirst();
         assertEquals("Version: 24.0",ascii.notes().getFirst());
     }
+    @Test void versionedCppInAboutYouIsRequiredWithoutInventingC() {
+        var snapshot=extraction.extract("Senior Software Engineer, C++",
+            "About You\n7+ years of C++14 or newer",Map.of());
+        assertEquals(1,snapshot.groups().size());
+        var group=snapshot.groups().getFirst();
+        assertEquals(REQUIRED,group.importance());
+        var term=group.alternatives().getFirst();
+        assertEquals("C++",term.name());
+        assertEquals(4,term.target());
+        assertTrue(term.notes().contains("Version: 14"));
+        var requirement=new SkillMatchCalculator.Requirement(group.importance(),group.core(),
+            java.util.List.of(SkillMatchCalculator.Alternative.numeric(term.id(),0,term.target(),term.floor())));
+        assertEquals(SkillMatchCalculator.Section.BLOCKERS,
+            new SkillMatchCalculator().calculate(java.util.List.of(requirement)).section());
+    }
+
+    @Test void cppVersionsKeepLanguageIdentitiesAndExistingClauseSemantics() {
+        for (String cpp : new String[]{"C++", "C++14", "C++17"}) {
+            var groups=extraction.extract("","Required skills: C, "+cpp+", C#",Map.of()).groups();
+            assertEquals(java.util.Set.of("C","C++","C#"),groups.stream()
+                .flatMap(g->g.alternatives().stream()).map(ScoringRequirements.Term::name)
+                .collect(java.util.stream.Collectors.toSet()));
+            var preferred=extraction.extract("","About You\n"+cpp+" preferred",Map.of()).groups();
+            assertEquals(1,preferred.size());
+            assertEquals(PREFERRED,preferred.getFirst().importance());
+            assertTrue(extraction.extract("","About You\n"+cpp+" not required",Map.of()).groups().isEmpty());
+            var alternative=extraction.extract("","About You\nJava or "+cpp,Map.of()).groups().getFirst();
+            assertEquals(REQUIRED,alternative.importance());
+            assertEquals(2,alternative.alternatives().size());
+            var terms=alternative.alternatives().stream().map(t->SkillMatchCalculator.Alternative.numeric(
+                t.id(),t.name().equals("Java")?3:0,t.target(),t.floor())).toList();
+            assertNotEquals(SkillMatchCalculator.Section.BLOCKERS,new SkillMatchCalculator().calculate(
+                java.util.List.of(new SkillMatchCalculator.Requirement(REQUIRED,false,terms))).section());
+        }
+        assertTrue(extraction.extract("","Required skills: ObjectiveC++14foo",Map.of()).groups().isEmpty());
+    }
+
 }

@@ -68,7 +68,7 @@ class SkillScoreRefreshTest {
         @Override public <T> T queryForObject(String sql, Class<T> type, Object... args) {
             queries.add(sql);
             if (type == Boolean.class) { return type.cast(active); }
-            return type.cast(sql.contains("skills_match_dependencies") ? "{\"skills\":{}}" : "[]");
+            return type.cast(sql.contains("skills_match_dependencies") ? "{\"policy\":\"skill-requirements-v2.2\",\"skills\":{}}" : "[]");
         }
         @Override public int update(String sql, Object... args) {
             queries.add(sql);

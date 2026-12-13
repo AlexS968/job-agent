@@ -44,6 +44,31 @@ public class SkillsRefreshService {
     private static void checkInterrupted() {
         if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException("SKILLS_REFRESH_INTERRUPTED");
     }
+    /** Explicit stored-only repair: one authorized scope, at most 200 frozen sources and 60 seconds.
+     * Does not capture, activate, collect or call the legacy/public refresh path. */
+    public RefreshDTO refreshStoredUntil(String namespace,String profile,Set<Long> sourceIds,Instant deadline) {
+        checkInterrupted();
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("SKILLS_REFRESH_REQUIRES_NO_AMBIENT_TRANSACTION");
+        }
+        var sources=Set.copyOf(sourceIds);
+        if (sources.isEmpty() || sources.size()>200 || sources.stream().anyMatch(id->id<=0)
+            || deadline.isAfter(clock.instant().plusSeconds(60))) {
+            throw new IllegalArgumentException("SKILLS_STORED_REPAIR_BOUNDS");
+        }
+        if (!dictionary.version().equals(evidence.configuredDictionary())) {
+            throw new IllegalStateException("SKILLS_DICTIONARY_VERSION_MISMATCH");
+        }
+        int saved=0;
+        var attempted=new HashSet<Long>();
+        while (time(deadline) && attempted.size()<sources.size()) {
+            var step=transaction.execute(tx->scoring.nextStored(namespace,profile,id->{},attempted,sources));
+            if (step==null) break;
+            if (step.saved()) saved++;
+        }
+        return new RefreshDTO(0,saved,0,!time(deadline));
+    }
+
     public RefreshDTO refreshUntil(Instant deadline) {
         checkInterrupted();
         if(TransactionSynchronizationManager.isActualTransactionActive()) throw new IllegalStateException("SKILLS_REFRESH_REQUIRES_NO_AMBIENT_TRANSACTION");
