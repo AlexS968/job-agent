@@ -1,6 +1,6 @@
 """V55 additive skills ACLs. No account/bootstrap/credential or AWS authority changes."""
 
-MINIMUM_SCHEMA = 58
+MINIMUM_SCHEMA = 59
 READER_FUNCTION = "public.skills_read(text,text,text,text,jsonb,text)"
 WRITER_FUNCTION = "public.skills_inventory_write(text,text,text,uuid,uuid,uuid,jsonb)"
 RANK_FUNCTION = "public.skills_match_order(text,text,text)"
@@ -50,6 +50,10 @@ APP_GRANTS = (
 
 # Exact signatures only. None means migrator/owner-only, including private browse delegates.
 EXECUTION_CONTRACT = (
+ ("public.skills_vacancy_exclusions(text,text,bigint[])",None),
+ ("public.skills_vacancy_exclusion(text,text,bigint)",None),
+ ("public.telegram_selection_before_skills(text,text,bigint,uuid,boolean)",None),
+ ("public.telegram_selection(text,text,bigint,uuid,boolean)",None),
  ("public.skills_match_dependency_hash(jsonb)","job_agent_app"),
  ("public.skills_match_classification(text,text)",None),
  ("public.skills_match_fence(text,uuid)", "job_agent_app"),

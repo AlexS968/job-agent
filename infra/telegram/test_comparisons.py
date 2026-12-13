@@ -94,3 +94,19 @@ class ComparisonTest(unittest.TestCase):
         for locale,label in [('en','Negated requirement'),('de','Verneinte Anforderung'),('ru','Отрицаемое требование')]:
             text=ui.comparison_text(data,True,locale)
             self.assertIn(label,text);self.assertIn('Docker not required',text)
+
+    def test_excluded_list_and_updated_calculation_are_explicit_in_every_locale(self):
+        data=dict(state='CURRENT',formulaVersion='v2.0',identity='123',reasonContext='UPDATED',
+                  section='BLOCKERS',worst='BLOCKER',score=0,items=[])
+        for locale in ('en','de','ru'):
+            screen=self.screen(data,expanded=True,locale=locale)
+            screen['filter']='SKILLS_EXCLUDED'
+            screen['card']['skillsExclusion']=dict(excluded=True,state='CURRENT',reason='MANDATORY_BLOCKER',calculationId='123')
+            rendered=ui.render_screen(screen,'https://example.test')
+            text=html.unescape(re.sub(r'<[^>]*>','',rendered['text']))
+            self.assertIn(ui.COPY[locale]['SKILLS_EXCLUDED'],text)
+            self.assertIn('123',text)
+            self.assertIn({'en':'evidence changed','de':'haben sich geändert','ru':'Данные по навыкам изменились'}[locale],text)
+            menu=dict(view='MENU',locale=locale,profile='alex-de',filter='NORMAL',actions={'SKILLS_EXCLUDED':'c:'+'a'*32})
+            buttons=ui.render_screen(menu,'https://example.test')['reply_markup']['inline_keyboard']
+            self.assertTrue(any(b.get('text')==ui.COPY[locale]['SKILLS_EXCLUDED'] for row in buttons for b in row))

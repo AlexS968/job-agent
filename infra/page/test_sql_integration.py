@@ -4138,6 +4138,8 @@ ROLLBACK;
         correction = next((ROOT / "src/main/resources/db/migration").glob("V58__*.sql")).read_text()
         latest += "DO $acl$" + correction.split("DO $acl$",1)[1].split("END $acl$;",1)[0] + "END $acl$;"
         migration += "DO $acl$" + latest.split("DO $acl$", 1)[1]
+        visibility = next((ROOT / "src/main/resources/db/migration").glob("V59__*.sql")).read_text()
+        migration += "DO $acl$" + visibility.split("DO $acl$",1)[1].split("END $acl$;",1)[0] + "END $acl$;"
         signatures = ",".join("('%s')" % signature for signature, _ in skills.EXECUTION_CONTRACT)
         roles = ("job_agent_app", "job_agent_page_reader", "job_agent_feedback_writer",
                  "job_agent_telegram_worker")
@@ -4226,6 +4228,7 @@ SELECT has_function_privilege('skills_acl_parent','public.skills_acl_unrelated_p
         PriorSchemaFixture.sql((ROOT / "src/main/resources/db/migration/V55__skills_execution_boundaries.sql").read_text())
         PriorSchemaFixture.sql(next((ROOT / "src/main/resources/db/migration").glob("V57__*.sql")).read_text())
         PriorSchemaFixture.sql(next((ROOT / "src/main/resources/db/migration").glob("V58__*.sql")).read_text())
+        PriorSchemaFixture.sql(next((ROOT / "src/main/resources/db/migration").glob("V59__*.sql")).read_text())
         self.check_skills_execution_boundaries(PriorSchemaFixture.sql)
         migration = (ROOT / "src/main/resources/db/migration/V55__skills_execution_boundaries.sql").read_text()
         for mode, expected in (("membership", "V55_INHERITED_EXECUTE"),

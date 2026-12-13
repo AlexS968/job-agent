@@ -54,7 +54,7 @@ async function page({realReads=false}={}) {
     }
     if(url.startsWith('/vacancies')) {
       if(transport.vacancyReply) return transport.vacancyReply(url,options);
-      return reply({profile:'alex-de',items:[card('Visible '+transport.session.subject)],total:1,nextOffset:null});
+      return reply({profile:'alex-de',items:[card('Visible '+transport.session.subject)],total:1,nextOffset:null,skills:'NORMAL',skillsCounts:{normal:1,excluded:0}});
     }
     // Ancillary diagnostic data is irrelevant to these authority tests.
     return reply({},503);
@@ -280,7 +280,7 @@ test('real app Details reads complete independently of another card and pending 
   let releaseNext;const calls=[];
   p.transport.vacancyReply=(url)=>{
     calls.push(url);const query=new URL(url,'https://example.test').searchParams;
-    if(!query.has('vacancyId'))return new Promise(resolve=>{releaseNext=()=>resolve(reply({profile:'alex-de',items:[{...card('Next page'),vacancyId:3}],total:3,nextOffset:null}));});
+    if(!query.has('vacancyId'))return new Promise(resolve=>{releaseNext=()=>resolve(reply({profile:'alex-de',items:[{...card('Next page'),vacancyId:3}],total:3,nextOffset:null,skills:'NORMAL',skillsCounts:{normal:3,excluded:0}}));});
     const id=Number(query.get('vacancyId'));
     return reply({profile:'alex-de',items:[{...(id===1?first:second),descriptionExcerpt:'Stored details '+id}],nextOffset:null});
   };

@@ -391,6 +391,46 @@ ORDER BY /* output_order */
 SQL = ordered_vacancy_sql(SQL_TEMPLATE.replace("/* browse_filters */", ""), "NEWEST")
 
 
+def skills_browse_sql(template):
+    """One statement snapshot for selection, totals, reasons and comparison evidence."""
+    template = template.replace("WITH profile AS (", """WITH skills_access AS MATERIALIZED (
+ SELECT public.skills_read(:rank_issuer,:rank_subject,:profile,'browse_access','{}'::jsonb,:legacy_owner) AS authorization
+), profile AS (""",1)
+    template = template.replace(", filtered AS MATERIALIZED (", ", skills_base AS MATERIALIZED (", 1)
+    anchor = "\n)\nSELECT entries.id, entries.vacancy_id,"
+    replacement = """
+), skills_decisions AS MATERIALIZED (
+ SELECT public.skills_read(:rank_issuer,:rank_subject,:profile,'exclusions',
+  jsonb_build_object('vacancyIds',coalesce(jsonb_agg(vacancy_id),'[]')),:legacy_owner) decisions FROM skills_base
+), skills_observed AS MATERIALIZED (
+ SELECT b.*,d.decisions->b.vacancy_id::text AS skills_exclusion FROM skills_base b CROSS JOIN skills_decisions d
+), filtered AS MATERIALIZED (
+ SELECT * FROM skills_observed WHERE :skills_exact='true'
+ OR (skills_exclusion->>'excluded')::boolean=(:skills='EXCLUDED')
+)
+SELECT entries.id, entries.vacancy_id,"""
+    if anchor not in template:
+        raise ValueError("Missing vacancy selection boundary")
+    template = template.replace(anchor,replacement,1)
+    template = template.replace("entries.source_item_id AS comparison_source", """entries.source_item_id AS comparison_source,
+ entries.skills_exclusion::text, totals.skills_counts::text,
+ CASE WHEN entries.vacancy_id IS NOT NULL THEN public.skills_read(:rank_issuer,:rank_subject,:profile,
+ CASE WHEN :skills_exact='true' THEN 'card' ELSE 'card_summary' END,
+ jsonb_build_object('vacancyId',entries.vacancy_id,'sourceId',entries.source_item_id)
+ || CASE WHEN :expected_calculation='' THEN '{}'::jsonb ELSE jsonb_build_object('expectedCalculationId',:expected_calculation) END,
+ :legacy_owner)::text END AS comparison""")
+    template=template.replace("FROM (SELECT count(*) AS total FROM filtered) totals", """FROM (SELECT
+ (SELECT count(*) FROM filtered) AS total,
+ jsonb_build_object('normal',count(*) FILTER(WHERE NOT (skills_exclusion->>'excluded')::boolean),
+ 'excluded',count(*) FILTER(WHERE (skills_exclusion->>'excluded')::boolean)) AS skills_counts
+ FROM skills_observed) totals CROSS JOIN skills_access""")
+    # The authorization predicate is evaluated even for an empty base selection.
+    head,separator,order=template.rpartition("\nORDER BY ")
+    if not separator:
+        raise ValueError("Missing vacancy output boundary")
+    return head+"\nWHERE (skills_access.authorization->>'authorized')::boolean"+separator+order
+
+
 def filtered_vacancy_sql(filters, cohort=None, actor=None):
     clauses, parameters = [], []
     if cohort in ("CURRENT", "HISTORICAL"):
@@ -426,7 +466,15 @@ def filtered_vacancy_sql(filters, cohort=None, actor=None):
             USING(vacancy_id) ORDER BY match_order.ordinal NULLS LAST,""")
         template = template.replace("ORDER BY /* output_order */", "ORDER BY entries.skill_ordinal NULLS LAST, /* output_order */")
         parameters.extend([parameter("rank_issuer", actor[0]), parameter("rank_subject", actor[1])])
-    return ordered_vacancy_sql(template.replace("/* browse_filters */",predicates), filters["sort"]), parameters
+    if cohort in ("CURRENT","HISTORICAL"):
+        predicates=predicates.replace("public.website_vacancy_cohort(vacancy_id) = :cohort", "true")
+        template=template.replace("WHERE ((v.source_namespace", "WHERE public.website_vacancy_cohort(v.id)=:cohort AND ((v.source_namespace",1)
+    template=template.replace("/* browse_filters */",predicates)
+    if actor is not None:
+        template=skills_browse_sql(template)
+        if not any(p["name"]=="rank_issuer" for p in parameters):
+            parameters.extend([parameter("rank_issuer",actor[0]),parameter("rank_subject",actor[1])])
+    return ordered_vacancy_sql(template, filters["sort"]), parameters
 
 # Exact owner/profile recovery uses the same projection, including supported expired
 # observations. It never makes an expired observation a recommendation.
@@ -1093,6 +1141,9 @@ def decode_row(row):
     item["cohort"] = values[45] if len(values)>45 else "UNAVAILABLE"
     item["expiresAt"] = values[46] if len(values)>46 else None
     item["_comparisonSource"] = values[47] if len(values)>47 else None
+    if len(values)>50:
+        item["skillsExclusion"]=json.loads(values[48]) if values[48] else None
+        item["comparison"]=json.loads(values[50]) if values[50] else None
     item["applicationUrl"] = safe_link(item.get("applicationUrl"))
     item["explanation"] = explain_vacancy(item)
     for key in ("reasons", "unknowns"):
@@ -1316,10 +1367,18 @@ def read_page(event, client):
     source = query.get("source", "ALL")
     status = query.get("status", "ALL")
     cohort = query.get("cohort", "ALL" if "vacancyId" in query else "CURRENT")
+    skills=query.get("skills","NORMAL")
     if source not in ("ALL", "LINKEDIN", "HIMALAYAS", "CAREER_BOARDS") or status not in (
             "CANDIDATES", "SHORTLIST", "ALL", "EXCLUDED", "UNASSESSED"):
         return response(400, {"error": "Choose a supported source and list scope"})
     try:
+        if skills not in ("NORMAL","EXCLUDED"):
+            raise ValueError("Unsupported Skills selection")
+        expected=query.get("expectedCalculationId", "")
+        if "expectedCalculationId" in query:
+            integer(expected,1,9007199254740991)
+        if "expectedCalculationId" in query and "vacancyId" not in query:
+            raise ValueError("Calculation identity requires exact lookup")
         limit = integer(query.get("limit", "20"), 1, MAX_PAGE)
         offset = integer(query.get("offset", "0"), 0, MAX_OFFSET)
         vacancy_id = integer(query["vacancyId"], 1, 9007199254740991) if "vacancyId" in query else None
@@ -1336,24 +1395,33 @@ def read_page(event, client):
         sql, filter_parameters = filtered_vacancy_sql(filters, cohort, (session_context(event)["issuer"], owner_subject(event)))
         result = client.execute_statement(
             resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
-            database="job_agent", sql=VACANCY_LOOKUP_SQL if vacancy_id is not None else sql,
+            database="job_agent", sql=skills_browse_sql(VACANCY_LOOKUP_SQL) if vacancy_id is not None else sql,
             parameters=[{"name": "profile", "value": {"stringValue": profile}},
                         parameter("source", source), parameter("status", status),
                         {"name": "limit", "value": {"longValue": limit + 1}},
                         {"name": "offset", "value": {"longValue": offset}}] + owner_parameters(
                             event, client, os.environ["DB_READER_SECRET_ARN"], profile)
-                       + ([parameter("vacancy_id", vacancy_id)] if vacancy_id is not None else filter_parameters))
+                       + ([parameter("vacancy_id", vacancy_id),parameter("rank_issuer",session_context(event)["issuer"]),
+                           parameter("rank_subject",owner_subject(event))] if vacancy_id is not None else filter_parameters)
+                       + [parameter("skills",skills),parameter("skills_exact","true" if vacancy_id is not None else "false"),
+                          parameter("expected_calculation",expected)])
         records = result.get("records", [])
+        if not records or any(len(row)<51 for row in records) or not cell_value(records[0][49]):
+            raise ValueError("Missing Skills selection projection")
         cohort_state = cell_value(records[0][44]) if records and len(records[0])>44 else "UNAVAILABLE"
         if cohort in ("CURRENT","HISTORICAL") and cohort_state != "AVAILABLE":
             return response(503, {"error":"Current/archive classification is unavailable; existing decisions remain accessible.",
                                   "code":"COHORT_UNAVAILABLE"})
         items = [item for row in records if (item := decode_row(row))]
-        attach_comparisons(event, client, profile, items[:limit], vacancy_id is not None)
+        # Comparisons and exclusion reasons already share the selection statement snapshot.
+        for item in items:
+            item.pop("_comparisonSource",None)
         if vacancy_id is None:
             items = [summary_item(item) for item in items]
         total = cell_value(records[0][24]) if records and len(records[0]) >= 25 else len(items)
         body = {"profile": profile, "source": source, "status": status, "cohort":cohort,
+                "skills":skills,
+                "skillsCounts":json.loads(cell_value(records[0][49])) if records and len(records[0])>49 else None,
                 "offset":offset, "total": total, "items": items[:limit],
                 "nextOffset": None,
                 "enrichment": json.loads(cell_value(records[0][36]) or "{}") if records and len(records[0]) > 36 else {}}
@@ -1690,43 +1758,6 @@ SKILL_LEVELS = ("NOT_ASSESSED", "NONE", "BASIC", "GOOD", "EXCELLENT")
 SKILL_SCOPES = ("alex-de", "alex-at", "ALL")
 
 
-# One bounded secondary read for the returned page; no inventory/history/Java refresh.
-COMPARISONS_SQL = """SELECT coalesce(jsonb_object_agg(i.vacancy::text,public.skills_read(
- :issuer,:subject,:profile,:action,jsonb_build_object('vacancyId',i.vacancy,'sourceId',i.source),:legacy_owner)),'{}')::text
- FROM jsonb_to_recordset(CAST(:items AS jsonb)) i(vacancy bigint,source bigint)"""
-
-
-def attach_comparisons(event, client, profile, items, details):
-    identities = [{"vacancy": item["vacancyId"], "source": item.get("_comparisonSource")} for item in items
-                  if type(item.get("_comparisonSource")) is int]
-    for item in items:
-        item["comparison"] = {"state": "UNAVAILABLE", "additionalRequirementsUnknown": True}
-    if identities:
-        try:
-            records = client.execute_statement(resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
-                database="job_agent", sql=COMPARISONS_SQL, parameters=[parameter("issuer", session_context(event)["issuer"]),
-                    parameter("subject", owner_subject(event)), parameter("profile", profile),
-                    parameter("action", "card" if details else "card_summary"), parameter("items", json.dumps(identities)),
-                    parameter("legacy_owner", os.environ.get("LEGACY_FEEDBACK_OWNER_SUB", ""))]).get("records", [])
-            results = json.loads(cell_value(records[0][0]))
-            for item in items:
-                value = results.get(str(item["vacancyId"]))
-                if isinstance(value, dict):
-                    if details and isinstance(value.get("items"), list):
-                        original_count=len(value["items"])
-                        while value["items"] and len(json.dumps(value,separators=(",",":")).encode("utf-8"))>22000:
-                            value["items"].pop()
-                        if len(value["items"])<original_count:
-                            value["pageTruncated"]=True
-                            value["nextOffset"]=(value.get("offset",0)+len(value["items"])) if value["items"] else None
-                            value["detailsUnavailable"]=not value["items"]
-                    item["comparison"] = value
-        except Exception:
-            # Keep vacancies/decisions usable, never interpret failed reads as zero gaps.
-            print("Skills comparison read unavailable")
-    for item in items:
-        item.pop("_comparisonSource", None)
-
 
 def skills_json(body):
     def unique(pairs):
@@ -1834,7 +1865,7 @@ def read_skills(event, client):
         return response(403, {"error": "Owner access required"})
     query = event.get("queryStringParameters") or {}
     try:
-        if set(query) - {"view", "profile", "action", "offset", "limit", "skillId", "vacancyId", "sourceId"} or query.get("view") != "skills":
+        if set(query) - {"view", "profile", "action", "offset", "limit", "skillId", "vacancyId", "sourceId", "expectedCalculationId"} or query.get("view") != "skills":
             raise ValueError("Invalid query fields")
         scope = query.get("profile", "alex-de")
         action = query.get("action", "inventory")
@@ -1849,7 +1880,10 @@ def read_skills(event, client):
             if scope == "ALL": raise ValueError("Comparison requires one profile")
             args["vacancyId"] = integer(query["vacancyId"], 1, 9007199254740991)
             args["sourceId"] = integer(query["sourceId"], 1, 9007199254740991)
-        elif "vacancyId" in query or "sourceId" in query:
+            if "expectedCalculationId" in query:
+                integer(query["expectedCalculationId"],1,9007199254740991)
+                args["expectedCalculationId"]=query["expectedCalculationId"]
+        elif "vacancyId" in query or "sourceId" in query or "expectedCalculationId" in query:
             raise ValueError("Unexpected vacancy identity")
     except (ValueError, KeyError, TypeError):
         return response(400, {"code": "SKILLS_INVALID", "error": "Choose a supported skills scope, action and page."})

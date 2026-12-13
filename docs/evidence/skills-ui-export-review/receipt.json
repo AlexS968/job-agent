@@ -1,0 +1,113 @@
+{
+  "branch": "codex/skills-ui-export",
+  "head": "680d7b28884f63de64371c7bb0f48f21acb5a666",
+  "trackedChanges": [
+    "docs/BUGS.md",
+    "docs/SKILL_MATCH_HANDOFF.md",
+    "infra/page/lambda/app.js",
+    "infra/page/lambda/index.html",
+    "infra/page/lambda/style.css",
+    "infra/page/tests/presentation.test.js",
+    "infra/page/tests/session-app.test.js",
+    "infra/page/tests/skills-v2-browser.cjs"
+  ],
+  "newFiles": [
+    "infra/page/tests/skills-selector-browser.cjs"
+  ],
+  "source": {
+    "infra/page/lambda/app.js": "0a8ba634683ec6188807030846050460b4f6546e1c5e83c46f5139d50761e308",
+    "infra/page/lambda/index.html": "e08d0fb796b2a114ddfd54ddacda6f8e2e18504c64365594fc99dde0f414b277",
+    "infra/page/lambda/style.css": "d8b5f56f8e340cf3604a9e4abae4f770278495fbf41f155d86596e3442b4b3a9",
+    "infra/page/tests/presentation.test.js": "46060538ca8589f5b9e817f93e3132038655ad353d1c50cfe4e6386b5dc821ba",
+    "infra/page/tests/session-app.test.js": "3a9c5884c63dd976887f61097abf5c8b713440fa25b61c51955088306c30d244",
+    "infra/page/tests/skills-selector-browser.cjs": "c836f76501aed312ab57b1bdb6e8f20c866ffe2dff41d979ec1cb014c3f6d406",
+    "infra/page/tests/skills-v2-browser.cjs": "4eeb4c559c420c30cef9401abc73c01a342778267f71760683809737a4b2141d"
+  },
+  "sourceIdentity": "4d91476c5974f3f6afd5049e51485deeb25bef937b08b7d31d4ada4c11d696c4",
+  "backendSourceIdentity": "30270b916d4a31d2393e302d3450f5ddc09ddef6a1f5cd0fe6aadfaf67bed49a",
+  "backendManifestFiles": {
+    "infra/page/lambda/handler.py": "1397560cb1623def305c5eb69440602b81259b38924b23b73031d1589c2927c1",
+    "infra/page/skills_permissions.py": "506496afb1237cbea680e9fbe1ee1f312c0e2682cd49d04da178c3c021635a8f",
+    "infra/page/test_comparison_handler.py": "18ba2ac341322fbcbc297bd64dff06c0f79c9e2167ff16b630b31cdbd6d6be6a",
+    "infra/page/test_handler.py": "87ad89d7205e4754e7ec330866c89643c4c91fade3058a04ae7e7d629bfc3ed3",
+    "infra/page/test_skills_exclusion_handler.py": "420a76f1b3418eb92b4c91aa0887957da9a0e855734abfe44e26b6a9f0116829",
+    "infra/page/test_skills_exclusion_sql.py": "c87d37314a3b9e0c2896614bdc0949f7ae9a9798e436e497907394d74beaa653",
+    "infra/page/test_skills_permissions.py": "b4e20fac3c192f2f546c2ecc03d701f92993aa92da5d680c20cd2a9826df0779",
+    "infra/page/test_sql_integration.py": "2a14d84ddd28c8145984c1314bbd52f182ebc8f3b0529bf5ec66ab70b54fdf3d",
+    "infra/page/tests/skills_exclusion_benchmark.py": "c75538c86200ba8a915afb82da9876a9e1c26ef1af62ed3099d8a0ad5968e043",
+    "infra/page/tests/skills_exclusion_browser_server.py": "56ac8aaf460f3c4e6d3be532d80e31b1a59dfeb5a4dfc5b059d95c9363966a6c",
+    "infra/page/tests/skills_exclusion_legacy_renderer.py": "c1d3a18dde637cb595b029e9d1f68163af777ddb204a4bb65d9ac4fe40672ab2",
+    "infra/telegram/telegram_browsing.py": "01f3a6b0b55bd54ff6904449686c225db25d094936d0fb18b5345f4f562e38df",
+    "infra/telegram/test_comparisons.py": "c0c43de2c633be2380158e34b3dc6343a946ba33b44110a9f9280f444a62b998",
+    "src/main/resources/db/migration/V59__automatic_skills_exclusion.sql": "e1d4083aef4da3581d52d6e365e54033795261c39254a3b8761cae6c590e470b"
+  },
+  "all14BackendFilesVerifiedBeforeAndAfter": true,
+  "backendFilesEdited": false,
+  "frontendMatchesTestedOverlay": false,
+  "testedOverlay": "Historical pre-F1 only; current F1 covered by targeted production-JavaScript test.",
+  "unrelatedTrackedFilesPreserved": true,
+  "appliedMigrationsPythonSqlTerraformTelegramPreservedInFrontend": true,
+  "trackedWhitespace": "PASS",
+  "untrackedWhitespace": "PASS",
+  "node": {
+    "result": "1/1 targeted F1 PASS",
+    "command": "node --test --test-name-pattern='Details refresh read failure remains visible and reopening retries' infra/page/tests/presentation.test.js",
+    "log": "/private/tmp/job-agent-skills-ui-export-f1/green.log"
+  },
+  "browserInventory": {
+    "result": "NOT RERUN after F1 (owner scope); see historicalPreF1Evidence"
+  },
+  "browserSelector": {
+    "result": "NOT RERUN after F1 (owner scope); see historicalPreF1Evidence"
+  },
+  "failuresAndCorrections": "Preserved in handoff and original per-attempt logs; earlier candidate/partial-overlay runs are not final receipts.",
+  "remaining": [
+    "Independent affected frontend review",
+    "Normal PR/main CI/Sonar",
+    "Compatible coordinated release and owner acceptance",
+    "Frequency/cursor enhancement deferred",
+    "Native Word/Excel acceptance not performed",
+    "Backend accepted-deferred R2 remains separately recorded"
+  ],
+  "digestDelivery": "disabled; unchanged",
+  "commitPushDeploy": "none",
+  "historicalPreF1Evidence": {
+    "sourceIdentity": "77c29add48d93e4009beb7865ba0d9b0c001bd4b33969f8559e9c506be4f5055",
+    "receipt": "/private/tmp/job-agent-skills-ui-export-f1/previous-receipt.json",
+    "node": {
+      "result": "109/109 PASS",
+      "log": "node-final.log",
+      "sourceUnchanged": true
+    },
+    "browserInventory": {
+      "result": "PASS",
+      "log": "browser-inventory-pinned.log"
+    },
+    "browserSelector": {
+      "result": "PASS",
+      "log": "browser-selector-pinned.log"
+    }
+  },
+  "correction": {
+    "finding": "F1 only",
+    "changed": [
+      "infra/page/lambda/app.js",
+      "infra/page/tests/presentation.test.js",
+      "docs/SKILL_MATCH_HANDOFF.md"
+    ],
+    "red": "reproduced stuck loading",
+    "green": "visible read error + close/reopen retry",
+    "otherFindings": "unchanged"
+  },
+  "F1Preservation": {
+    "onlyThreeExpectedFilesChanged": [
+      "docs/SKILL_MATCH_HANDOFF.md",
+      "infra/page/lambda/app.js",
+      "infra/page/tests/presentation.test.js"
+    ],
+    "allOtherPriorTrackedAndUntrackedFilesUnchanged": true,
+    "backend14FilesUnchanged": true,
+    "trackedWhitespace": "PASS",
+    "untrackedWhitespace": "PASS"
+  }
+}

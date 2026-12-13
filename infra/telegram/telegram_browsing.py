@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit, urlencode
 COPY = {
     "en": {
         "brand": "Job Agent AI", "intro": "New arrivals only. For review uses the selected profile; Needs assessment keeps unresolved cases separate. Source work-country conditions and personal work authorization are separate facts.",
-        "SHOW": "For review", "ASSESS": "Needs assessment", "PROFILES": "Search profile", "MENU": "Menu", "HELP": "Help",
+        "SKILLS_EXCLUDED": "Excluded by Skills", "SHOW": "For review", "ASSESS": "Needs assessment", "PROFILES": "Search profile", "MENU": "Menu", "HELP": "Help",
         "website": "Open website", "PROFILE_DE": "Germany", "PROFILE_AT": "Austria",
         "DETAILS": "Details", "COLLAPSE": "Collapse", "NEXT": "Next →", "BACK": "← Back", "posting": "Open posting ↗",
         "help": "Choose a search profile, then For review or Needs assessment. Details expands the same card. Back returns to visited cards; Next moves forward. Nothing is marked reviewed by browsing. Old or uncertain screens: send /start again. Choose your interface language below.",
@@ -31,7 +31,7 @@ COPY = {
     },
     "de": {
         "brand": "Job Agent AI", "intro": "Nur neue Eingänge. Zur Prüfung nutzt das Suchprofil; Bewertung ausstehend hält ungeklärte Fälle getrennt. Arbeitsländer laut Quelle und persönliche Arbeitserlaubnis sind getrennte Fakten.",
-        "SHOW": "Zur Prüfung", "ASSESS": "Bewertung ausstehend", "PROFILES": "Suchprofil", "MENU": "Menü", "HELP": "Hilfe",
+        "SKILLS_EXCLUDED": "Durch Kenntnisse ausgeschlossen", "SHOW": "Zur Prüfung", "ASSESS": "Bewertung ausstehend", "PROFILES": "Suchprofil", "MENU": "Menü", "HELP": "Hilfe",
         "website": "Website öffnen", "PROFILE_DE": "Deutschland", "PROFILE_AT": "Österreich",
         "DETAILS": "Details", "COLLAPSE": "Einklappen", "NEXT": "Weiter →", "BACK": "← Zurück", "posting": "Anzeige öffnen ↗",
         "help": "Suchprofil wählen, dann Zur Prüfung oder Bewertung ausstehend. Details erweitert dieselbe Karte. Zurück zeigt besuchte Karten; Weiter geht vorwärts. Lesen markiert nichts als geprüft. Alte oder unklare Ansichten: erneut /start senden. Sprache unten wählen.",
@@ -105,6 +105,9 @@ LANGUAGES = {"LANG_EN": "English", "LANG_DE": "Deutsch", "LANG_RU": "Русск�
 SALARY_COPY = {'en': {'SALARY_NOT_COMPARABLE': 'Pay is stated but cannot be compared with the profile currency or period; no conversion is assumed.', 'SALARY_EVIDENCE_UNRESOLVED': 'Source pay evidence is incomplete or conflicting; inspect Details.', 'SALARY_FACTS_UNAVAILABLE': 'Stored pay facts are unavailable; this does not mean the source omitted pay.', 'BASE': 'base salary'}, 'de': {'SALARY_NOT_COMPARABLE': 'Die Vergütung ist angegeben, aber Währung oder Zeitraum sind nicht mit dem Profil vergleichbar; keine Umrechnung wird angenommen.', 'SALARY_EVIDENCE_UNRESOLVED': 'Die Vergütungsbelege sind unvollständig oder widersprüchlich; Details prüfen.', 'SALARY_FACTS_UNAVAILABLE': 'Gespeicherte Vergütungsfakten sind nicht verfügbar; das bedeutet nicht, dass die Quelle keine Vergütung nennt.', 'BASE': 'Grundgehalt'}, 'ru': {'SALARY_NOT_COMPARABLE': 'Оплата указана, но её валюта или период несопоставимы с профилем; пересчёт не предполагается.', 'SALARY_EVIDENCE_UNRESOLVED': 'Данные об оплате неполны или противоречивы; проверьте Подробнее.', 'SALARY_FACTS_UNAVAILABLE': 'Сохранённые факты об оплате недоступны; это не означает, что источник не указал оплату.', 'BASE': 'базовая оплата'}}
 for _locale, _salary in SALARY_COPY.items():
     EVIDENCE_COPY[_locale].update(_salary)
+
+COPY["ru"]["SKILLS_EXCLUDED"]="Исключены по навыкам"
+
 
 def units(text):
     return len(text.encode("utf-16-le")) // 2
@@ -274,7 +277,16 @@ def comparison_text(value, expanded, locale):
     c=COMPARISON_COPY[locale];data=value or {"state":"UNAVAILABLE"}
     if data.get("state")=="UNAVAILABLE" and data.get("reason")=="NOT_ACTIONABLE":
         return {"en":"Other observation — outside actionable skill matching.","de":"Weitere Beobachtung — außerhalb der aktiven Bewertung.","ru":"Прочее наблюдение — вне активного сопоставления навыков."}[locale]
+    exclusion=data.get("skillsExclusion") or {}
+    excluded_label=COPY[locale]["SKILLS_EXCLUDED"] if exclusion.get("excluded") else None
     lines=["<b>"+c["title"]+"</b>: "+c.get(data.get("state"),c["UNAVAILABLE"])]
+    if excluded_label: lines.append(excluded_label)
+    if data.get("reasonContext")=="UPDATED":
+        lines.append({"en":"Skills evidence changed; these details describe the current calculation.",
+         "de":"Die Kenntnisbelege haben sich geändert; diese Details zeigen die aktuelle Berechnung.",
+         "ru":"Данные по навыкам изменились; здесь показан текущий расчёт."}[locale])
+    if expanded and data.get("identity") is not None:
+        lines.append({"en":"Calculation", "de":"Berechnung", "ru":"Расчёт"}[locale]+": "+html.escape(str(data["identity"])))
     if data.get("state")!="CURRENT":return "\n".join(lines)
     if data.get("formulaVersion") == "v2.0":
         labels = {"en": ("Match with your skills", "No score", "Preliminary", "Coverage", "Up to"),
@@ -536,7 +548,7 @@ COUNTER_COPY = {
 
 def counter_header(screen, locale):
     value = screen.get("counters")
-    if not value or screen.get("filter") not in ("NORMAL", "ASSESSMENT"):
+    if not value or screen.get("filter") not in ("NORMAL", "ASSESSMENT", "SKILLS_EXCLUDED"):
         return ""
     total, undecided, position = value.get("total"), value.get("undecided"), value.get("position")
     if type(total) is not int or type(undecided) is not int or not 0 <= undecided <= total:
@@ -565,7 +577,7 @@ def render_screen(screen, website):
     counter_locale = screen.get("locale") if screen.get("locale") in COPY else "en"
     counter_text = counter_header(screen, counter_locale)
     if counter_text:
-        header += " · " + c["SHOW" if screen["filter"] == "NORMAL" else "ASSESS"]
+        header += " · " + c["SKILLS_EXCLUDED" if screen["filter"]=="SKILLS_EXCLUDED" else "SHOW" if screen["filter"] == "NORMAL" else "ASSESS"]
         header += "\n" + counter_text
     view, actions = screen["view"], screen["actions"]
     rows = []
@@ -584,7 +596,7 @@ def render_screen(screen, website):
         card = screen["card"]
         url = safe_url(card.get("url"))
         locale = screen.get("locale") if screen.get("locale") in COPY else "en"
-        comparison=comparison_text(card.get("comparison"),screen.get("expanded"),locale)
+        comparison=comparison_text({**(card.get("comparison") or {}),"skillsExclusion":card.get("skillsExclusion")},screen.get("expanded"),locale)
         more=COMPARISON_COPY[locale]["more"]
         if safe_url(website):comparison=comparison.replace(more,'<a href="'+html.escape(website,quote=True)+'">'+html.escape(more)+'</a>')
         details = card.get("comparison") or {}
@@ -645,7 +657,7 @@ def render_screen(screen, website):
             if decision == 'NEED_MORE_INFO': button('SAVE_REASONS')
             button('CANCEL')
         elif view == 'DECISIONS':
-            for key in ('FILTER_INTERESTED','FILTER_NEED_MORE_INFO','FILTER_NOT_INTERESTED','SHOW','ASSESS','MENU'):
+            for key in ('FILTER_INTERESTED','FILTER_NEED_MORE_INFO','FILTER_NOT_INTERESTED','SHOW','ASSESS','SKILLS_EXCLUDED','MENU'):
                 button(key)
         else:
             for key in ('RETRY','REFRESH','CANCEL','MENU'):
@@ -690,6 +702,7 @@ def render_screen(screen, website):
                 navigation()
             button("SHOW")
             button("ASSESS")
+            button("SKILLS_EXCLUDED")
             button("PROFILES", c["PROFILES"] + ": " + profile + " ▾")
             button("MY_DECISIONS")
             button("HELP")

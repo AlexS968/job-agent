@@ -61,10 +61,11 @@ function restoreAuthority(metadata, {replaced = false} = {}) {
 }
 function clearPrivateViews(reason) {
   clearSkillsPrivate();
+  document.querySelector("#skills-list-counts").textContent="";
   const hadAuthority=Boolean(sessionEpoch);
   readRecovery.cancel();
   sessionEpoch = undefined; feedbackOwner = undefined;
-  vacancyRequest++; reportRequest++; marketRequest++;
+  vacancyRequest++; vacancyContext++; reportRequest++; marketRequest++;
   offset = 0; visitedOffsets = []; nextOffset = null; yieldOffset = 0;
   for (const id of ["items", "yield-items", "quality-details", "source-report-rows", "source-report-boards", "market-analysis-rows", "market-analysis-boards", "enrichment-status"])
     document.querySelector("#"+id)?.replaceChildren();
@@ -178,10 +179,11 @@ function clearResolvedDecision(owner, request) {
   return false;
 }
 
-async function readRecoveryVacancy(owner, selectedProfile, vacancyId, purpose="recovery") {
+async function readRecoveryVacancy(owner, selectedProfile, vacancyId, purpose="recovery", expectedCalculationId=null) {
   const requestToken = sessionEpoch;
   if (!owner || owner!==feedbackOwner || !requestToken) return null;
   const query = new URLSearchParams({profile:selectedProfile,source:"ALL",status:"ALL",vacancyId:String(vacancyId),limit:"1"});
+  if(expectedCalculationId!==null)query.set("expectedCalculationId",skillsCalculationId(expectedCalculationId));
   const response = await readFetch("/vacancies?" + query, {cache:"no-store"});
   if (!response.ok) throw Error(purpose==="details" ? (response.status===413 ? "Stored details exceed the byte limit. Use the original posting; navigation and saved decisions are unchanged." : "Stored details could not be loaded. Close and reopen to retry.") : "Current context could not be refreshed. The saved request is retained.");
   const page = await response.json();
@@ -429,6 +431,7 @@ function feedbackEditor(item, selectedProfile, replaceCard, onSaved) {
   return section;
 }
 const vacancyControls = {
+  skills: {id:"vacancy-skills", initial:"NORMAL"},
   source: {id:"vacancy-source", initial:"ALL"}, status: {id:"vacancy-status", initial:"ALL"},
   publication: {id:"vacancy-publication", initial:"ALL"}, publishedFrom: {id:"vacancy-published-from", initial:""},
   publishedTo: {id:"vacancy-published-to", initial:""}, reviewed: {id:"vacancy-reviewed", initial:"ALL"},
@@ -436,7 +439,7 @@ const vacancyControls = {
   arrangement: {id:"vacancy-arrangement", initial:"ALL"}, ownerDecision: {id:"vacancy-owner-decision", initial:"ALL"},
   sort: {id:"vacancy-sort", initial:"DEFAULT"},
 };
-let vacancyRequest = 0;
+let vacancyRequest = 0, vacancyContext = 0;
 function vacancySelection() {
   return {cohort,...Object.fromEntries(Object.entries(vacancyControls).map(([key,control]) => [key,document.querySelector("#"+control.id).value]))};
 }
@@ -461,6 +464,7 @@ function publicationRangeState() {
   }
 }
 function reloadVacancies() {
+  vacancyContext++;
   renderFilterChips();
   readRecovery.cancel(); offset = 0; visitedOffsets = []; nextOffset = null; return load();
 }
@@ -484,6 +488,7 @@ async function load() {
   document.querySelectorAll("[data-profile]").forEach(button =>
     button.setAttribute("aria-pressed", String(button.dataset.profile === profile)));
   state.textContent = "Loading vacancies…";
+  document.querySelector("#skills-list-counts").textContent="";
   more.hidden = true; previousButton.hidden = true;
   retry.hidden = true;
   try {
@@ -496,6 +501,7 @@ async function load() {
     if (!response.ok) throw Error("Vacancies could not be loaded. Please retry later.");
     const page = await response.json();
     if (!isCurrent()) return;
+    renderSkillsListCounts(page,selection.skills);
     const enrichment = document.querySelector("#enrichment-status");
     enrichment.replaceChildren(renderEnrichmentStatus(page.enrichment || {}));
     enrichment.hidden = !sessionEpoch;
@@ -668,13 +674,13 @@ function comparisonSummary(value) {
   else rows.push("Counts describe stored requirement groups, not a suitability score.");
   return rows;
 }
-function comparisonPanel(value, details=false, item=null, selectedProfile=null, onState=null) {
+function comparisonPanel(value, details=false, item=null, selectedProfile=null, onState=null, onContextChanged=null) {
   const panel=document.createElement("section");panel.className="skills-comparison";
   if(item)panel.dataset.vacancy=String(item.vacancyId);
   if(value?.sourceId!=null)panel.dataset.source=String(value.sourceId);panel.setAttribute("aria-label","Skills comparison");
   for(const line of comparisonSummary(value))panel.append(paragraph(line));
   if(!details || value?.state!=="CURRENT")return panel;
-  const owner=feedbackOwner, epoch=sessionEpoch, generation=comparisonEpoch;let loading=false;
+  const owner=feedbackOwner, epoch=sessionEpoch, generation=comparisonEpoch, listRequest=vacancyContext;let loading=false;
   const rows=document.createElement("div"), state=paragraph("");panel.append(rows,state);
   function displayPage(data) {
     if(data.state!=="CURRENT") {panel.replaceChildren(...comparisonSummary(data).map(paragraph));if(onState)onState(data);return;}
@@ -706,7 +712,7 @@ function comparisonPanel(value, details=false, item=null, selectedProfile=null, 
             try {
               const pending=readSkillPending(owner);
               if(pending)throw Error("An earlier save needs confirmation in Skills. Reopen Skills to retry that request.");
-              const current=await skillsRead("card",{vacancyId:item.vacancyId,sourceId:data.sourceId},selectedProfile);
+              const current=await skillsRead("card",{vacancyId:item.vacancyId,sourceId:data.sourceId,...calculationArguments(item)},selectedProfile);
               if(!validCard())return;
               if(current.state!=="CURRENT"||current.identity!==data.identity||current.sourceRevision!==data.sourceRevision)
                 throw Error("The requirement context changed. Reopen current Details before correcting it.");
@@ -760,9 +766,11 @@ function comparisonPanel(value, details=false, item=null, selectedProfile=null, 
       button.addEventListener("click",async()=>{
         if(loading || feedbackOwner!==owner || sessionEpoch!==epoch || generation!==comparisonEpoch || selectedProfile!==profile)return;loading=true;button.disabled=true;
         try {
-          const page=await skillsRead("card",{vacancyId:String(item.vacancyId),sourceId:String(data.sourceId),offset:String(data.nextOffset)},selectedProfile);
-          if(feedbackOwner!==owner || sessionEpoch!==epoch || generation!==comparisonEpoch || selectedProfile!==profile || !panel.isConnected)return;
+          const page=await skillsRead("card",{vacancyId:String(item.vacancyId),sourceId:String(data.sourceId),offset:String(data.nextOffset),...calculationArguments(item)},selectedProfile);
+          if(feedbackOwner!==owner || sessionEpoch!==epoch || generation!==comparisonEpoch || selectedProfile!==profile || !panel.isConnected || listRequest!==vacancyContext)return;
           button.remove();
+          if(page.state==="CONTEXT_CHANGED"){panel.replaceChildren(paragraph("Source context changed. Reload the current vacancy before reading evidence."));if(onContextChanged)await onContextChanged();return;}
+          if(page.reasonContext==="UPDATED" && page.identity!==value.identity){panel.replaceChildren(paragraph("Skills calculation updated. Close and reopen Details for the current calculation; earlier evidence is not current."));if(onState)onState({state:"PENDING"});return;}
           if(page.state!=="CURRENT"){displayPage(page);return;}
           if(page.identity!==value.identity || page.inventoryRevision!==value.inventoryRevision || page.dictionaryVersion!==value.dictionaryVersion) {panel.replaceChildren(paragraph("Comparison identity changed. Close and reopen Details."));if(onState)onState({state:"PENDING"});return;}
           displayPage(page);
@@ -773,8 +781,31 @@ function comparisonPanel(value, details=false, item=null, selectedProfile=null, 
   }
   displayPage(value);return panel;
 }
+function skillsCalculationId(value) {
+  if(typeof value!=="string" || !/^[1-9][0-9]*$/.test(value))throw Error("Skills calculation identity is unavailable. Reload the current vacancy.");
+  return value;
+}
+function renderSkillsListCounts(page,selection) {
+  const counts=page.skillsCounts;
+  if(page.skills!==selection || !counts || !Number.isSafeInteger(counts.normal) || counts.normal<0 ||
+      !Number.isSafeInteger(counts.excluded) || counts.excluded<0 || page.total!==counts[selection==="EXCLUDED"?"excluded":"normal"]) {
+    throw Error("Skills list counts are unavailable or inconsistent. Retry this read.");
+  }
+  document.querySelector("#skills-list-counts").textContent=`Normal: ${counts.normal} · Excluded by Skills: ${counts.excluded} · Selected list total: ${page.total}`;
+}
+function skillsExclusionText(value) {
+  if(!value)return "";
+  if(value.excluded===true)return `Excluded by Skills · ${value.blockerCount} mandatory requirement group(s) not met. Open Details for current evidence.`;
+  return ({NOT_ACTIVATED:"Skills matching is not enabled.",NO_EVIDENCE:"No current Skills evidence; not excluded by Skills.",
+    REQUIREMENTS_UNAVAILABLE:"Skills evidence is unavailable; not excluded by Skills.",CALCULATION_REQUIRED:"Skills calculation pending; not excluded by Skills.",
+    STALE_EVIDENCE:"Skills calculation needs refreshing; not excluded by Skills.",NO_MANDATORY_BLOCKER:"Not excluded by Skills."})[value.reason] || "Skills exclusion evidence is unavailable.";
+}
+function calculationArguments(item) {
+  const expected=item.expectedCalculationId??item.skillsExclusion?.calculationId;
+  return expected==null?{}:{expectedCalculationId:skillsCalculationId(expected)};
+}
 function renderVacancy(item, selectedProfile, card = document.createElement("article")) {
-  card.replaceChildren(); card.className="vacancy-card";
+  card.replaceChildren(); card.className="vacancy-card";card.dataset.vacancy=String(item.vacancyId);
   const badge=paragraph(savedDecisionText(item,selectedProfile));badge.className="decision-badge";card.append(badge);
   const heading=document.createElement("h3");
   const postingLink = outboundLink(item.url, item.title);
@@ -789,6 +820,7 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
   const facts=document.createElement("div");facts.className="card-facts";
   for (const value of [location,[arrangement,item.sourceFacts?.contract,item.sourceFacts?.workload].filter(Boolean).join(" · "),payText(item),cardDate(item)]) facts.append(paragraph(value));
   card.append(facts);
+  const exclusion=paragraph(skillsExclusionText(item.skillsExclusion));exclusion.className="skills-exclusion";card.append(exclusion);
   const compactComparison=comparisonPanel(item.comparison);card.append(compactComparison);
   const explanation=item.explanation || {questions:[],exclusions:[]};
   const conditions={SALARY_UNKNOWN:"Salary",SALARY_NOT_COMPARABLE:"Pay comparison",WORK_ELIGIBILITY_UNCONFIRMED:"Work country",
@@ -807,10 +839,29 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
   }
   const details=document.createElement("details"), detailsLabel=document.createElement("summary"), content=document.createElement("div");
   detailsLabel.textContent="Details";details.append(detailsLabel,content);
+  const cardOwner=feedbackOwner,cardEpoch=sessionEpoch,cardRequest=vacancyContext;
+  const cardCurrent=()=>cardOwner===feedbackOwner&&cardEpoch===sessionEpoch&&selectedProfile===profile&&cardRequest===vacancyContext&&card.isConnected!==false&&selectedView()==="vacancies";
+  async function refreshCurrentCard() {
+    if(!cardCurrent())return;
+    content.replaceChildren(paragraph("Source context changed. Reading the current vacancy before showing evidence…"));
+    try {
+      const current=await readRecoveryVacancy(cardOwner,selectedProfile,item.vacancyId,"details");
+      if(!cardCurrent()||!current)return;
+      renderVacancy({...current,detailsAvailable:true},selectedProfile,card);
+      card.append(paragraph("Source context changed. Current card refreshed; open Details for its current evidence."));
+    } catch(error) {
+      if(!cardCurrent())return;
+      loaded=false;
+      content.replaceChildren(paragraph(error.message+" Close and reopen Details to retry."));
+    }
+  }
   function displayDetails(full) {
     content.replaceChildren();
+    exclusion.textContent=skillsExclusionText(full.skillsExclusion);
+    if(full.comparison?.reasonContext==="UPDATED" || full.reasonContext==="UPDATED")
+      content.append(paragraph("Skills calculation updated. These details describe the current calculation, not the earlier exclusion reason."));
     compactComparison.replaceChildren(...comparisonSummary(full.comparison).map(paragraph));
-    content.append(comparisonPanel(full.comparison,true,full,selectedProfile,data=>compactComparison.replaceChildren(...comparisonSummary(data).map(paragraph))));
+    content.append(comparisonPanel(full.comparison,true,full,selectedProfile,data=>compactComparison.replaceChildren(...comparisonSummary(data).map(paragraph)),refreshCurrentCard));
     const e=full.explanation || {};
     for (const text of [e.assessment,e.relevance,e.countryEvidence,...(e.exclusions || []),...(e.questions || []).map(localizeSalaryQuestion),e.nextAction].filter(Boolean)) content.append(paragraph(cleanEvidence(text)));
     content.append(paragraph("Facts are source claims and may be unverified. Advertised location and worldwide remote scope do not establish personal work authorization."));
@@ -821,19 +872,28 @@ function renderVacancy(item, selectedProfile, card = document.createElement("art
     if (full.summaryTruncated) content.append(paragraph("Some display text was shortened. The original posting remains the source of the full text."));
   }
   const comparisonGeneration=comparisonEpoch;
-  let loaded=!(item.detailsAvailable || (item.sourceFacts?.version && !item.sourceFacts?.detail)), loading=false;
+  let loaded=!item.skillsExclusion && !(item.detailsAvailable || (item.sourceFacts?.version && !item.sourceFacts?.detail)), loading=false;
   if (loaded) displayDetails(item);
   details.addEventListener("toggle",async()=>{
     detailsLabel.textContent=details.open ? "Collapse" : "Details";
     if (!details.open || loaded || loading) return;
     loading=true;content.replaceChildren(paragraph("Loading stored details…"));
     try {
-      const refreshed=await readRecoveryVacancy(feedbackOwner,selectedProfile,item.vacancyId,"details");
-      if (!refreshed) {content.replaceChildren();return;}
-      if (refreshed.reviewContext?.hash!==item.reviewContext?.hash) {content.replaceChildren(paragraph("Source context changed. Reload this vacancy before using its details."));return;}
+      const expected=calculationArguments(item).expectedCalculationId??null;
+      const refreshed=await readRecoveryVacancy(cardOwner,selectedProfile,item.vacancyId,"details",expected);
+      if(!cardCurrent()||!refreshed)return;
+      if (refreshed.reviewContext?.hash!==item.reviewContext?.hash) {await refreshCurrentCard();return;}
+      if(item.skillsExclusion?.sourceId!=null) {
+        const reason=await skillsRead("card",{vacancyId:String(item.vacancyId),sourceId:String(item.skillsExclusion.sourceId),...calculationArguments(item)},selectedProfile);
+        if(!cardCurrent())return;
+        if(reason.state==="CONTEXT_CHANGED" || (reason.sourceId!=null && refreshed.comparison?.sourceId!=null && String(reason.sourceId)!==String(refreshed.comparison.sourceId)) || (reason.sourceRevision && refreshed.comparison?.sourceRevision && reason.sourceRevision!==refreshed.comparison.sourceRevision)) {await refreshCurrentCard();return;}
+        refreshed.comparison=reason;
+        refreshed.skillsExclusion=reason.skillsExclusion||refreshed.skillsExclusion;
+        refreshed.expectedCalculationId=expected;
+      }
       if(comparisonGeneration!==comparisonEpoch)refreshed.comparison={state:"PENDING"};
       displayDetails(refreshed);loaded=true;
-    } catch (error) {content.replaceChildren(paragraph(error.message));}
+    } catch (error) {if(cardCurrent())content.replaceChildren(paragraph(error.message));}
     finally {loading=false;}
   });
   card.append(details);
@@ -1041,6 +1101,7 @@ let reportRequest = 0;
 let skillsScope = ["alex-de","alex-at","ALL"].includes(new URLSearchParams(location.search).get("skillProfile"))?new URLSearchParams(location.search).get("skillProfile"):"alex-de", skillsMode = "inventory", skillsOffset = 0, skillsNext = null;
 let skillEntries = [], skillBody = null, skillEditorRow = null, skillEditorSkill = null, skillEditorStatus = null, skillEditorSave = null, skillEditorSaved = false;
 let skillsPrevious = [], skillsListGeneration = 0, skillsEditorGeneration = 0, skillsWriteBusy = false;
+let skillsReadsBusy = 0, skillsExportBusy = false, skillsExportGeneration = 0, skillsExportUrl = null;
 const skillsState = document.querySelector("#skills-state"), skillsEditor = document.querySelector("#skills-editor");
 const skillsPendingPrefix = "job-agent-skills-pending-v1:";
 const skillLevels = ["NOT_ASSESSED", "NONE", "BASIC", "GOOD", "EXCELLENT"];
@@ -1065,12 +1126,45 @@ function skillSelect(options, value) {
 function skillInput(type, value="") { const input=document.createElement("input");input.type=type;input.value=value??"";return input; }
 function skillsActive(owner, epoch) { return owner===feedbackOwner && epoch===sessionEpoch && selectedView()==="skills"; }
 function clearSkillsPrivate() {
-  skillsListGeneration++;skillsEditorGeneration++;skillsWriteBusy=false;
+  skillsListGeneration++;skillsEditorGeneration++;skillsWriteBusy=false;skillsReadsBusy=0;
+  clearSkillExport();
+  document.querySelector("#skills-confirmation").textContent="";
   for(const id of ["skills-results","skills-editor","skills-pending-controls"]) document.querySelector("#"+id)?.replaceChildren();
   skillsEditor.replaceChildren(); skillsEditor.hidden=true;
   document.querySelector("#skills-matching-controls").replaceChildren();
   for(const id of ["skills-view","skills-pending"]) document.querySelector("#"+id).hidden=true;
   skillsOffset=0;skillsPrevious=[];skillsNext=null;skillEntries=[];skillBody=null;skillEditorRow=null;skillEditorSkill=null;skillEditorStatus=null;skillEditorSave=null;
+}
+function renderSkillsBusy() {
+  const busy = skillsReadsBusy > 0 || skillsWriteBusy || skillsExportBusy;
+  document.querySelector("#skills-view").setAttribute("aria-busy", String(busy));
+  if (skillEditorSave) skillEditorSave.setAttribute("aria-busy", String(skillsWriteBusy));
+  const copy = document.querySelector("#skills-copy");
+  copy.disabled = skillsWriteBusy || skillsExportBusy;
+  copy.setAttribute("aria-busy", String(skillsExportBusy));
+}
+function closeSkillEditor({generation = skillsEditorGeneration, focus = true} = {}) {
+  if (generation !== skillsEditorGeneration) return false;
+  const entry = skillEntries.find(item => item.skillId === skillEditorSkill);
+  skillsEditorGeneration++;
+  skillsEditor.hidden = true;
+  skillsEditor.replaceChildren();
+  // Retain a stable hidden host instead of stranding the section inside a detached row.
+  document.querySelector("#skills-view").append(skillsEditor);
+  skillEditorRow = null; skillEditorSkill = null; skillEditorStatus = null; skillEditorSave = null;
+  skillEditorSaved = false;
+  renderSkillRows();
+  if (focus) entry?.editButton?.focus?.();
+  return true;
+}
+function clearSkillExport() {
+  skillsExportGeneration++; skillsExportBusy = false;
+  if (skillsExportUrl) URL.revokeObjectURL(skillsExportUrl);
+  skillsExportUrl = null;
+  document.querySelector("#skills-export-download").hidden = true;
+  document.querySelector("#skills-export-download").removeAttribute?.("href");
+  document.querySelector("#skills-export-state").textContent = "";
+  renderSkillsBusy();
 }
 function validSkillRequest(data) {
   if(!data || !["alex-de","alex-at","ALL"].includes(data.profile) || !skillUuid(data.requestId) || data.requestId[14]!=="4" || !/^[89ab]$/.test(data.requestId[19]) || !skillUuid(data.expectedRevision)) return false;
@@ -1136,7 +1230,7 @@ function renderSkillPending() {
   } catch(error) {
     box.hidden=false;document.querySelector("#skills-pending-state").textContent="A local save record needs attention. Browsing is still available; it has not been discarded.";
     controls.append(paragraph(error.message));
-  }
+  } finally { renderSkillsBusy(); }
 }
 function skillFrequency(entry) {
   if(entry.frequencyComplete===true)return String(entry.frequencyObserved);
@@ -1148,14 +1242,20 @@ function buildSkillRow(entry) {
   const frequency=document.createElement("td");frequency.textContent=skillFrequency(entry);
   const assessment=document.createElement("td");assessment.textContent=skillAssessmentText(entry.v2??entry.assessment,entry.kind);
   const edit=document.createElement("td"),button=skillButton("Edit",()=>openSkillEditor(entry.skillId));button.setAttribute("aria-label","Edit "+entry.name);edit.append(button);
-  row.append(name,classification,frequency,assessment,edit);entry.row=row;entry.assessmentCell=assessment;entry.classificationCell=classification;
+  row.append(name,classification,frequency,assessment,edit);entry.editButton=button;entry.row=row;entry.assessmentCell=assessment;entry.classificationCell=classification;
   return entry;
 }
 async function skillsRead(action, args={}, scope=skillsScope) {
-  const query=new URLSearchParams({view:"skills",profile:scope,action,...args});
-  const response=await readFetch("/vacancies?"+query,{cache:"no-store"});
-  if(!response.ok)throw Error(response.status===403?"Skills access is unavailable for this account or profile.":"Skills could not be loaded. Retry this read; retained requests are unchanged.");
-  return response.json();
+  const owner=feedbackOwner, epoch=sessionEpoch;
+  skillsReadsBusy++; renderSkillsBusy();
+  try {
+    const query=new URLSearchParams({view:"skills",profile:scope,action,...args});
+    const response=await readFetch("/vacancies?"+query,{cache:"no-store"});
+    if(!response.ok)throw Error(response.status===403?"Skills access is unavailable for this account or profile.":"Skills could not be loaded. Retry this read; retained requests are unchanged.");
+    return await response.json();
+  } finally {
+    if(owner===feedbackOwner&&epoch===sessionEpoch){skillsReadsBusy=Math.max(0,skillsReadsBusy-1);renderSkillsBusy();}
+  }
 }
 function skillAssessmentText(payload, kind) {
   if(!payload)return "Not assessed";
@@ -1171,6 +1271,103 @@ function skillAssessmentText(payload, kind) {
   if(payload.scale==="THEORY_PRACTICE_V1")return payload.score===null?"Not assessed":`${payload.score} — ${["No knowledge","Theory only","Practical experience","Theory and practical experience"][payload.score]} (original theory/practice scale)`;
   return payload.level&&payload.level!=="NOT_ASSESSED"?"Legacy proficiency — "+(skillLevelLabels[payload.level]||payload.level):"Not assessed";
 }
+// Assessment export deliberately excludes live vacancy frequency: it has no snapshot revision.
+const skillsExportColumns = ["Skill / Task", "Kind", "Classification", "Confirmed level", "Confirmed fact", "Confirmation status", "Legacy value"];
+function skillExportCells(item) {
+  if (!skillUuid(item.skillId) || typeof item.name !== "string" || !item.name ||
+      !["TECHNOLOGY","COMPETENCY","LANGUAGE","CERTIFICATION","EDUCATION"].includes(item.kind)) {
+    throw Error("Inventory contains an unsupported assessment row. Nothing was exported.");
+  }
+  const value = item.v2;
+  if (value && (value.scale !== "v2.0" || !(value.level === null || Number.isInteger(value.level) && value.level >= 0 && value.level <= 4))) {
+    throw Error("Inventory contains an unsupported assessment scale. Nothing was exported.");
+  }
+  const specialist = ["LANGUAGE","CERTIFICATION","EDUCATION"].includes(item.kind);
+  return [item.name, item.kind, ({HARD:"Hard",SOFT:"Soft",UNCLASSIFIED:"Unclassified"})[item.classification] || "Unclassified",
+    value && specialist && value.fact!=null ? "Not applicable — see confirmed fact" :
+      value && !specialist && value.level !== null ? `${value.level} — ${scoreLevels[value.level][0]}` : "Not assessed",
+    value && specialist ? skillAssessmentText(value,item.kind) : "",
+    value ? "Confirmed v2 assessment" : "No v2 assessment confirmed",
+    item.assessment ? skillAssessmentText(item.assessment,item.kind) + " · " + skillEvidenceText(item.assessment) : "No legacy assessment"];
+}
+function skillExportSafe(value) {
+  const text = String(value).replace(/\u0000/g, "");
+  // Excel can interpret HTML cells as formulas too; protect both representations.
+  return /^[\s\u200b-\u200f\ufeff]*[=+@-]/u.test(text) || /^[\t\r\n]/.test(text) ? "'" + text : text;
+}
+function skillExportDocuments(rows) {
+  const cells = [skillsExportColumns, ...rows.map(skillExportCells)].map(row => row.map(skillExportSafe));
+  const escape = value => value.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+  const tsv = cells.map(row => row.map(cell => /[\t\r\n"]/.test(cell) ? '"' + cell.replace(/"/g,'""') + '"' : cell).join("\t")).join("\r\n") + "\r\n";
+  const html = '<!doctype html><html><body><p>Skills assessments. Vacancy frequency is not included.</p><table><thead><tr>' +
+    cells[0].map(cell=>"<th>"+escape(cell)+"</th>").join("") + "</tr></thead><tbody>" +
+    cells.slice(1).map(row=>"<tr>"+row.map(cell=>"<td>"+escape(cell)+"</td>").join("")+"</tr>").join("") + "</tbody></table></body></html>";
+  if (new TextEncoder().encode(tsv + html).length > 8 * 1024 * 1024) throw Error("Assessment export exceeds the 8 MiB local safety limit. Nothing was exported.");
+  return {tsv,html};
+}
+function skillExportRevision(page) {
+  if (!skillUuid(page.inventoryRevision) || !skillUuid(page.v2Revision) ||
+      typeof page.dictionaryVersion !== "string" || !page.dictionaryVersion || typeof page.v2Active !== "boolean") {
+    throw Error("Inventory revision evidence is unavailable. Nothing was exported; reload and retry.");
+  }
+  return skillCanonical([page.inventoryRevision,page.v2Revision,page.dictionaryVersion,page.v2Active]);
+}
+async function copySkillsAssessments() {
+  if (skillsExportBusy || skillsWriteBusy) return;
+  clearSkillExport();
+  const generation=skillsExportGeneration, owner=feedbackOwner, epoch=sessionEpoch, scope=skillsScope;
+  const current=()=>skillsActive(owner,epoch) && generation===skillsExportGeneration && scope===skillsScope;
+  if (!current()) return;
+  skillsExportBusy=true; renderSkillsBusy();
+  const state=document.querySelector("#skills-export-state");
+  state.textContent="Reading all Skills assessments… Vacancy frequency is not included.";
+  try {
+    const rows=[], ids=new Set(); let offset=0, revision=null;
+    for (let pages=0; ; pages++) {
+      if (pages >= 51 || offset > 1000) throw Error("The inventory exceeds the API's supported pagination range. No partial export was created; a backend continuation contract is required.");
+      const page=await skillsRead("inventory",{offset:String(offset),limit:"20"},scope);
+      if (!current()) return;
+      if (page.scope!==scope || page.action!=="inventory" || page.offset!==offset || !Array.isArray(page.items) || page.items.length>20) throw Error("Inventory pagination response is inconsistent. Nothing was exported.");
+      const nextRevision=skillExportRevision(page);
+      if (revision!==null && revision!==nextRevision) throw Error("Assessments changed during export. Nothing was exported; retry to read one revision.");
+      revision=nextRevision;
+      for (const item of page.items) {
+        skillExportCells(item);
+        if (ids.has(item.skillId)) throw Error("Inventory pagination repeated a skill. Nothing was exported.");
+        ids.add(item.skillId);rows.push(item);
+      }
+      if (page.nextOffset===null) break;
+      if (!Number.isInteger(page.nextOffset) || !page.items.length || page.nextOffset!==offset+page.items.length) throw Error("Inventory pagination did not advance consistently. Nothing was exported.");
+      offset=page.nextOffset;
+    }
+    // Fence terminal-page races, including an empty inventory and a single-page export.
+    const check=await skillsRead("inventory",{offset:"0",limit:"1"},scope);
+    if (!current()) return;
+    if (skillExportRevision(check)!==revision || check.scope!==scope || check.action!=="inventory" || check.offset!==0 || !Array.isArray(check.items) ||
+        check.items.length!==(rows.length?1:0) || check.items[0]?.skillId!==rows[0]?.skillId) {
+      throw Error("Assessments changed before export completed. Nothing was exported; retry.");
+    }
+    const {tsv,html}=skillExportDocuments(rows);
+    skillsExportUrl=URL.createObjectURL(new Blob([tsv],{type:"text/tab-separated-values;charset=utf-8"}));
+    const download=document.querySelector("#skills-export-download");
+    download.href=skillsExportUrl;download.download="skills-assessments.tsv";download.hidden=false;
+    let copied=false;
+    try {
+      if (typeof ClipboardItem!=="undefined" && typeof navigator!=="undefined" && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({"text/html":new Blob([html],{type:"text/html"}),"text/plain":new Blob([tsv],{type:"text/plain"})})]);
+        copied=true;
+      }
+    } catch { /* A complete download remains available when clipboard access is denied. */ }
+    if (current()) state.textContent=`${copied?"Copied":"Prepared"} all ${rows.length} Skills assessment rows. Vacancy frequency is not included. ` +
+      (copied?"HTML table and TSV copied; TSV download is also available.":"Clipboard was unavailable; download the complete TSV instead.");
+  } catch(error) {
+    if (current()) {clearSkillExport();state.textContent=error.message;}
+  } finally {
+    if (current()) {skillsExportBusy=false;renderSkillsBusy();}
+  }
+}
+document.querySelector("#skills-copy").addEventListener("click",copySkillsAssessments);
+
 function skillEvidenceText(payload) {
   if(payload.scale==="v2.0")return payload.source==="migration_confirmed"?"Confirmed in migration":"Owner assessment";
   return [payload.years!==null&&payload.years!==undefined?`Years: ${payload.years}`:"",payload.version?`Exact version: ${payload.version}`:"",payload.evidence||"No owner note."].filter(Boolean).join(" · ");
@@ -1365,7 +1562,7 @@ function renderSkillEditor(data, scope, fence) {
   }
   else if(!data.skill.active)status.textContent="This retired identity is retained for history. Assess an active target through its explicit remap flow.";
   else if(!config?.feedbackEnabled)status.textContent="Assessment writes are disabled.";
-  const cancel=skillButton("Cancel",()=>{skillsEditorGeneration++;skillsEditor.hidden=true;skillsEditor.replaceChildren();skillEditorStatus=null;skillEditorSave=null;renderSkillRows();renderSkillPending();});
+  const cancel=skillButton("Cancel",()=>{closeSkillEditor({generation:fence.generation});renderSkillPending();});
   skillsEditor.append(save,cancel);
   const historySection=document.createElement("details"), summary=document.createElement("summary");summary.textContent="History";
   const history=document.createElement("div");historySection.append(summary,history);skillsEditor.append(historySection);let historyOffset=0;
@@ -1388,7 +1585,7 @@ function renderSkillEditor(data, scope, fence) {
 function retainedFromCard(request) {return request.action==="skills_v2_override"||selectedView()!=="skills";}
 async function sendSkillRequest(request) {
   if(skillsWriteBusy)throw Error("An assessment save is in progress.");
-  const owner=feedbackOwner,epoch=sessionEpoch,editorGeneration=skillsEditorGeneration;
+  const owner=feedbackOwner,epoch=sessionEpoch,editorGeneration=skillsEditorGeneration,exportGeneration=skillsExportGeneration;
   const currentEditor=()=>editorGeneration===skillsEditorGeneration&&skillEditorSkill===request.skillId;
   try {
     const retained=readSkillPending(owner);
@@ -1409,23 +1606,38 @@ async function sendSkillRequest(request) {
       : skillCanonical(saved.request)===skillCanonical(retained);
     if(saved.saved!==true||!skillUuid(saved.revision)||!exact)throw Error("Save response did not confirm the complete request. Exact retry remains available.");
     if(skillCanonical(readSkillPending(owner))!==skillCanonical(retained))throw Error("The retained request changed during confirmation. Reopen Skills to inspect it.");
+    if(exportGeneration===skillsExportGeneration)clearSkillExport();
     sessionStorage.removeItem(skillsPendingPrefix+encodeURIComponent(owner));
     if(retained.action==="skills_v2_override"){skillsState.textContent="Requirement correction saved. Comparison pending.";return true;}
     if(retained.action==="skills_v2_activate"){await loadSkills();return;}
     if(selectedView()!=="skills")return true;
-    if(currentEditor()) {skillEditorSaved=true;if(skillEditorSave)skillEditorSave.disabled=true;if(skillEditorStatus)skillEditorStatus.textContent="Saved. Closing does not undo this write.";}
+    const row=skillEntries.find(item=>item.skillId===retained.skillId);
+    if(row) {
+      if(retained.action==="skills_inventory")row.assessment=retained.payload;
+      if(retained.action==="skills_v2_assess")row.v2=retained.payload;
+      if(retained.action!=="skills_inventory") {
+        row.classification=retained.payload.classification;
+        row.classificationCell.textContent=({HARD:"Hard",SOFT:"Soft",UNCLASSIFIED:"Unclassified"})[row.classification]||"Automatic — reload pending";
+      }
+      row.assessmentCell.textContent=skillAssessmentText(row.v2??row.assessment,row.kind);
+    }
+    const confirmation=document.querySelector("#skills-confirmation");
+    confirmation.textContent=(saved.replayed?"Already saved: ":"Saved: ")+(row?.name||"assessment")+".";
+    confirmation.dataset.requestId=retained.requestId;
+    if(currentEditor())closeSkillEditor({generation:editorGeneration});
     document.querySelector("#skills-freshness").textContent=saved.replayed?"This request was already saved. Reloaded inventory shows the current assessment; no extra history row was created.":"Assessment saved. Comparisons are pending/stale until the next successful evening batch; no acquisition or refresh was triggered by this edit.";
     try {
       const current=await skillsRead("assessment",{skillId:retained.skillId},retained.profile);
       if(!skillsActive(owner,epoch))return;
       const row=skillEntries.find(item=>item.skillId===retained.skillId);
-      if(row) {row.assessment=current.assessment;row.v2=current.v2;row.classification=(current.v2?.classification||current.skill.classification||row.classification);row.classificationCell.textContent=({HARD:"Hard",SOFT:"Soft",UNCLASSIFIED:"Unclassified"})[(current.v2?.classification||current.skill.classification||row.classification)]||"Unclassified";}
-    } catch {if(currentEditor()&&skillEditorStatus)skillEditorStatus.textContent="Saved; current assessment read is unavailable. Reload to read current state.";}
+      if(row) {row.assessment=current.assessment;row.v2=current.v2;row.assessmentCell.textContent=skillAssessmentText(current.v2??current.assessment,row.kind);row.classification=(current.v2?.classification||current.skill.classification||row.classification);row.classificationCell.textContent=({HARD:"Hard",SOFT:"Soft",UNCLASSIFIED:"Unclassified"})[(current.v2?.classification||current.skill.classification||row.classification)]||"Unclassified";}
+    } catch {if(skillsActive(owner,epoch)&&confirmation.dataset.requestId===retained.requestId)confirmation.textContent+=" Row details could not be refreshed; reload when available.";}
   } catch(error) {if(retainedFromCard(request))throw error; if(skillsActive(owner,epoch)) {if(currentEditor()&&skillEditorStatus)skillEditorStatus.textContent=error.message;else skillsState.textContent=error.message;}}
   finally {if(owner===feedbackOwner&&epoch===sessionEpoch){skillsWriteBusy=false;renderSkillPending();}}
 }
 for(const id of ["skills-scope","skills-mode"])document.querySelector("#"+id).addEventListener("change",()=>{
   if(!skillsEditor.hidden&&!readSkillPending()) {document.querySelector("#skills-scope").value=skillsScope;document.querySelector("#skills-mode").value=skillsMode;skillsState.textContent="Save or Cancel the open draft before changing the skills sample.";return;}
+  closeSkillEditor({focus:false});clearSkillExport();
   skillsScope=document.querySelector("#skills-scope").value;skillsMode=document.querySelector("#skills-mode").value;skillsOffset=0;skillsPrevious=[];return loadSkills();
 });
 document.querySelector("#skills-reload").addEventListener("click",loadSkills);
@@ -1450,7 +1662,7 @@ function selectView() {
   document.querySelector("#market-analysis-view").hidden = view !== "market-analysis";
   document.querySelector("#skills-view").hidden = view !== "skills" || !sessionEpoch;
   document.querySelector("#profiles").hidden = view === "skills" || !sessionEpoch;
-  if (view !== "skills") { skillsListGeneration++; skillsEditorGeneration++; }
+  if (view !== "skills") { skillsListGeneration++; closeSkillEditor({focus:false}); clearSkillExport(); }
   for (const entry of pageViews) {
     document.querySelector("#show-" + entry).setAttribute("aria-current", view === entry ? "page" : "false");
   }
@@ -1679,6 +1891,7 @@ sessionChannel?.addEventListener("message", event => { if (event.data === "ended
 window.addEventListener("focus", () => { if (sessionEpoch) return restoreSession({preserveView:true}).catch(() => authState.textContent = "Session temporarily unavailable."); });
 document.querySelectorAll("[data-profile]").forEach(button => button.addEventListener("click", () => {
   readRecovery.cancel();
+  vacancyContext++;
   profile = button.dataset.profile; offset = 0; visitedOffsets = []; nextOffset = null; yieldOffset = 0;
   selectView();
 }));

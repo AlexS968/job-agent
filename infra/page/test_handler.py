@@ -46,6 +46,11 @@ def projected_records(records, sql):
         if len(original)<=24: cells[24]={"longValue":len(records)}
         if len(original)<=36: cells[36]={"stringValue":"{}"}
         if len(original)<=44: cells[44]={"stringValue":"AVAILABLE"}
+        if "AS skills_counts" in sql and len(cells)<51:
+            while len(cells)<51: cells.append({"isNull":True})
+            cells[48]={"stringValue":json.dumps(dict(excluded=False,state="INACTIVE",reason="NOT_ACTIVATED",blockerCount=0,calculationId=None))}
+            cells[49]={"stringValue":json.dumps(dict(normal=len(records),excluded=0))}
+            cells[50]={"stringValue":json.dumps(dict(state="UNAVAILABLE"))}
         result.append(cells)
     return result
 
@@ -346,7 +351,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(10, payload["items"][0]["vacancyId"])
         self.assertEqual("c" * 64, payload["items"][0]["reviewContext"]["hash"])
         self.assertEqual("UNKNOWN", payload["items"][0]["dateFacts"]["publication"]["kind"])
-        self.assertEqual(page.VACANCY_LOOKUP_SQL, db.calls[0]["sql"])
+        self.assertEqual(page.skills_browse_sql(page.VACANCY_LOOKUP_SQL), db.calls[0]["sql"])
         self.assertEqual(2, next(p["value"]["longValue"] for p in db.calls[0]["parameters"]
                                  if p["name"] == "limit"))
 
@@ -537,7 +542,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(3, parameters["limit"]["longValue"])
         self.assertEqual(4, parameters["offset"]["longValue"])
         db.records = []
-        self.assertEqual({"profile": "alex-de", "source": "ALL", "status": "ALL", "cohort":"CURRENT", "offset":0,
+        self.assertEqual({"profile": "alex-de", "source": "ALL", "status": "ALL", "cohort":"CURRENT", "skills":"NORMAL", "skillsCounts":{"normal":0,"excluded":0}, "offset":0,
                           "total": 0, "items": [], "nextOffset": None, "enrichment": {}},
                          json.loads(page.read_page(event(), db)["body"]))
         for bad in ("0", "21", "-1", "1e2"):
@@ -555,7 +560,7 @@ class PageTest(unittest.TestCase):
             self.assertEqual({"longValue": 10}, params["vacancy_id"])
             self.assertEqual({"stringValue": "synthetic-owner"}, params["owner"])
             self.assertEqual({"longValue": 0}, params["offset"])
-            self.assertEqual(page.VACANCY_LOOKUP_SQL, db.calls[0]["sql"])
+            self.assertEqual(page.skills_browse_sql(page.VACANCY_LOOKUP_SQL), db.calls[0]["sql"])
         for value in ("0", "-1", "1 OR true", "9007199254740992", ""):
             request = event(); request["queryStringParameters"]["vacancyId"] = value
             db = FakeDataApi()
@@ -641,7 +646,7 @@ class PageTest(unittest.TestCase):
         db=FakeDataApi(); self.assertEqual(403,page.read_page(request,db)["statusCode"]);self.assertEqual([],db.calls)
         request=event();request["queryStringParameters"].update({"vacancyId":"10","status":"ALL"})
         db=FakeDataApi([row()]);self.assertEqual(200,page.read_page(request,db)["statusCode"])
-        self.assertEqual(page.VACANCY_LOOKUP_SQL,db.calls[0]["sql"])
+        self.assertEqual(page.skills_browse_sql(page.VACANCY_LOOKUP_SQL),db.calls[0]["sql"])
         for name,value in {"geography":"AUSTRIA","reviewed":"UNREVIEWED","sort":"OLDEST"}.items():
             request["queryStringParameters"][name]=value;db=FakeDataApi()
             self.assertEqual(400,page.read_page(request,db)["statusCode"]);self.assertEqual([],db.calls)

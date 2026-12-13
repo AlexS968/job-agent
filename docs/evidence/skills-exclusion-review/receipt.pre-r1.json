@@ -1,0 +1,119 @@
+{
+  "base_commit": "680d7b28884f63de64371c7bb0f48f21acb5a666",
+  "branch": "codex/skills-vacancy-exclusion",
+  "source_manifest": {
+    "base_commit": "680d7b28884f63de64371c7bb0f48f21acb5a666",
+    "branch": "codex/skills-vacancy-exclusion",
+    "files": {
+      "infra/page/lambda/handler.py": "d3a14500c266795cc4b186853c7322c765d1ef57e2515f12b5d37099ef9b2a2e",
+      "infra/page/skills_permissions.py": "506496afb1237cbea680e9fbe1ee1f312c0e2682cd49d04da178c3c021635a8f",
+      "infra/page/test_comparison_handler.py": "18ba2ac341322fbcbc297bd64dff06c0f79c9e2167ff16b630b31cdbd6d6be6a",
+      "infra/page/test_handler.py": "87ad89d7205e4754e7ec330866c89643c4c91fade3058a04ae7e7d629bfc3ed3",
+      "infra/page/test_skills_exclusion_handler.py": "420a76f1b3418eb92b4c91aa0887957da9a0e855734abfe44e26b6a9f0116829",
+      "infra/page/test_skills_exclusion_sql.py": "87462fd1bcdfafbe13784a40e1c89e2f23dfcf893c40d9b02aeb255124ee1a45",
+      "infra/page/test_skills_permissions.py": "b4e20fac3c192f2f546c2ecc03d701f92993aa92da5d680c20cd2a9826df0779",
+      "infra/page/test_sql_integration.py": "2a14d84ddd28c8145984c1314bbd52f182ebc8f3b0529bf5ec66ab70b54fdf3d",
+      "infra/page/tests/skills_exclusion_benchmark.py": "c75538c86200ba8a915afb82da9876a9e1c26ef1af62ed3099d8a0ad5968e043",
+      "infra/page/tests/skills_exclusion_browser_server.py": "56ac8aaf460f3c4e6d3be532d80e31b1a59dfeb5a4dfc5b059d95c9363966a6c",
+      "infra/page/tests/skills_exclusion_legacy_renderer.py": "c1d3a18dde637cb595b029e9d1f68163af777ddb204a4bb65d9ac4fe40672ab2",
+      "infra/telegram/telegram_browsing.py": "01f3a6b0b55bd54ff6904449686c225db25d094936d0fb18b5345f4f562e38df",
+      "infra/telegram/test_comparisons.py": "c0c43de2c633be2380158e34b3dc6343a946ba33b44110a9f9280f444a62b998",
+      "src/main/resources/db/migration/V59__automatic_skills_exclusion.sql": "e1d4083aef4da3581d52d6e365e54033795261c39254a3b8761cae6c590e470b"
+    },
+    "source_identity": "cdcbd1ba85e566db03b0d965929a3933a3f3f461ee8ee216787f37402c342207"
+  },
+  "documents": {
+    "docs/SKILLS_EXCLUSION_CONTRACT.md": "f737eea68ab4f6e6d39f77308ee3f8b4a901d2ed69cda09de64c540910476f41",
+    "docs/BUGS.md": "0603df3928352a9c6ed78077aad3badd35ef42ce41b454789d01b5e3d2658b70"
+  },
+  "artifacts": {
+    "docs/evidence/skills-exclusion-review/plans-and-legacy.json.gz": "ec1a9c53efc9a819f7acc1eb7ff2709f9211c7c9e4e1e4aa2b31a5635dbb876a",
+    "docs/evidence/skills-exclusion-review/timings.json": "19aeebf4c5ee62976f073a6ea060504ef1df22aa48d2f9e758f8cc64c3ae15c8"
+  },
+  "checks": {
+    "source_identity": "cdcbd1ba85e566db03b0d965929a3933a3f3f461ee8ee216787f37402c342207",
+    "commands": [
+      {
+        "command": [
+          "/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python",
+          "-B",
+          "infra/page/tests/skills_exclusion_legacy_renderer.py",
+          "--legacy-renderer",
+          "/private/tmp/job-agent-skills-legacy-renderer.py",
+          "--evidence",
+          "/private/tmp/job-agent-skills-x3-legacy"
+        ],
+        "exit_code": 0,
+        "seconds": 6.199038982391357,
+        "log": "/private/tmp/job-agent-skills-x8-check-0.log"
+      },
+      {
+        "command": [
+          "/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python",
+          "-B",
+          "-m",
+          "unittest",
+          "infra.page.test_sql_integration.SqlIntegrationTest.test_skills_execution_boundaries_fresh_and_parent_grants",
+          "infra.page.test_sql_integration.SqlIntegrationTest.test_skills_execution_boundaries_upgrade_and_fail_closed",
+          "-q"
+        ],
+        "exit_code": 0,
+        "seconds": 7.050335884094238,
+        "log": "/private/tmp/job-agent-skills-x8-check-1.log"
+      }
+    ],
+    "source_hashes_unchanged": true
+  },
+  "ci_discovery": {
+    "ci_command": "python3 -m unittest discover -s infra/page -p 'test_*.py' -v",
+    "ci_command_present": true,
+    "total_discovered": 302,
+    "exclusion_postgresql_discovered": [
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_activation_off_missing_failed_pending_and_expired_states",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_additive_upgrade_preserves_calculation_and_assessment_history",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_counts_all_sorts_pagination_empty_page_and_direct_lookup",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_dependency_change_reappearance_and_details_reason_identity",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_empty_selection_still_checks_authorization_in_snapshot",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_items_counts_and_reason_share_statement_snapshot",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_migration_rejects_changed_definition_and_missing_constraint",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_null_current_source_does_not_fail_list_or_exact_lookup",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_profile_account_acl_isolation_and_preserved_owner_decisions",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_reader_statement_runs_under_actual_reader_grants",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_required_preferred_alternative_and_unknown_shortfall_vectors",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_source_capture_and_dictionary_changes_invalidate",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_telegram_back_next_revisits_rejected_members_in_order",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_telegram_back_unavailable_authorization_and_reopen",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_telegram_c2_exact_retry_and_uncertain_delivery",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_telegram_c2_history_filters_revision_and_isolation",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_telegram_counters_decisions_retry_and_isolation",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_telegram_counters_membership_and_changes",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_telegram_counters_refresh_ineligible_retains_cursor",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_telegram_old_snapshot_next_back_counts_stored_claim_and_excluded_view",
+      "test_skills_exclusion_sql.SkillsExclusionSqlTest.test_telegram_selection_matrix_and_geography"
+    ],
+    "loader_errors": [],
+    "executed": false
+  },
+  "legacy_renderer_sha256": "4b66a97197ee6798474d1acdadf93dd564c0ded9599da22d96af8062368a2e04",
+  "legacy_render_checks": 18,
+  "sql_behavior": {
+    "command": "JOB_AGENT_TEST_NO_PULL=1 /private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python -B -m unittest infra.page.test_skills_exclusion_sql -q",
+    "exit_code": 0,
+    "tests": 21,
+    "log": "/private/tmp/job-agent-skills-x-review-sql.log"
+  },
+  "python_behavior": {
+    "command": "PYTHONPATH=infra/telegram /private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python -B -m unittest infra.page.test_skills_exclusion_handler infra.page.test_handler infra.page.test_comparison_handler infra.page.test_skills_permissions infra.page.test_feedback_configuration infra.telegram.test_browsing infra.telegram.test_comparisons infra.telegram.test_decisions -q",
+    "exit_code": 0,
+    "tests": 101,
+    "log": "/private/tmp/job-agent-skills-x8-python-final.log"
+  },
+  "benchmark": {
+    "command": "/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python -B infra/page/tests/skills_exclusion_benchmark.py --evidence /private/tmp/job-agent-skills-x1-final-v2 --warm-samples 20 --statement-timeout-ms 20000",
+    "exit_code": 0,
+    "cases": 7,
+    "samples": 147
+  },
+  "release_state": "Backend ready for review; integration browser verification remains a separate coordinated-release condition. Frontend paused by owner. X1 Architect decision pending.",
+  "checksum_convention": "receipt.json and its .sha256 sidecar do not recursively hash themselves; executable new files are all included in source_manifest, documentation and derived evidence have separate hashes."
+}

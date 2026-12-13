@@ -29,6 +29,9 @@
     </nav>
 
 
+    <label for="vacancy-skills">Skills list</label>
+    <select id="vacancy-skills"><option value="NORMAL">Normal</option><option value="EXCLUDED">Excluded by Skills</option></select>
+    <p id="skills-list-counts" role="status" aria-live="polite"></p>
     <p id="selected-country" class="context">Germany evaluation profile</p>
     <div id="vacancy-filters" hidden>
       <details id="filter-panel" open><summary id="filter-panel-label" class="mobile-filter-summary">Filters (0)</summary>
@@ -154,9 +157,14 @@
       <label for="skills-scope">Sample profile<select id="skills-scope"><option value="alex-de">Germany</option><option value="alex-at">Austria</option><option value="ALL">All profiles — distinct vacancy union</option></select></label>
       <label for="skills-mode">View<select id="skills-mode"><option value="inventory">Inventory — A–Z</option><option value="demand">Repeated demand — at least two Interested vacancies</option></select></label>
       <button id="skills-reload" type="button">Reload skills</button>
+      <button id="skills-copy" type="button">Copy Skills assessments</button>
     </div>
     <p>Standalone source mentions, negated requirements and display-only competencies do not count as requirement demand.
       Missing or partial evidence can omit requirements. No historical text is scanned to fill these gaps.</p>
+    <p id="skills-export-note">Exports all inventory assessment rows, including retained identities. Vacancy frequency is not included. Unconfirmed local saves are not exported as confirmed assessments.</p>
+    <p id="skills-export-state" role="status" aria-live="polite"></p>
+    <a id="skills-export-download" download="skills-assessments.tsv" hidden>Download complete TSV</a>
+    <p id="skills-confirmation" role="status" aria-live="polite"></p>
     <p id="skills-state" role="status" tabindex="-1"></p>
     <p id="skills-freshness" role="status">Inventory saves immediately. Comparisons refresh after a successful existing evening batch (weekdays, Europe/Berlin); delays can extend across weekends or failures.</p>
     <section id="skills-pending" aria-labelledby="skills-pending-heading" hidden><h2 id="skills-pending-heading">Unconfirmed skill save</h2><p id="skills-pending-state" role="status"></p><div id="skills-pending-controls"></div></section>
