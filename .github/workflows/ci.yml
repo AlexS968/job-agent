@@ -4,12 +4,11 @@
     "contents": "read"
   },
   "jobs": {
-    "build": {
-      "name": "Build and test",
+    "java": {
+      "name": "Java build and tests",
       "runs-on": "ubuntu-latest",
       "permissions": {
-        "contents": "read",
-        "deployments": "read"
+        "contents": "read"
       },
       "steps": [
         {
@@ -30,6 +29,36 @@
         {
           "name": "Build, PostgreSQL integration tests and coverage",
           "run": "./mvnw -B clean verify"
+        },
+        {
+          "name": "Verify analysis inputs",
+          "run": "test -s target/site/jacoco/jacoco.xml\ntest -f target/classes/com/alexs/jobagent/JobAgentApplication.class\ntest -f target/test-classes/com/alexs/jobagent/ModuleBoundaryTest.class\n"
+        },
+        {
+          "name": "Upload Sonar analysis inputs",
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "with": {
+            "name": "sonar-analysis-inputs",
+            "path": "target/classes/\ntarget/test-classes/\ntarget/site/jacoco/jacoco.xml\n",
+            "if-no-files-found": "error",
+            "retention-days": 1
+          }
+        }
+      ]
+    },
+    "page": {
+      "name": "Page and SQL tests",
+      "runs-on": "ubuntu-latest",
+      "permissions": {
+        "contents": "read"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v4",
+          "with": {
+            "ref": "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}",
+            "fetch-depth": 0
+          }
         },
         {
           "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
@@ -63,6 +92,29 @@
             "PYTHONDONTWRITEBYTECODE": "1"
           },
           "run": "python3 -m unittest discover -s infra/release/tests -v"
+        }
+      ]
+    },
+    "candidates": {
+      "name": "Release candidates and bootstrap",
+      "runs-on": "ubuntu-latest",
+      "permissions": {
+        "contents": "read",
+        "deployments": "read"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v4",
+          "with": {
+            "ref": "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}",
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
         },
         {
           "name": "Build affected immutable release candidates",
@@ -86,20 +138,27 @@
         {
           "name": "Verify one-off bootstrap image and isolated PostgreSQL grants",
           "run": "docker buildx build --platform linux/amd64 --file infra/bootstrap/Dockerfile --tag job-agent-bootstrap:phase5b-local --load .\nbash infra/bootstrap/test-local.sh\n"
-        },
+        }
+      ]
+    },
+    "build": {
+      "name": "Build and test",
+      "needs": [
+        "java",
+        "page",
+        "candidates"
+      ],
+      "if": "always()",
+      "runs-on": "ubuntu-latest",
+      "permissions": {},
+      "steps": [
         {
-          "name": "Verify analysis inputs",
-          "run": "test -s target/site/jacoco/jacoco.xml\ntest -f target/classes/com/alexs/jobagent/JobAgentApplication.class\ntest -f target/test-classes/com/alexs/jobagent/ModuleBoundaryTest.class\n"
-        },
-        {
-          "name": "Upload Sonar analysis inputs",
-          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
-          "with": {
-            "name": "sonar-analysis-inputs",
-            "path": "target/classes/\ntarget/test-classes/\ntarget/site/jacoco/jacoco.xml\n",
-            "if-no-files-found": "error",
-            "retention-days": 1
-          }
+          "name": "Require every verification producer",
+          "env": {
+            "PRODUCER_RESULTS": "${{ toJSON(needs) }}"
+          },
+          "run": "python3 - <<'PY_GATE'\nimport json\nimport os\nimport sys\n\n\ndef unique_object(pairs):\n    value = {}\n    for key, item in pairs:\n        if key in value:\n            raise ValueError(\"Duplicate producer evidence\")\n        value[key] = item\n    return value\n\n\ntry:\n    results = json.loads(os.environ[\"PRODUCER_RESULTS\"], object_pairs_hook=unique_object)\nexcept (KeyError, ValueError):\n    sys.exit(\"Missing or malformed producer evidence\")\n\nexpected = {\"java\", \"page\", \"candidates\"}\nif not isinstance(results, dict) or set(results) != expected:\n    sys.exit(\"Incomplete or unexpected producer evidence\")\nif any(not isinstance(result, dict) or result.get(\"result\") != \"success\" for result in results.values()):\n    sys.exit(\"Every required producer must succeed\")\nprint(\"All required producers succeeded\")\nPY_GATE\n",
+          "shell": "bash"
         }
       ]
     },
@@ -162,7 +221,7 @@
     },
     "sonar": {
       "name": "Sonar Quality Gate",
-      "needs": "build",
+      "needs": "java",
       "if": "github.event_name == 'push' || (github.event_name == 'pull_request' &&\n github.event.pull_request.head.repo.full_name == github.repository &&\n github.event.pull_request.user.type != 'Bot' &&\n github.actor != 'dependabot[bot]')",
       "runs-on": "ubuntu-latest",
       "permissions": {
