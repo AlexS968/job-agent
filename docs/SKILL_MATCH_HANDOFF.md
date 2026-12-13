@@ -842,3 +842,49 @@ Updated frontend source identity: `4d91476c5974f3f6afd5049e51485deeb25bef937b08b
 Only app.js, its presentation test and this handoff changed in this correction;
 all previous uncommitted work remains preserved. No commit/push/deploy. Other
 review findings and release/acceptance limits are unchanged.
+
+## PR #124 CI fixture corrections and local full-run preparation — 2026-12-13
+
+Worktree `skills-ui-exclusion-integration/job-agent`, branch
+`codex/skills-ui-exclusion-integration`, HEAD
+`fcd1d0ba7e171a641dd1f3d340215f892238a640`; initial tree clean. The original
+frontend/backend worktrees and accepted receipts were not changed.
+
+| CI cause | Correction | Focused evidence |
+| --- | --- | --- |
+| Seven Java migration-count assertions still expected57 | Exact expectations now58 after V59 (the version sequence has no V56). Data, idempotency/repeat and retained-upgrade assertions remain. | Six targeted Surefire methods + BatchStartupIT.emptyDatabaseAndRepeatStart: **7 tests, 0 failures/errors/skips**, offline verify BUILD SUCCESS, 23.629s. |
+| Shared comparison test referenced removed COMPARISONS_SQL | Execute handler.filtered_vacancy_sql with actor and real statement parameters under job_agent_page_reader; assert both returned vacancies, compact CURRENT projection, protected detail parity, source mismatch and denied low-level function access. Fixture installs canonical reader.GRANTS/feedback.READ_COLUMNS because roles are created after migrations. No manual broadened production grant or retired code restored. | Final single-case projection run **1/1 PASS**, 3.605s. |
+| Digest change expected STALE | Expected NO_EVIDENCE: current source revision no longer has matching captured evidence. Earlier stale-policy/strength, account-isolation and grant-revocation checks remain unchanged. | Freshness/isolation case passed in the initial two-case run; its final body is unchanged since that pass. |
+
+Execution/failure history is retained in `/private/tmp/job-agent-pr124-ci`:
+`focused-sql.log` has one PASS (freshness) and one ERROR (projection fixture's
+parameter regex matched SQL POSIX `[:alpha:]`). `focused-sql-repeat.log` records
+its corrected binder then missing reader view grants. Installing the exact
+existing operator contracts resolved that fixture-only problem.
+`focused-sql-final.log` is the clean projection PASS; `focused-maven.log` is the
+seven-method Maven PASS. This is affected per-case verification, not one invented
+clean combined two-case run. No production-runtime defect was identified in these
+paths. No Maven/SQL broad suite or benchmark was run for this correction.
+
+New runner: `infra/tests/local_full.py`; instructions/CI parity and configurable
+existing cache paths: `docs/LOCAL_FULL_VERIFICATION.md`. The tests directory is
+already non-runtime in the real release classifier, so the tool does not add
+runtime components/candidate builds to this correction. No classifier, workflow,
+IAM, database migration or product code was changed.
+
+Three cheap runner control-flow tests passed after final edits: group failure
+continues independent work; missing prerequisites/budget produce BLOCKED/SKIPPED
+without execution; zero-exit empty/skipped suites are not misreported successful.
+Main/generated guard AST and wrapper shell syntax passed. `--prepare-only`
+verified real SDK/JWT pins, Java21, Node24.10.0, Chrome, Terraform1.17.1 and existing
+provider/Linux session archive inputs. Read-only image inspection found all needed
+local image tags. Bootstrap source/version attestation remains part of its future
+run; presence alone is not claimed equivalent to the CI image build.
+
+**FULL RUN NOT EXECUTED.** The Architect must authorize it separately after review.
+The runner logs all groups, real exit codes/counts, before/after source identity,
+independent failures and a final PASS/FAIL/BLOCKED/SKIPPED table. Missing prerequisites,
+unexpected skips, drift, timeout, cleanup failure or incomplete execution give a
+nonzero overall exit. Credentials are excluded; no pulls/installs or release
+publication occur. See the instructions for separate GitHub/Sonar/artifact gates.
+Current focused results do not establish remote PR CI or Sonar success.
