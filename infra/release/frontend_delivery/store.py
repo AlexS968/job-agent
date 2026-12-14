@@ -1,7 +1,7 @@
 """Conditional object stores. SQLite is local rehearsal only, not application storage."""
 import json
 import sqlite3
-from .core import MAX_EXPANDED, digest, encoded, require
+from .core import MAX_EXPANDED, WriteRejected, WriteUnknown, encoded, require
 
 
 class Objects:
@@ -22,13 +22,36 @@ class Objects:
 
     def acquire(self, owner):
         # Same shape and key as the existing backend release lock; never steal it.
-        self.put('active.json', encoded({'release': owner}), create=True)
+        try:
+            self.put('active.json', encoded({'release': owner}), create=True)
+        except (WriteRejected, WriteUnknown):
+            value, _ = self.json('active.json')
+            if value != {'release': owner}:
+                raise
+
+    def require_owner(self, owner):
+        value, _ = self.json('active.json')
+        require(value == {'release': owner}, 'LOCK_OWNER_MISMATCH')
 
     def release(self, owner):
+        self._release(owner, strict=True)
+
+    def release_if_owned(self, owner):
+        self._release(owner, strict=False)
+
+    def _release(self, owner, strict):
         value, tag = self.json('active.json')
-        if value is not None:
-            require(value['release'] == owner, 'LOCK_OWNER_MISMATCH')
+        if value is None:
+            return
+        if value != {'release': owner}:
+            require(not strict, 'LOCK_OWNER_MISMATCH')
+            return
+        try:
             self.delete('active.json', tag)
+        except (WriteRejected, WriteUnknown):
+            observed, _ = self.json('active.json')
+            if observed == value:
+                raise
 
 
 class LocalStore(Objects):
@@ -47,15 +70,16 @@ class LocalStore(Objects):
         with sqlite3.connect(self.path) as con:
             con.execute('BEGIN IMMEDIATE')
             row = con.execute('SELECT tag FROM objects WHERE key=?', (key,)).fetchone()
-            require((create and row is None) or (not create and row is not None and str(row[0]) == tag), 'OBJECT_CAS_CONFLICT')
+            if not ((create and row is None) or (not create and row is not None and str(row[0]) == tag)):
+                raise WriteRejected('OBJECT_CAS_CONFLICT')
             version = con.execute('INSERT INTO sequence DEFAULT VALUES').lastrowid
             con.execute('INSERT OR REPLACE INTO objects VALUES (?,?,?)', (key, value, version))
         return str(version)
 
     def delete(self, key, tag):
         with sqlite3.connect(self.path) as con:
-            require(con.execute('DELETE FROM objects WHERE key=? AND tag=?', (key, tag)).rowcount == 1,
-                    'OBJECT_CAS_CONFLICT')
+            if con.execute('DELETE FROM objects WHERE key=? AND tag=?', (key, tag)).rowcount != 1:
+                raise WriteRejected('OBJECT_CAS_CONFLICT')
 
 
 class S3Store(Objects):
@@ -85,8 +109,27 @@ class S3Store(Objects):
     def put(self, key, value, tag=None, create=False):
         require(create or tag is not None, 'UNCONDITIONAL_WRITE_FORBIDDEN')
         args = {'IfNoneMatch': '*'} if create else {'IfMatch': tag}
-        return self.client.put_object(Bucket=self.bucket, Key=self.key(key), Body=value,
-                                      ServerSideEncryption='AES256', **args)['ETag']
+        result = self._write(self.client.put_object, Bucket=self.bucket, Key=self.key(key), Body=value,
+                             ServerSideEncryption='AES256', **args)
+        if not result.get('ETag'):
+            raise WriteUnknown('OBJECT_WRITE_UNKNOWN')
+        return result['ETag']
 
     def delete(self, key, tag):
-        self.client.delete_object(Bucket=self.bucket, Key=self.key(key), IfMatch=tag)
+        self._write(self.client.delete_object, Bucket=self.bucket, Key=self.key(key), IfMatch=tag)
+
+    @staticmethod
+    def _write(operation, **kwargs):
+        try:
+            return operation(**kwargs)
+        except Exception as error:
+            response = getattr(error, 'response', {})
+            code = response.get('Error', {}).get('Code')
+            metadata = response.get('ResponseMetadata', {})
+            status = metadata.get('HTTPStatusCode')
+            # A final 412 after an SDK retry cannot establish the first request's outcome.
+            if metadata.get('RetryAttempts', 0):
+                raise WriteUnknown('OBJECT_WRITE_UNKNOWN') from error
+            if code in ('PreconditionFailed', 'ConditionalRequestConflict', '412', '409') or status in (412, 409):
+                raise WriteRejected('OBJECT_CAS_CONFLICT') from error
+            raise WriteUnknown('OBJECT_WRITE_UNKNOWN') from error
