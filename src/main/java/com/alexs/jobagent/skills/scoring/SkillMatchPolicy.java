@@ -6,7 +6,7 @@ import java.util.List;
 public final class SkillMatchPolicy {
     private SkillMatchPolicy() {}
     public static final String VERSION = "v2.0";
-    public static final String EXTRACTION_VERSION = "skill-requirements-v2.1";
+    public static final String EXTRACTION_VERSION = "skill-requirements-v2.2";
     public static final String DEPENDENCY_VERSION = "skill-dependencies-v1";
 
     private static final tools.jackson.databind.JsonNode RULES=readRules();

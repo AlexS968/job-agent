@@ -102,7 +102,7 @@ END $$;
                     score=score,coverage=0 if eligibility=='UNKNOWN' else 1 if importance=='REQUIRED' else None,
                     preliminary=eligibility=='UNKNOWN',items=[group],largestLosses=[])
         ids=json.dumps([a['id'] for a in alternatives])
-        snapshot=json.dumps(dict(groups=[group]));result=json.dumps(result)
+        snapshot=json.dumps(dict(extractionVersion='skill-requirements-v2.2',groups=[group]));result=json.dumps(result)
         return f"""
 INSERT INTO public.skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,
  formula_version,dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,valid_through,dependencies)

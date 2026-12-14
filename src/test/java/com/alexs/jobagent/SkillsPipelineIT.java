@@ -356,12 +356,7 @@ class SkillsPipelineIT {
         assertEquals("SEVERE",rows.get(1).get("state"));assertEquals("orange",rows.get(1).get("category"));
     }
 
-    @Test void actualApplicationRoleCapturesAndRefreshesWithOnlyTheAdditiveContract() throws Exception {
-        owner();ingest("1","Required skills: Java");
-        long source=jdbc.queryForObject("SELECT id FROM source_items",Long.class);
-        var profile=new com.alexs.jobagent.evaluation.dto.SearchProfileDTO("alex-de","skills-app-v1","DE",List.of("Java"),List.of("engineer"),List.of(),List.of(),List.of(),false,null);
-        evaluations.evaluate(profiles.loadJson(json.writeValueAsString(profile)),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
-        jdbc.update("DELETE FROM skill_public_requirements");
+    private void installApplicationRole() throws Exception {
         jdbc.execute("DO $$BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='job_agent_app') THEN CREATE ROLE job_agent_app LOGIN PASSWORD 'synthetic_app_secret_123';END IF;END$$");
         jdbc.execute("GRANT USAGE ON SCHEMA public TO job_agent_app");
         // These are pre-existing source/input read contracts; V50 adds no source-table privileges.
@@ -378,8 +373,16 @@ class SkillsPipelineIT {
             String correction=new String(java.util.Objects.requireNonNull(stream).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
             jdbc.execute(correction.substring(correction.indexOf("DO $batch_grants$"),correction.indexOf("END $batch_grants$;")+"END $batch_grants$;".length()));
         }
-        var datasource=new org.springframework.jdbc.datasource.SingleConnectionDataSource(POSTGRES.getJdbcUrl(),"job_agent_app","synthetic_app_secret_123",true);
-        try {
+    }
+
+    @Test void actualApplicationRoleCapturesAndRefreshesWithOnlyTheAdditiveContract() throws Exception {
+        owner();ingest("1","Required skills: Java");
+        long source=jdbc.queryForObject("SELECT id FROM source_items",Long.class);
+        var profile=new com.alexs.jobagent.evaluation.dto.SearchProfileDTO("alex-de","skills-app-v1","DE",List.of("Java"),List.of("engineer"),List.of(),List.of(),List.of(),false,null);
+        evaluations.evaluate(profiles.loadJson(json.writeValueAsString(profile)),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        jdbc.update("DELETE FROM skill_public_requirements");
+        installApplicationRole();
+        try (var datasource=new org.springframework.jdbc.datasource.SingleConnectionDataSource(POSTGRES.getJdbcUrl(),"job_agent_app","synthetic_app_secret_123",true)) {
             var runtimeJdbc=new JdbcTemplate(datasource);var runtimeManager=new org.springframework.jdbc.datasource.DataSourceTransactionManager(datasource);
             var repo=new com.alexs.jobagent.skills.repository.SkillEvidenceRepository(runtimeJdbc);
             var service=new SkillCaptureService(repo,runtimeManager);
@@ -397,7 +400,7 @@ class SkillsPipelineIT {
             assertFalse(runtimeJdbc.queryForObject("SELECT has_table_privilege(current_user,'agent_accounts','SELECT')",Boolean.class));
             assertFalse(runtimeJdbc.queryForObject("SELECT has_column_privilege(current_user,'skill_public_requirements','source_text','UPDATE')",Boolean.class));
             assertThrows(org.springframework.dao.DataAccessException.class,()->runtimeJdbc.update("DELETE FROM skill_assessments"));
-        } finally { datasource.destroy(); }
+        }
     }
 
     @Test void reviewedFileAndInstalledPayloadAgreeAndExplicitLineageLoadsWithoutLevelTransfer() throws Exception {
@@ -431,6 +434,154 @@ class SkillsPipelineIT {
         assertEquals(26,result.publicReady());assertEquals(52,result.comparisonsSaved());assertEquals(0,result.failed());
         assertEquals(26,count("skill_comparisons WHERE profile_id='alex-de'"));
         assertEquals(26,count("skill_comparisons WHERE profile_id='alex-at'"));
+    }
+
+    @Test void boundedStoredCppRepairUsesRealExtractionAndPreservesPrimaryAndOwnerHistory() throws Exception {
+        owner();
+        ingest("1","About You\n7+ years of C++14 or newer");
+        ingest("2","About You\nC++17 preferred");
+        evaluations.evaluate(preservationProfile(),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        assertEquals(2,refresh.refreshUntil(Instant.now().plusSeconds(30)).publicReady());
+        String revision=jdbc.queryForObject("SELECT skills_match_write(?,?,?::jsonb)->>'revision'",String.class,ISSUER,"skills-owner",
+            json.writeValueAsString(Map.of("action","skills_v2_activate","profile","ALL","requestId",UUID.randomUUID(),
+                "expectedRevision","00000000-0000-0000-0000-000000000000","payload",Map.of("confirm",true))));
+        var payload=json.createObjectNode().put("scale","v2.0").put("source","self").put("level",0)
+            .putNull("classification").putNull("fact").put("dictionaryVersion","dictionary-b-v1");
+        payload.putArray("from");
+        jdbc.queryForObject("SELECT skills_match_write(?,?,?::jsonb)::text",String.class,ISSUER,"skills-owner",
+            json.writeValueAsString(Map.of("action","skills_v2_assess","profile","alex-de","requestId",UUID.randomUUID(),
+                "expectedRevision",revision,"skillId","8b88cf4b-d8af-4f08-a828-01611591b657","payload",payload)));
+        long source=jdbc.queryForObject("SELECT id FROM source_items ORDER BY id LIMIT 1",Long.class);
+        long vacancy=jdbc.queryForObject("SELECT vacancy_id FROM vacancy_sources WHERE source_item_id=?",Long.class,source);
+        var before=primaryIdentity(vacancy);
+        String events=jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(e) ORDER BY request_id)::text FROM skill_match_events e",String.class);
+        String captured=jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(w) ORDER BY source_id)::text FROM skill_public_requirements w",String.class);
+        var result=refresh.refreshStoredUntil("skills-owner","alex-de",Set.of(source),Instant.now().plusSeconds(30));
+        assertEquals(1,result.comparisonsSaved());assertEquals(0,result.publicReady());
+        assertEquals(1,count("skill_match_calculations"));
+        assertTrue(jdbc.queryForObject("SELECT (skills_vacancy_exclusion('skills-owner','alex-de',?)->>'excluded')::boolean",Boolean.class,vacancy));
+        assertEquals(0,refresh.refreshStoredUntil("skills-owner","alex-de",Set.of(source),Instant.now().plusSeconds(30)).comparisonsSaved());
+        assertEquals(events,jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(e) ORDER BY request_id)::text FROM skill_match_events e",String.class));
+        assertEquals(captured,jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(w) ORDER BY source_id)::text FROM skill_public_requirements w",String.class));
+        assertUnchangedPrimary(before,primaryIdentity(vacancy));
+        // Packaged, standalone operator: no Boot/Flyway or scheduled batch startup.
+        installApplicationRole();
+        long second=jdbc.queryForObject("SELECT max(id) FROM source_items",Long.class);
+        jdbc.update("""
+            INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,
+             formula_version,dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
+            SELECT c.namespace,c.profile_id,w.source_id,w.source_revision,c.inventory_revision,c.formula_version,
+             c.dictionary_version,jsonb_set(c.requirement_snapshot,'{extractionVersion}','"skill-requirements-v2.1"'),
+             c.owner_snapshot,c.result,c.valid_since,jsonb_set(c.dependencies,'{policy}','"skill-requirements-v2.1"')
+            FROM skill_match_calculations c CROSS JOIN skill_public_requirements w WHERE c.source_id=? AND w.source_id=?
+            """,source,second);
+        String oldId=jdbc.queryForObject("SELECT id::text FROM skill_match_calculations WHERE source_id=?",String.class,second);
+        String secondRevision=jdbc.queryForObject("SELECT source_revision FROM skill_public_requirements WHERE source_id=?",String.class,second);
+        var directory=java.nio.file.Files.createTempDirectory("skills-stored-operator-");
+        var frozen=directory.resolve("frozen.json");
+        java.nio.file.Files.writeString(frozen,json.writeValueAsString(Map.of("namespace","skills-owner","profile","alex-de",
+            "sources",List.of(Map.of("sourceId",Long.toString(second),"sourceRevision",secondRevision,"previousCalculationId",oldId)))));
+        String oldRow=jdbc.queryForObject("SELECT to_jsonb(c)::text FROM skill_match_calculations c WHERE id=?",String.class,Long.parseLong(oldId));
+        for (int attempt=0;attempt<2;attempt++) {
+            var report=directory.resolve("report-"+attempt+".json");
+            var builder=new ProcessBuilder("python3","infra/batch/repair_skills_stored.py","--jar=target/job-agent-0.1.0-SNAPSHOT.jar",
+                "--freeze="+frozen,"--report="+report,"--budget-seconds=30","--timeout-seconds=60");
+            builder.environment().put("DB_URL",POSTGRES.getJdbcUrl());builder.environment().put("DB_USER","job_agent_app");
+            builder.environment().put("DB_PASSWORD","synthetic_app_secret_123");
+            var process=builder.redirectErrorStream(true).redirectOutput(directory.resolve("launcher-"+attempt+".log").toFile()).start();
+            assertTrue(process.waitFor(70,java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(0,process.exitValue(),()->"Operator evidence: "+directory);
+            var receipt=json.readTree(java.nio.file.Files.readString(report));
+            assertEquals("COMPLETE",receipt.path("status").asString());
+            assertEquals(attempt==0?1:0,receipt.at("/operator/savedByThisCall").asInt());
+        }
+        var wrongProfile=directory.resolve("wrong-profile.json");
+        java.nio.file.Files.writeString(wrongProfile,java.nio.file.Files.readString(frozen).replace("alex-de","alex-at"));
+        var denied=directory.resolve("denied.json");
+        var deniedBuilder=new ProcessBuilder("python3","infra/batch/repair_skills_stored.py","--jar=target/job-agent-0.1.0-SNAPSHOT.jar",
+            "--freeze="+wrongProfile,"--report="+denied,"--budget-seconds=30","--timeout-seconds=60");
+        deniedBuilder.environment().put("DB_URL",POSTGRES.getJdbcUrl());deniedBuilder.environment().put("DB_USER","job_agent_app");
+        deniedBuilder.environment().put("DB_PASSWORD","synthetic_app_secret_123");
+        var deniedProcess=deniedBuilder.redirectErrorStream(true).redirectOutput(directory.resolve("denied-launcher.log").toFile()).start();
+        assertTrue(deniedProcess.waitFor(70,java.util.concurrent.TimeUnit.SECONDS));assertEquals(1,deniedProcess.exitValue());
+        var deniedReceipt=json.readTree(java.nio.file.Files.readString(denied));
+        assertEquals("PREVIOUS_CALCULATION_MISMATCH",deniedReceipt.at("/operator/reason").asString());
+        assertEquals(3,count("skill_match_calculations"));
+        assertEquals(oldRow,jdbc.queryForObject("SELECT to_jsonb(c)::text FROM skill_match_calculations c WHERE id=?",String.class,Long.parseLong(oldId)));
+        assertEquals(events,jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(e) ORDER BY request_id)::text FROM skill_match_events e",String.class));
+        assertEquals(captured,jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(w) ORDER BY source_id)::text FROM skill_public_requirements w",String.class));
+        assertFalse(jdbc.queryForObject("SELECT (skills_vacancy_exclusion('skills-owner','alex-de',?)->>'excluded')::boolean",Boolean.class,
+            jdbc.queryForObject("SELECT vacancy_id FROM vacancy_sources WHERE source_item_id=?",Long.class,second)));
+        System.out.println("Stored repair operator evidence: "+directory);
+        Set<Long> emptySources=Set.of();
+        Set<Long> oneSource=Set.of(source);
+        Instant boundedDeadline=Instant.now().plusSeconds(30);
+        Instant excessiveDeadline=Instant.now().plusSeconds(61);
+        assertThrows(IllegalArgumentException.class,()->refresh.refreshStoredUntil("skills-owner","alex-de",emptySources,boundedDeadline));
+        assertThrows(IllegalArgumentException.class,()->refresh.refreshStoredUntil("skills-owner","alex-de",oneSource,excessiveDeadline));
+    }
+
+    @Test void operatorInProcessReportsCurrentPartialAndScopeFailureWithoutChangingHistory() throws Exception {
+        owner();ingest("1","About You\n7+ years of C++14 or newer");
+        evaluations.evaluate(preservationProfile(),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        assertEquals(1,refresh.refreshUntil(Instant.now().plusSeconds(30)).publicReady());
+        jdbc.queryForObject("SELECT skills_match_write(?,?,?::jsonb)::text",String.class,ISSUER,"skills-owner",
+            json.writeValueAsString(Map.of("action","skills_v2_activate","profile","ALL","requestId",UUID.randomUUID(),
+                "expectedRevision","00000000-0000-0000-0000-000000000000","payload",Map.of("confirm",true))));
+        long source=jdbc.queryForObject("SELECT id FROM source_items",Long.class);
+        long vacancy=jdbc.queryForObject("SELECT id FROM vacancies",Long.class);
+        jdbc.update("""
+            INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,
+             formula_version,dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
+            SELECT 'skills-owner','alex-de',source_id,source_revision,(SELECT revision FROM skill_match_accounts WHERE namespace='skills-owner'),
+             'v2.0','dictionary-b-v1','{"extractionVersion":"skill-requirements-v2.1"}','{}','{}',current_date,
+             jsonb_set(skills_match_dependencies('skills-owner','[]')||'{"overrides":[]}'::jsonb,'{policy}','"skill-requirements-v2.1"')
+            FROM skill_public_requirements
+            """);
+        String oldId=jdbc.queryForObject("SELECT id::text FROM skill_match_calculations",String.class);
+        String revision=jdbc.queryForObject("SELECT source_revision FROM skill_public_requirements",String.class);
+        String oldRow=jdbc.queryForObject("SELECT to_jsonb(c)::text FROM skill_match_calculations c",String.class);
+        String events=jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(e) ORDER BY request_id)::text FROM skill_match_events e",String.class);
+        String capture=jdbc.queryForObject("SELECT to_jsonb(w)::text FROM skill_public_requirements w",String.class);
+        var primary=primaryIdentity(vacancy);
+        installApplicationRole();
+        var directory=java.nio.file.Files.createTempDirectory("skills-operator-in-process-");
+        var frozen=directory.resolve("frozen.json");
+        java.nio.file.Files.writeString(frozen,json.writeValueAsString(Map.of("namespace","skills-owner","profile","alex-de",
+            "sources",List.of(Map.of("sourceId",Long.toString(source),"sourceRevision",revision,"previousCalculationId",oldId)))));
+        Map<String,String> environment=Map.of("DB_URL",POSTGRES.getJdbcUrl(),"DB_USER","job_agent_app","DB_PASSWORD","synthetic_app_secret_123");
+        for (int attempt=0;attempt<2;attempt++) {
+            var report=directory.resolve("complete-"+attempt+".json");
+            String[] args={"--freeze="+frozen,"--report="+report,"--budget-seconds=30"};
+            assertEquals(0,com.alexs.jobagent.skills.command.SkillsStoredRepairOperator.run(args,environment));
+            var result=json.readTree(java.nio.file.Files.readString(report));
+            assertEquals("COMPLETE",result.path("status").asString());
+            assertEquals(attempt==0?1:0,result.path("savedByThisCall").asInt());
+            assertEquals("CURRENT",result.at("/sources/0/status").asString());
+        }
+        assertEquals(2,count("skill_match_calculations"));
+        assertEquals(oldRow,jdbc.queryForObject("SELECT to_jsonb(c)::text FROM skill_match_calculations c WHERE id=?",String.class,Long.parseLong(oldId)));
+        assertEquals(events,jdbc.queryForObject("SELECT jsonb_agg(to_jsonb(e) ORDER BY request_id)::text FROM skill_match_events e",String.class));
+        assertEquals(capture,jdbc.queryForObject("SELECT to_jsonb(w)::text FROM skill_public_requirements w",String.class));
+        assertUnchangedPrimary(primary,primaryIdentity(vacancy));
+        var wrongProfile=directory.resolve("other-profile.json");
+        java.nio.file.Files.writeString(wrongProfile,java.nio.file.Files.readString(frozen).replace("alex-de","alex-at"));
+        var denied=directory.resolve("denied.json");
+        String[] deniedArgs={"--freeze="+wrongProfile,"--report="+denied};
+        assertEquals(1,com.alexs.jobagent.skills.command.SkillsStoredRepairOperator.run(deniedArgs,environment));
+        assertEquals("PREVIOUS_CALCULATION_MISMATCH",json.readTree(java.nio.file.Files.readString(denied)).path("reason").asString());
+        // A changed source context must not turn a retained historical calculation into COMPLETE.
+        jdbc.update("UPDATE vacancies SET content_digest=repeat('b',64) WHERE id=?",vacancy);
+        var partial=directory.resolve("partial.json");String[] partialArgs={"--freeze="+frozen,"--report="+partial};
+        assertEquals(3,com.alexs.jobagent.skills.command.SkillsStoredRepairOperator.run(partialArgs,environment));
+        assertEquals("PARTIAL",json.readTree(java.nio.file.Files.readString(partial)).path("status").asString());
+        assertEquals("INELIGIBLE_OR_CONTEXT_CHANGED",json.readTree(java.nio.file.Files.readString(partial)).at("/sources/0/status").asString());
+        jdbc.update("UPDATE skill_match_accounts SET activated_at=NULL WHERE namespace='skills-owner'");
+        var inactive=directory.resolve("inactive.json");String[] inactiveArgs={"--freeze="+frozen,"--report="+inactive};
+        assertEquals(1,com.alexs.jobagent.skills.command.SkillsStoredRepairOperator.run(inactiveArgs,environment));
+        assertEquals("SCOPE_NOT_ACTIVE",json.readTree(java.nio.file.Files.readString(inactive)).path("reason").asString());
+        assertEquals(2,count("skill_match_calculations"));
+        System.out.println("In-process operator evidence: "+directory);
     }
 
 }

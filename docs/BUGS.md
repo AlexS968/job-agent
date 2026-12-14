@@ -318,3 +318,13 @@ The 64,000-byte response bound still holds. Likelihood is low for mostly ASCII
 DE/AT text. A future scoped fix may restore serialized-size item trimming before
 the final exact-card size loop, or make the SQL bound escape-aware. Current
 release acceptance does not mean graceful truncation has been restored.
+
+
+## Skills minimal correction N2 — Adjacent Java+Kotlin recognition
+
+Owner disposition, 2026-12-13: LOW, accepted deferred limitation; not resolved by
+this increment. The symbol-aware alias lookbehind also rejects `+` and `#` before
+multi-letter aliases. In `Java+Kotlin`, Java is retained but Kotlin is no longer
+matched. This compact notation is rare in postings. A future narrow correction
+could restrict the extra symbol boundary to single-letter aliases. Do not expand
+the current C++ fix or change its tests to claim this case is covered.

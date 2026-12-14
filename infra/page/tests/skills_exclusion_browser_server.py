@@ -43,6 +43,12 @@ def main():
     os.environ['JOB_AGENT_TEST_NO_PULL']='1'
     DB.setUpClass()
     atexit.register(DB.tearDownClass)
+    migration=ROOT/'src/main/resources/db/migration/V60__cpp_scoring_freshness.sql'
+    DB.sql(migration.read_text())
+    policy=DB.sql("SELECT public.skills_match_dependencies('synthetic-policy-probe','[]'::jsonb)->>'policy';")
+    if policy != ['skill-requirements-v2.2']:
+        raise AssertionError(f'Expected selector fixture policy skill-requirements-v2.2, got {policy!r}')
+    print(f'Selector fixture policy: {policy[0]}',flush=True)
     fixture=DB()
     seed=fixture.fixture()+fixture.calculation()
     seed+=';'.join(entry['grant'] for entry in contracts() if not entry['grant'].endswith('TO job_agent_telegram_worker'))+';'

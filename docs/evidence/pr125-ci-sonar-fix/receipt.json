@@ -1,0 +1,257 @@
+{
+  "date": "2026-12-14",
+  "branch": "codex/skills-cpp-targeting-fix",
+  "base": "29edb6117073b0440bba442f6a6c715d147e3116",
+  "status": "combined correction ready for affected independent review; full run and remote Sonar pending",
+  "sourceHashesSha256": {
+    "docs/PR125_CI_SONAR_FIX_HANDOFF.md": "626f6208c89e8985ecc4c57ed4c669fc946b2fa36770e2efd92d78b626028f93",
+    "docs/PROJECT_HANDOVER.md": "b0edb3f44cea80c7bcfaaaff66b313f694ac78ca0ed855c24ecbbe7655485f45",
+    "infra/page/test_sql_integration.py": "d9f96ed1d69bd2aa3f9d179bcfede363d5d27621c3fcdde9a2082ab5646b8e6e",
+    "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java": "04460584ee37f265f5bd8d936fb43dff5d660af8eb2c57afefb9376a09679d29",
+    "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "828596a207a6c400453809c15b9c665a617268eae1beb226153746d6e98a087c",
+    "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "42dd49cb4b40cbe894a783fd492f64fa3f7d74fd8b7f8486214aa191a4d7ba63",
+    "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java": "28bdff644eafd9f166be8bf9aa4376517d598d3a10c3041db02abbdc97d68ecb",
+    "src/test/java/com/alexs/jobagent/skills/service/SkillsStoredRefreshTest.java": "a7ce978e1b13b04c02ad72e9d798d74a06d29ad67b1ae6fc1c7cd7c9d4a33398"
+  },
+  "exclusions": [
+    "pre-existing untracked pycache (not task source/patch)",
+    "generated receipt self-reference"
+  ],
+  "verification": {
+    "startup-unit": {
+      "command": [
+        "/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python",
+        "-B",
+        "-m",
+        "unittest",
+        "infra.page.test_sql_integration.DatabaseStartupTest",
+        "-v"
+      ],
+      "cwd": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent",
+      "exitCode": 0,
+      "elapsedSeconds": 0.143,
+      "log": "/private/tmp/job-agent-pr125-combined-20261214/startup-unit.log",
+      "logSha256": "ce609e9a76516871b83fe59e15e5bc56a91f078ef94e1805dabda80f38e89084",
+      "sourceHashesSha256": {
+        "src/test/java/com/alexs/jobagent/skills/service/SkillsStoredRefreshTest.java": "a7ce978e1b13b04c02ad72e9d798d74a06d29ad67b1ae6fc1c7cd7c9d4a33398",
+        "infra/page/test_sql_integration.py": "d9f96ed1d69bd2aa3f9d179bcfede363d5d27621c3fcdde9a2082ab5646b8e6e",
+        "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java": "04460584ee37f265f5bd8d936fb43dff5d660af8eb2c57afefb9376a09679d29",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "828596a207a6c400453809c15b9c665a617268eae1beb226153746d6e98a087c",
+        "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "42dd49cb4b40cbe894a783fd492f64fa3f7d74fd8b7f8486214aa191a4d7ba63",
+        "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java": "28bdff644eafd9f166be8bf9aa4376517d598d3a10c3041db02abbdc97d68ecb"
+      }
+    },
+    "affected-sql": {
+      "command": [
+        "/private/tmp/job-agent-phase10-3-final-blockers/session-venv/bin/python",
+        "-B",
+        "-m",
+        "unittest",
+        "infra.page.test_sql_integration.SqlIntegrationTest.test_current_profiles_sources_pagination_and_reader_permissions",
+        "infra.page.test_skills_exclusion_sql.SkillsExclusionSqlTest.test_reader_statement_runs_under_actual_reader_grants",
+        "-v"
+      ],
+      "cwd": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent",
+      "exitCode": 0,
+      "elapsedSeconds": 17.206,
+      "log": "/private/tmp/job-agent-pr125-combined-20261214/affected-sql.log",
+      "logSha256": "11097b9335f22cc42b04bad5d7d322c3de7fe116da13de771a2fdd7c7435a458",
+      "sourceHashesSha256": {
+        "src/test/java/com/alexs/jobagent/skills/service/SkillsStoredRefreshTest.java": "a7ce978e1b13b04c02ad72e9d798d74a06d29ad67b1ae6fc1c7cd7c9d4a33398",
+        "infra/page/test_sql_integration.py": "d9f96ed1d69bd2aa3f9d179bcfede363d5d27621c3fcdde9a2082ab5646b8e6e",
+        "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java": "04460584ee37f265f5bd8d936fb43dff5d660af8eb2c57afefb9376a09679d29",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "828596a207a6c400453809c15b9c665a617268eae1beb226153746d6e98a087c",
+        "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "42dd49cb4b40cbe894a783fd492f64fa3f7d74fd8b7f8486214aa191a4d7ba63",
+        "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java": "28bdff644eafd9f166be8bf9aa4376517d598d3a10c3041db02abbdc97d68ecb"
+      }
+    },
+    "package": {
+      "command": [
+        "./mvnw",
+        "-o",
+        "-B",
+        "-DskipTests",
+        "package"
+      ],
+      "cwd": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent",
+      "exitCode": 0,
+      "elapsedSeconds": 4.251,
+      "log": "/private/tmp/job-agent-pr125-combined-20261214/package.log",
+      "logSha256": "234b3fe55b463a1146ea69247542f681b89e35ab88531a3ba3c136481ba4cc9c",
+      "sourceHashesSha256": {
+        "src/test/java/com/alexs/jobagent/skills/service/SkillsStoredRefreshTest.java": "a7ce978e1b13b04c02ad72e9d798d74a06d29ad67b1ae6fc1c7cd7c9d4a33398",
+        "infra/page/test_sql_integration.py": "d9f96ed1d69bd2aa3f9d179bcfede363d5d27621c3fcdde9a2082ab5646b8e6e",
+        "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java": "04460584ee37f265f5bd8d936fb43dff5d660af8eb2c57afefb9376a09679d29",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "828596a207a6c400453809c15b9c665a617268eae1beb226153746d6e98a087c",
+        "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "42dd49cb4b40cbe894a783fd492f64fa3f7d74fd8b7f8486214aa191a4d7ba63",
+        "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java": "28bdff644eafd9f166be8bf9aa4376517d598d3a10c3041db02abbdc97d68ecb"
+      }
+    },
+    "affected-java": {
+      "command": [
+        "./mvnw",
+        "-o",
+        "-B",
+        "-Dtest=SkillsStoredRepairOperatorTest,SkillsStoredRefreshTest,SkillScoreRefreshTest,ScoringRequirementsTest,SkillMatchCalculatorTest,SkillMatchPolicyTest,SkillsRefreshIsolationTest,SkillsPipelineIT#operatorInProcessReportsCurrentPartialAndScopeFailureWithoutChangingHistory+boundedStoredCppRepairUsesRealExtractionAndPreservesPrimaryAndOwnerHistory+actualApplicationRoleCapturesAndRefreshesWithOnlyTheAdditiveContract",
+        "test",
+        "org.jacoco:jacoco-maven-plugin:0.8.15:report"
+      ],
+      "cwd": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent",
+      "exitCode": 0,
+      "elapsedSeconds": 9.059,
+      "log": "/private/tmp/job-agent-pr125-combined-20261214/affected-java.log",
+      "logSha256": "8e002bf739e2116353804ce7b2233c652c8353494b1641694f7a79ec6ac378d7",
+      "sourceHashesSha256": {
+        "src/test/java/com/alexs/jobagent/skills/service/SkillsStoredRefreshTest.java": "a7ce978e1b13b04c02ad72e9d798d74a06d29ad67b1ae6fc1c7cd7c9d4a33398",
+        "infra/page/test_sql_integration.py": "d9f96ed1d69bd2aa3f9d179bcfede363d5d27621c3fcdde9a2082ab5646b8e6e",
+        "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java": "04460584ee37f265f5bd8d936fb43dff5d660af8eb2c57afefb9376a09679d29",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "828596a207a6c400453809c15b9c665a617268eae1beb226153746d6e98a087c",
+        "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "42dd49cb4b40cbe894a783fd492f64fa3f7d74fd8b7f8486214aa191a4d7ba63",
+        "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java": "28bdff644eafd9f166be8bf9aa4376517d598d3a10c3041db02abbdc97d68ecb"
+      }
+    }
+  },
+  "coverage": {
+    "localClasses": {
+      "com/alexs/jobagent/skills/service/SkillsRefreshService": {
+        "INSTRUCTION": {
+          "covered": 1103,
+          "missed": 202
+        },
+        "BRANCH": {
+          "covered": 88,
+          "missed": 39
+        },
+        "LINE": {
+          "covered": 144,
+          "missed": 12
+        },
+        "COMPLEXITY": {
+          "covered": 55,
+          "missed": 36
+        },
+        "METHOD": {
+          "covered": 24,
+          "missed": 3
+        },
+        "CLASS": {
+          "covered": 1,
+          "missed": 0
+        }
+      },
+      "com/alexs/jobagent/skills/service/SkillScoreRefresh": {
+        "INSTRUCTION": {
+          "covered": 1674,
+          "missed": 11
+        },
+        "BRANCH": {
+          "covered": 126,
+          "missed": 11
+        },
+        "LINE": {
+          "covered": 223,
+          "missed": 2
+        },
+        "COMPLEXITY": {
+          "covered": 104,
+          "missed": 10
+        },
+        "METHOD": {
+          "covered": 44,
+          "missed": 0
+        },
+        "CLASS": {
+          "covered": 1,
+          "missed": 0
+        }
+      },
+      "com/alexs/jobagent/skills/scoring/ScoringRequirements": {
+        "INSTRUCTION": {
+          "covered": 1077,
+          "missed": 12
+        },
+        "BRANCH": {
+          "covered": 152,
+          "missed": 15
+        },
+        "LINE": {
+          "covered": 158,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 103,
+          "missed": 14
+        },
+        "METHOD": {
+          "covered": 33,
+          "missed": 0
+        },
+        "CLASS": {
+          "covered": 1,
+          "missed": 0
+        }
+      },
+      "com/alexs/jobagent/skills/command/SkillsStoredRepairOperator": {
+        "INSTRUCTION": {
+          "covered": 772,
+          "missed": 11
+        },
+        "BRANCH": {
+          "covered": 85,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 110,
+          "missed": 2
+        },
+        "COMPLEXITY": {
+          "covered": 51,
+          "missed": 4
+        },
+        "METHOD": {
+          "covered": 10,
+          "missed": 1
+        },
+        "CLASS": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    "comparisonBase": "e5d5147869f95500ace75a1aee1dcab871103bbe",
+    "changedLineEstimate": {
+      "coveredLines": 140,
+      "missedLines": 3,
+      "coveredBranches": 118,
+      "missedBranches": 4,
+      "coverage": 97.35849056603773
+    },
+    "officialSonarMeasurement": false,
+    "scopeAndThresholdsUnchanged": true,
+    "jarSha256": "7698c02364be1dcdfe3ada51eb2b35a78520fff2d31290302fd617c47d16823e",
+    "compiledOperatorSha256": "da1b55cd2ec07ef37f9a55e9077eb0ebd4a79b9d86e6cc491ec7e625c1fae68e",
+    "packagedAndInProcessOperatorBytesMatch": true,
+    "xmlSha256": "dc0b01997eb33d14e466cb824cf151018c20673acd686a9abe18efea7446fb15"
+  },
+  "ciEvidence": {
+    "run": "https://github.com/AlexS968/job-agent/actions/runs/49173169707",
+    "job": 151268481403,
+    "log": "/private/tmp/job-agent-pr125-combined-20261214/ci-page-job.log",
+    "sha256": "c965881e788c1ed72f44ed115311a2e76e43c8fe3b05151c0345abf0984d0726",
+    "cause": "consistent with Unix-socket initialization race; available CI log cannot rule out an unrelated crash"
+  },
+  "preservedScope": [
+    "no formula/dictionary/migration or targeting changes",
+    "no browser source/expectation changes",
+    "no Sonar/JaCoCo/CI configuration or threshold changes",
+    "no suppression/exclusion",
+    "no cloud/production/commit/push/deploy"
+  ],
+  "notExecuted": [
+    "affected independent review",
+    "one final full local run",
+    "browser scenarios on this final combined delta",
+    "remote Sonar analysis/Quality Gate"
+  ],
+  "evidence": "/private/tmp/job-agent-pr125-combined-20261214"
+}

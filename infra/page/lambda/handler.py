@@ -323,7 +323,7 @@ WITH profile AS (
   LEFT JOIN linkedin_enrichment_work work ON work.vacancy_id = v.id
   LEFT JOIN linkedin_enrichment_evidence enrichment ON enrichment.vacancy_id = v.id AND enrichment.source_item_id = si.id
   LEFT JOIN vacancy_candidate_assessments candidate ON candidate.source_item_id = si.id
-    AND candidate.policy_version = 'java-backend-candidate-v3'
+    AND candidate.policy_version = CASE WHEN v.source_namespace='himalayas' THEN 'himalayas-java-backend-v1' ELSE 'java-backend-candidate-v3' END
   LEFT JOIN LATERAL (
     SELECT card.advertised_employer, card.advertised_title,
            coalesce(card.advertised_location, card.direction_evidence) AS advertised_location,
@@ -435,6 +435,7 @@ def filtered_vacancy_sql(filters, cohort=None, actor=None):
     clauses, parameters = [], []
     if cohort in ("CURRENT", "HISTORICAL"):
         clauses.append("public.website_vacancy_cohort(vacancy_id) = :cohort")
+        clauses.append("candidate_decision IS DISTINCT FROM 'NOT_CANDIDATE'")
         parameters.append(parameter("cohort",cohort))
     elif cohort == "DECISIONS":
         clauses.append("feedback_id IS NOT NULL")

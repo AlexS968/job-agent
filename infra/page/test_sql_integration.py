@@ -60,16 +60,55 @@ def safe_error(stderr):
     return re.sub(r"(?i)(password|secret|token)\s*[:=]\s*\S+", r"\1=<redacted>", excerpt)
 
 
+PG_CONNECTION = ["-h", "127.0.0.1", "-p", "5432", "-U", "postgres"]
+
+
 def startup_connection_failure(stderr):
     message = (stderr or "").lower()
-    return ("connection to server" in message and
-            ("failed" in message or "starting up" in message)) or \
-        "server closed the connection unexpectedly" in message
+    return any(marker in message for marker in (
+        "connection refused", "starting up", "database system is shutting down",
+        "server closed the connection unexpectedly"))
+
+
+def wait_for_database(container, database, run=subprocess.run, pause=time.sleep, now=time.monotonic):
+    # The image's initialization server accepts Unix sockets before its restart;
+    # only the final TCP listener and a real query establish readiness.
+    deadline = now() + 15
+    command = ["docker", "exec", container, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+               *PG_CONNECTION, "-d", database, "-c", "SELECT 1"]
+    detail = "no response"
+    while True:
+        remaining = deadline - now()
+        if remaining <= 0:
+            raise AssertionError(f"Isolated PostgreSQL readiness timed out for {database}: {detail}")
+        try:
+            result = run(command, capture_output=True, text=True, timeout=min(2, remaining))
+        except subprocess.TimeoutExpired as error:
+            raise AssertionError(f"Isolated PostgreSQL readiness command timed out for {database}") from error
+        if result.returncode == 0:
+            if result.stdout.strip() != "1":
+                raise AssertionError(f"Unexpected PostgreSQL readiness query output for {database}")
+            return
+        detail = safe_error(result.stderr)
+        if not startup_connection_failure(result.stderr):
+            raise AssertionError(f"Isolated PostgreSQL readiness failed for {database}: {detail}")
+        pause(max(0, min(0.25, deadline - now())))
+
+
+def postgres_diagnostics(container):
+    details = []
+    for args in (["inspect", "--format", "{{json .State}}", container], ["logs", "--tail", "20", container]):
+        try:
+            result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=2)
+            details.append(safe_error(result.stdout + result.stderr))
+        except (OSError, subprocess.TimeoutExpired):
+            details.append("container diagnostics unavailable")
+    return " | ".join(details)
 
 
 def create_database(container, run=subprocess.run, pause=time.sleep, now=time.monotonic):
     deadline = now() + 10
-    command = ["docker", "exec", container, "createdb", "-U", "postgres", "job_agent"]
+    command = ["docker", "exec", container, "createdb", *PG_CONNECTION, "job_agent"]
     last_detail = "no response"
     while True:
         remaining = deadline - now()
@@ -139,6 +178,54 @@ class DatabaseStartupTest(unittest.TestCase):
         self.assertLessEqual(len(calls), 41)
 
 
+    def test_temporary_unix_readiness_does_not_admit_migrations(self):
+        calls = []
+        def run(command, **_kwargs):
+            calls.append(command)
+            # A socket-only initialization server would report ready. It must not be used.
+            if "-h" not in command:
+                return subprocess.CompletedProcess(command, 0, "1\n", "")
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(command, 2, "", "connection refused")
+            return subprocess.CompletedProcess(command, 0, "1\n", "")
+        wait_for_database("synthetic", "job_agent", run=run, pause=lambda _: None)
+        self.assertEqual(2, len(calls))
+        for command in calls:
+            self.assertEqual("127.0.0.1", command[command.index("-h") + 1])
+            self.assertEqual("job_agent", command[command.index("-d") + 1])
+            self.assertEqual("SELECT 1", command[-1])
+
+    def test_readiness_rejects_unrelated_errors_and_unexpected_output_immediately(self):
+        for reply, message in [(subprocess.CompletedProcess([], 2, "", "password authentication failed password=synthetic-secret"), "password=<redacted>"),
+                               (subprocess.CompletedProcess([], 0, "wrong output", ""), "Unexpected")]:
+            calls = []
+            def run(command, **_kwargs):
+                calls.append(command)
+                return reply
+            with self.assertRaisesRegex(AssertionError, message):
+                wait_for_database("synthetic", "job_agent", run=run)
+            self.assertEqual(1, len(calls))
+
+    def test_readiness_timeout_is_bounded_and_preserves_last_error(self):
+        elapsed = [0.0]
+        def run(command, **_kwargs):
+            return subprocess.CompletedProcess(command, 2, "", "database system is shutting down")
+        def pause(seconds):
+            elapsed[0] += seconds
+        with self.assertRaisesRegex(AssertionError, "readiness timed out.*shutting down"):
+            wait_for_database("synthetic", "job_agent", run=run, pause=pause, now=lambda: elapsed[0])
+        self.assertEqual(15, elapsed[0])
+
+    def test_createdb_uses_the_same_final_tcp_listener(self):
+        calls = []
+        def run(command, **_kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, "", "")
+        create_database("synthetic", run=run)
+        self.assertEqual("127.0.0.1", calls[0][calls[0].index("-h") + 1])
+        self.assertEqual("5432", calls[0][calls[0].index("-p") + 1])
+
+
 class SqlIntegrationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -148,22 +235,17 @@ class SqlIntegrationTest(unittest.TestCase):
                         "-e", "POSTGRES_PASSWORD=synthetic-test-only", "postgres:17.11-alpine"],
                        check=True, capture_output=True)
         try:
-            for _ in range(60):
-                ready = subprocess.run(["docker", "exec", cls.container, "pg_isready", "-U", "postgres"],
-                                       capture_output=True)
-                if ready.returncode == 0:
-                    break
-                time.sleep(0.25)
-            else:
-                raise RuntimeError("Isolated PostgreSQL did not become ready")
+            wait_for_database(cls.container, "postgres")
             create_database(cls.container)
+            wait_for_database(cls.container, "job_agent")
             for migration in sorted((ROOT / "src/main/resources/db/migration").glob("V*.sql"),
                                     key=lambda p: int(p.name.split("__")[0][1:])):
                 if int(migration.name.split("__")[0][1:]) <= getattr(cls, "migration_ceiling", float("inf")):
                     cls.sql(migration.read_text())
-        except Exception:
+        except Exception as error:
+            diagnostics = postgres_diagnostics(cls.container)
             subprocess.run(["docker", "stop", cls.container], capture_output=True)
-            raise
+            raise AssertionError(f"{error} | {diagnostics}") from error
 
     @classmethod
     def tearDownClass(cls):
@@ -174,7 +256,7 @@ class SqlIntegrationTest(unittest.TestCase):
         # Existing fixtures explicitly represent the original owner and reviewed legacy binding.
         statement = statement.replace(":legacy_owner", "'synthetic-owner'").replace(":owner", "'synthetic-owner'")
         result = subprocess.run(["docker", "exec", "-i", cls.container, "psql", "-X", "-q", "-A", "-t",
-                                 "-F", "|", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "job_agent"],
+                                 "-F", "|", "-v", "ON_ERROR_STOP=1", *PG_CONNECTION, "-d", "job_agent"],
                                 input=statement, text=True, capture_output=True)
         if result.returncode:
             raise AssertionError(result.stderr[:1000])
@@ -429,7 +511,7 @@ ROLLBACK;""")
 INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
  dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
  SELECT 'c1-owner','alex-de',source_id,source_revision,'{zero}','v2.0',
- 'dictionary-b-v1','{{}}','{{}}','{{"section":"FITS","score":100,"items":[]}}',current_date,
+ 'dictionary-b-v1','{{"extractionVersion":"skill-requirements-v2.2"}}','{{}}','{{"section":"FITS","score":100,"items":[]}}',current_date,
  public.skills_match_dependencies('c1-owner',CASE source_id WHEN 88001 THEN '["{skill}"]'::jsonb ELSE '[]' END)||'{{"overrides":[]}}'::jsonb
  FROM skill_public_requirements;
 SET LOCAL ROLE job_agent_feedback_writer;
@@ -466,8 +548,9 @@ ROLLBACK;""")
         query=re.search(r'jdbc\.query\("""(.*?)""", extractor,',source,re.S)
         self.assertIsNotNone(query, 'Locate the actual typed work-selection query')
         refresh=query.group(1)
-        for value in ["'alex-de'","'c1-owner'","'c1-owner'","'alex-de'","'v2.0'","'c1-owner'","'alex-de'","'{}'","'alex-de'","false","false"]:
+        for value in ["'alex-de'","'c1-owner'","'c1-owner'","'alex-de'","'v2.0'","'c1-owner'","'alex-de'","'{}'","NULL","NULL","'alex-de'","false","false"]:
             refresh=refresh.replace('?',value,1)
+        self.assertNotIn('?',refresh,'Bind every typed work-selection parameter')
         rows=self.sql(self.match_fixture()+"""
 INSERT INTO vacancies(id,employer_id,source_namespace,listing_id,title,location,content_digest)
  OVERRIDING SYSTEM VALUE SELECT 90000+n,88001,'synthetic:volume','volume-'||n,'Synthetic Java role','Germany',repeat('a',64)
@@ -488,7 +571,7 @@ INSERT INTO skill_public_requirements(source_id,source_revision,source_text,sour
 INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
  dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
  SELECT 'c1-owner','alex-de',source_id,source_revision,'00000000-0000-0000-0000-000000000000','v2.0',
- 'dictionary-b-v1',jsonb_build_object('groups',jsonb_build_array(jsonb_build_object('importance','REQUIRED',
+ 'dictionary-b-v1',jsonb_build_object('extractionVersion','skill-requirements-v2.2','groups',jsonb_build_array(jsonb_build_object('importance','REQUIRED',
  'alternatives',jsonb_build_array(jsonb_build_object('id','78efb7c7-e1dd-4cfe-ae1f-a886914b2138'))))),
  '{}','{"section":"INSUFFICIENT_DATA","coverage":0,"items":[]}',current_date,
  (CASE WHEN source_id%3=0 THEN jsonb_set(public.skills_match_dependencies('c1-owner','["78efb7c7-e1dd-4cfe-ae1f-a886914b2138"]'),
@@ -514,7 +597,7 @@ EXPLAIN(ANALYZE,BUFFERS,FORMAT JSON) SELECT skills_read('https://cognito-idp.us-
         java,kotlin,docker=(ids[n] for n in ('Java','Kotlin','Docker'))
         groups=[dict(importance='REQUIRED',alternatives=[dict(id=java,mandatoryAllowed=True)]),
                 dict(importance='PREFERRED',alternatives=[dict(id=kotlin,mandatoryAllowed=True)])]
-        required=json.dumps(dict(groups=groups));deps=json.dumps([java,kotlin])
+        required=json.dumps(dict(extractionVersion='skill-requirements-v2.2',groups=groups));deps=json.dumps([java,kotlin])
         actor="'https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner'"
         def save(skill,level,revision):
             return f"skills_match_write({actor},jsonb_build_object('action','skills_v2_assess','profile','alex-de','requestId',gen_random_uuid(),'expectedRevision',{revision},'skillId','{skill}','payload',jsonb_build_object('scale','v2.0','level',{level},'source','self','classification',null,'fact',null,'dictionaryVersion','dictionary-b-v1','from','[]'::jsonb)))"
@@ -548,7 +631,7 @@ ROLLBACK;""")
     def test_skill_match_override_requires_both_profiles_and_invalidates_only_its_source(self):
         actor="'https://cognito-idp.us-east-1.amazonaws.com/synthetic','c1-owner'"
         skill='78efb7c7-e1dd-4cfe-ae1f-a886914b2138'
-        groups=json.dumps(dict(groups=[dict(importance='REQUIRED',alternatives=[dict(id=skill,mandatoryAllowed=True)])]))
+        groups=json.dumps(dict(extractionVersion='skill-requirements-v2.2',groups=[dict(importance='REQUIRED',alternatives=[dict(id=skill,mandatoryAllowed=True)])]))
         request=dict(action='skills_v2_override',profile='alex-de',requestId=str(uuid.uuid4()),
           expectedRevision='00000000-0000-0000-0000-000000000000',payload=dict(vacancyId=88001,sourceId=88001,
           identity='IDENTITY',alternative=skill,target=4,importance=None,sourceRevision='a'*64))
@@ -603,7 +686,7 @@ INSERT INTO skill_public_requirements(source_id,source_revision,source_text,sour
  FROM source_items WHERE id IN(88004,88005,88006,88007,88008);
 """
         for source,names in graph.items():
-            snapshot=json.dumps(dict(groups=[dict(importance='REQUIRED',alternatives=[dict(id=ids[name])]) for name in names]))
+            snapshot=json.dumps(dict(extractionVersion='skill-requirements-v2.2',groups=[dict(importance='REQUIRED',alternatives=[dict(id=ids[name])]) for name in names]))
             dependencies=json.dumps([ids[name] for name in names])
             setup+=f"""
 INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
@@ -637,7 +720,7 @@ RESET ROLE;
 INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
  dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
  VALUES('c1-owner','alex-de',88001,repeat('a',64),'00000000-0000-0000-0000-000000000000','v2.0',
- 'dictionary-b-v1','{}','{}',jsonb_build_object('score',100,'items','[]'::jsonb,'largestLosses',jsonb_build_array(jsonb_build_object('names',(SELECT jsonb_agg(repeat('x',158)||n::text) FROM generate_series(1,14)n),'points',1))),current_date,
+ 'dictionary-b-v1','{"extractionVersion":"skill-requirements-v2.2"}','{}',jsonb_build_object('score',100,'items','[]'::jsonb,'largestLosses',jsonb_build_array(jsonb_build_object('names',(SELECT jsonb_agg(repeat('x',158)||n::text) FROM generate_series(1,14)n),'points',1))),current_date,
  public.skills_match_dependencies('c1-owner','[]')||'{"overrides":[]}'::jsonb);
 SELECT count(*) FROM skill_match_calculations;
 SELECT owner_snapshot='{"legacySnapshot":true}'::jsonb AND result='{"score":75,"legacy":true}'::jsonb
@@ -662,7 +745,7 @@ INSERT INTO skill_public_requirements(source_id,source_revision,source_text,sour
 INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,
  dictionary_version,requirement_snapshot,owner_snapshot,result,valid_since,dependencies)
  SELECT 'c1-owner','alex-de',source_id,source_revision,'00000000-0000-0000-0000-000000000000','v2.0',
- 'dictionary-b-v1','{}','{}',jsonb_build_object('section','FITS','score',
+ 'dictionary-b-v1','{"extractionVersion":"skill-requirements-v2.2"}','{}',jsonb_build_object('section','FITS','score',
  CASE source_id WHEN 88001 THEN 90.625 ELSE 90.61 END,'coverage',1,'satisfiedPreferred',0),current_date,public.skills_match_dependencies('c1-owner','[]')||'{"overrides":[]}'::jsonb
  FROM skill_public_requirements WHERE source_id IN (88001,88002);
 INSERT INTO skill_match_calculations(namespace,profile_id,source_id,source_revision,inventory_revision,formula_version,

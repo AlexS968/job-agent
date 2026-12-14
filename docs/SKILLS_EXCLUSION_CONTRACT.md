@@ -382,3 +382,19 @@ withdraw its selector too; do not call that accepted operation. Do not delete ca
 decisions or clear account activation as a rollback shortcut. If restoring the old
 population implementation, restore its preserved SQL-language definition through the
 reviewed migration rather than adding an exclusion predicate or changing data.
+
+
+## C++ / initial-screening correction addendum — local, uncommitted
+
+The [minimal correction handoff](SKILLS_CPP_TARGETING_FIX.md) specifies V60 and
+private extraction `skill-requirements-v2.2`. The HTTP selector/response shape and
+sorting defaults are unchanged. CURRENT/HISTORICAL website browsing now admits
+only rows whose current-source/current-policy initial decision is distinct from
+NOT_CANDIDATE, before both Skills partitions, counts and pagination. REVIEW and
+missing/old-policy screening are retained. The source-specific policy matches
+Telegram. Authorized exact recovery and DECISIONS history keep existing access;
+they do not turn an initially rejected vacancy into a normal recommendation.
+V60 marks older extraction results non-current; only a newly declared v2.2 snapshot
+with current dependencies can establish Skills exclusion. No production release
+or owner acceptance is claimed by this addendum. Prior benchmark and browser
+receipts remain bound to their original source identities, not this patch.

@@ -1,0 +1,98 @@
+{
+  "date": "2026-12-13",
+  "branch": "codex/skills-cpp-targeting-fix",
+  "base": "e5d5147869f95500ace75a1aee1dcab871103bbe",
+  "worktree": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent",
+  "status": "uncommitted; ready for independent review, not accepted or deployed",
+  "sourceHashesSha256": {
+    "docs/PROJECT_HANDOVER.md": "b6650ad1441e9c8808e4b95808f1d264be1e14933d65997b0e9ae727c2f038ff",
+    "docs/SKILLS_CPP_TARGETING_FIX.md": "de6b71be7560ec856c21166640ccf0333252750649f86df9f67352211f10ddf1",
+    "docs/SKILLS_EXCLUSION_CONTRACT.md": "6ac1fb15368c10ad504b236005396de32b5597a9767944102a743c5f63291ca8",
+    "infra/page/lambda/handler.py": "d068187f611b0ce0338c7ad95cb99661fcc792c07d471f9982a5604d7f008624",
+    "infra/page/test_skills_exclusion_sql.py": "7a3f564f6c3372e8f205e75b95b24967eccb17273aa9d01277bf301c90ff445f",
+    "infra/page/test_skills_targeting_sql.py": "95981a4a07ddd7353ba975c4ae2b0956a22e80def65c978bd0e12ce54f63dda8",
+    "infra/page/test_sql_integration.py": "47712befe16fe0a7d45b6b0921013c9cf7726e9e2875ab7c6ad934f934e7d7a4",
+    "src/main/java/com/alexs/jobagent/skills/scoring/ScoringRequirements.java": "f739f13cdc45c520ebdf67a86c836cb116f5878fe5584ada3a7c36b60d6113f0",
+    "src/main/java/com/alexs/jobagent/skills/scoring/SkillMatchPolicy.java": "8ecf60e44a01fd95153cdffb1de535a3d9b96acfc71803f1c45042813ca52188",
+    "src/main/java/com/alexs/jobagent/skills/service/SkillScoreRefresh.java": "839b3201fb9473465e1cf48dbaae85292e2b41c98da3125aa9636a9b0f9d56e8",
+    "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "c140832eeeb7a1554db4b0d07d16ed3c3f8819d6235e77c223f671f9aa62895a",
+    "src/main/resources/db/migration/V60__cpp_scoring_freshness.sql": "feaf3da37d660c5206fa8556226b40a75a82042c9a3eeeaae1d08fce0aa42b2e",
+    "src/main/resources/skills/scoring-rules-v2.json": "508835753f09fb800632dc4b2c88979d2624840ad5ee8ed798d356ca81ef9759",
+    "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "29947f2a369bb6eab26672f47f74c323090acb9377d62855900e636ddb1dd4c9",
+    "src/test/java/com/alexs/jobagent/skills/scoring/ScoringRequirementsTest.java": "d341ca9ead458419a218e9ad3b8001cb7126bd9233deeff8d90e9940ddf433a5",
+    "src/test/java/com/alexs/jobagent/skills/service/SkillScoreRefreshTest.java": "edcec7a4a428d56fff81a684395d13bc1b04e9d7fa5b49217f689797881b926e"
+  },
+  "hashExclusions": [
+    "this generated receipt (self-reference)"
+  ],
+  "verification": {
+    "baseline.log": {
+      "path": "/private/tmp/job-agent-skills-cpp-targeting-fix-evidence/baseline.log",
+      "sha256": "89f652ffba6ec6735a99cb02b514a5516b0123a1039d618d6e2b87df96ce4d78",
+      "exitCode": 1,
+      "tests": 9,
+      "result": "2 failures: reproduced requirement bug and C# test dictionary gap"
+    },
+    "focused-java.log": {
+      "path": "/private/tmp/job-agent-skills-cpp-targeting-fix-evidence/focused-java.log",
+      "sha256": "594b457be193cc6eaaefe0d52e848c7b278d74b907521b1510a67bd1ec0dd752",
+      "exitCode": 1,
+      "tests": 31,
+      "result": "30 unit tests passed; new PG assertion queried a JSON return as a column"
+    },
+    "focused-sql.log": {
+      "path": "/private/tmp/job-agent-skills-cpp-targeting-fix-evidence/focused-sql.log",
+      "sha256": "00a3c8319546d463827e5e1aa14fcf14d235c4cdfc7f6ecc1d4cb67b447a701e",
+      "exitCode": 1,
+      "tests": 25,
+      "result": "21 existing and 3 new passed; one test UPDATE correctly rejected by immutable history"
+    },
+    "focused-handlers.log": {
+      "path": "/private/tmp/job-agent-skills-cpp-targeting-fix-evidence/focused-handlers.log",
+      "sha256": "bbbd0d8cbeb3347ac982f710d9be042690c29f738b7cf42db9f888625d5ad20e",
+      "exitCode": 0,
+      "tests": 103,
+      "result": "all passed"
+    },
+    "focused-pipeline-repeat.log": {
+      "path": "/private/tmp/job-agent-skills-cpp-targeting-fix-evidence/focused-pipeline-repeat.log",
+      "sha256": "5bc740ad519edab441e0ee05629af33b6488f96a70ab942954a1e94914fa47a9",
+      "exitCode": 0,
+      "tests": 1,
+      "result": "corrected real PG/application method passed"
+    },
+    "focused-targeting-repeat.log": {
+      "path": "/private/tmp/job-agent-skills-cpp-targeting-fix-evidence/focused-targeting-repeat.log",
+      "sha256": "d5a8d9ec03648b9b1e430d357c0f74c49ca9f4e108f0d1194fef7361512140f1",
+      "exitCode": 0,
+      "tests": 5,
+      "result": "corrected/new V60 focused SQL cases all passed"
+    }
+  },
+  "cheapChecks": {
+    "git diff --check": 0,
+    "normal page CI loader-only discovery": "5 SkillsTargetingSqlTest cases discovered; no tests executed"
+  },
+  "commandsDocument": "docs/SKILLS_CPP_TARGETING_FIX.md",
+  "notExecuted": [
+    "full local suite",
+    "independent review",
+    "benchmarks",
+    "browser integration",
+    "production repair",
+    "provider/model calls",
+    "cloud operations",
+    "commit/push/deploy"
+  ],
+  "pendingGates": [
+    "independent review and required corrections",
+    "one approved full local run",
+    "owner publication and normal CI",
+    "agreed release and bounded stored-only repair",
+    "stepwise live owner website and Telegram acceptance"
+  ],
+  "postgresImage": "postgres:17.11-alpine",
+  "ryukImage": "testcontainers/ryuk:0.14.0",
+  "pullPolicy": "local images only",
+  "historicalEvidence": "Earlier volume/browser measurements retain original source receipts; not rerun or attributed to this patch."
+}

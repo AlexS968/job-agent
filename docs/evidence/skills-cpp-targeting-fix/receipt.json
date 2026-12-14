@@ -1,0 +1,281 @@
+{
+  "date": "2026-12-13",
+  "branch": "codex/skills-cpp-targeting-fix",
+  "base": "e5d5147869f95500ace75a1aee1dcab871103bbe",
+  "worktree": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent",
+  "status": "focused checks passed; operator requires narrow review; full local run deferred until that review",
+  "sourceHashesSha256": {
+    "docs/BUGS.md": "05c719938add85ba572b6e4737febc63098c8167986ce864e54fd04e47c79265",
+    "docs/PROJECT_HANDOVER.md": "d153d4d07404ea8302dc6253e082637c47eeafdf369f3bcd8aa5e1760e0796d7",
+    "docs/SKILLS_CPP_TARGETING_FIX.md": "268d092b7660d6f602bcd7be88213a4e0de73a858e7baa288d12fdffab481b4d",
+    "docs/SKILLS_EXCLUSION_CONTRACT.md": "6ac1fb15368c10ad504b236005396de32b5597a9767944102a743c5f63291ca8",
+    "docs/SKILLS_STORED_REPAIR_OPERATOR.md": "dac591a74195e2064a8da0935d8e88b80576ee7055c4b9d27954c93fc761febb",
+    "infra/batch/repair_skills_stored.py": "a2b8c6be040c2b7b08c31f4c482e480f1e177623d4f470e502c41c0650f6435a",
+    "infra/batch/skills_stored_freeze.sql": "87c843ca92d3abdcff4368e9ed4d6c15d3da8f0ab9e0a7e09adc2a46f73340d9",
+    "infra/batch/tests/test_repair_skills_stored.py": "8e80c0246a7634b8e6b580e2ddf832575d4dd0ced1f2e20665bcee84794f1c07",
+    "infra/page/lambda/handler.py": "d068187f611b0ce0338c7ad95cb99661fcc792c07d471f9982a5604d7f008624",
+    "infra/page/test_skills_exclusion_sql.py": "7a3f564f6c3372e8f205e75b95b24967eccb17273aa9d01277bf301c90ff445f",
+    "infra/page/test_skills_targeting_sql.py": "95981a4a07ddd7353ba975c4ae2b0956a22e80def65c978bd0e12ce54f63dda8",
+    "infra/page/test_sql_integration.py": "47712befe16fe0a7d45b6b0921013c9cf7726e9e2875ab7c6ad934f934e7d7a4",
+    "infra/page/tests/skills_v2_browser_server.py": "adb65ba3a59feb13b1b664b5db9bc59a335416c0b056bddca9a1f0e9273ab1e5",
+    "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java": "7cb86ba093a232561f5e192264b38d772f9632adb94a7982f705a5ec87476a20",
+    "src/main/java/com/alexs/jobagent/skills/scoring/ScoringRequirements.java": "f739f13cdc45c520ebdf67a86c836cb116f5878fe5584ada3a7c36b60d6113f0",
+    "src/main/java/com/alexs/jobagent/skills/scoring/SkillMatchPolicy.java": "8ecf60e44a01fd95153cdffb1de535a3d9b96acfc71803f1c45042813ca52188",
+    "src/main/java/com/alexs/jobagent/skills/service/SkillScoreRefresh.java": "839b3201fb9473465e1cf48dbaae85292e2b41c98da3125aa9636a9b0f9d56e8",
+    "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "c140832eeeb7a1554db4b0d07d16ed3c3f8819d6235e77c223f671f9aa62895a",
+    "src/main/resources/db/migration/V60__cpp_scoring_freshness.sql": "feaf3da37d660c5206fa8556226b40a75a82042c9a3eeeaae1d08fce0aa42b2e",
+    "src/main/resources/skills/scoring-rules-v2.json": "508835753f09fb800632dc4b2c88979d2624840ad5ee8ed798d356ca81ef9759",
+    "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "580a1fc07e9cd9bf10f68eb4aedb21f7de843da5d59983df7c20cf66e697547a",
+    "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java": "172b1a590c7ba1c186bd5fed0cab1d5a121f9c445ad602856204c9375615fd52",
+    "src/test/java/com/alexs/jobagent/skills/scoring/ScoringRequirementsTest.java": "d341ca9ead458419a218e9ad3b8001cb7126bd9233deeff8d90e9940ddf433a5",
+    "src/test/java/com/alexs/jobagent/skills/service/SkillScoreRefreshTest.java": "edcec7a4a428d56fff81a684395d13bc1b04e9d7fa5b49217f689797881b926e"
+  },
+  "hashExclusions": [
+    "generated evidence receipts (self-reference)"
+  ],
+  "priorReceipt": {
+    "path": "docs/evidence/skills-cpp-targeting-fix/receipt-initial.json",
+    "sha256": "f183d6504867f0c9fd1027006e0cd5b5798d07f4270cb2ac31c7b935a32f6549"
+  },
+  "verification": {
+    "package": {
+      "command": [
+        "./mvnw",
+        "-o",
+        "-B",
+        "-DskipTests",
+        "package"
+      ],
+      "cwd": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent",
+      "startedUtc": "2026-12-13T22:02:24.893963+00:00",
+      "elapsedSeconds": 3.991,
+      "exitCode": 0,
+      "log": "/private/tmp/job-agent-skills-cpp-review-followup-20261213/package.log",
+      "logSha256": "702ad570291f7415c8edded11885dec6cba60a54fe11b452fefcb4a12d202a6b",
+      "sourceHashesSha256": {
+        "docs/BUGS.md": "05c719938add85ba572b6e4737febc63098c8167986ce864e54fd04e47c79265",
+        "docs/PROJECT_HANDOVER.md": "b6650ad1441e9c8808e4b95808f1d264be1e14933d65997b0e9ae727c2f038ff",
+        "docs/SKILLS_CPP_TARGETING_FIX.md": "c150a957b50e1a67ca6b04fbe353d24dda6d09e1846259f0c5a46a6f4dab8527",
+        "docs/SKILLS_EXCLUSION_CONTRACT.md": "6ac1fb15368c10ad504b236005396de32b5597a9767944102a743c5f63291ca8",
+        "docs/SKILLS_STORED_REPAIR_OPERATOR.md": "e6d765271d4a8725e4e210d11bc238c0a597093fb142bdf0291fdf0d1e7bfdb3",
+        "infra/batch/repair_skills_stored.py": "a2b8c6be040c2b7b08c31f4c482e480f1e177623d4f470e502c41c0650f6435a",
+        "infra/batch/skills_stored_freeze.sql": "87c843ca92d3abdcff4368e9ed4d6c15d3da8f0ab9e0a7e09adc2a46f73340d9",
+        "infra/batch/tests/test_repair_skills_stored.py": "8e80c0246a7634b8e6b580e2ddf832575d4dd0ced1f2e20665bcee84794f1c07",
+        "infra/page/lambda/handler.py": "d068187f611b0ce0338c7ad95cb99661fcc792c07d471f9982a5604d7f008624",
+        "infra/page/test_skills_exclusion_sql.py": "7a3f564f6c3372e8f205e75b95b24967eccb17273aa9d01277bf301c90ff445f",
+        "infra/page/test_skills_targeting_sql.py": "95981a4a07ddd7353ba975c4ae2b0956a22e80def65c978bd0e12ce54f63dda8",
+        "infra/page/test_sql_integration.py": "47712befe16fe0a7d45b6b0921013c9cf7726e9e2875ab7c6ad934f934e7d7a4",
+        "infra/page/tests/skills_v2_browser_server.py": "adb65ba3a59feb13b1b664b5db9bc59a335416c0b056bddca9a1f0e9273ab1e5",
+        "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java": "7cb86ba093a232561f5e192264b38d772f9632adb94a7982f705a5ec87476a20",
+        "src/main/java/com/alexs/jobagent/skills/scoring/ScoringRequirements.java": "f739f13cdc45c520ebdf67a86c836cb116f5878fe5584ada3a7c36b60d6113f0",
+        "src/main/java/com/alexs/jobagent/skills/scoring/SkillMatchPolicy.java": "8ecf60e44a01fd95153cdffb1de535a3d9b96acfc71803f1c45042813ca52188",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillScoreRefresh.java": "839b3201fb9473465e1cf48dbaae85292e2b41c98da3125aa9636a9b0f9d56e8",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "c140832eeeb7a1554db4b0d07d16ed3c3f8819d6235e77c223f671f9aa62895a",
+        "src/main/resources/db/migration/V60__cpp_scoring_freshness.sql": "feaf3da37d660c5206fa8556226b40a75a82042c9a3eeeaae1d08fce0aa42b2e",
+        "src/main/resources/skills/scoring-rules-v2.json": "508835753f09fb800632dc4b2c88979d2624840ad5ee8ed798d356ca81ef9759",
+        "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "580a1fc07e9cd9bf10f68eb4aedb21f7de843da5d59983df7c20cf66e697547a",
+        "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java": "172b1a590c7ba1c186bd5fed0cab1d5a121f9c445ad602856204c9375615fd52",
+        "src/test/java/com/alexs/jobagent/skills/scoring/ScoringRequirementsTest.java": "d341ca9ead458419a218e9ad3b8001cb7126bd9233deeff8d90e9940ddf433a5",
+        "src/test/java/com/alexs/jobagent/skills/service/SkillScoreRefreshTest.java": "edcec7a4a428d56fff81a684395d13bc1b04e9d7fa5b49217f689797881b926e"
+      }
+    },
+    "focused-java": {
+      "command": [
+        "env",
+        "TESTCONTAINERS_PULL_POLICY=com.alexs.jobagent.LocalImagesOnlyPullPolicy",
+        "TESTCONTAINERS_RYUK_CONTAINER_IMAGE=testcontainers/ryuk:0.14.0",
+        "./mvnw",
+        "-o",
+        "-B",
+        "-Dtest=SkillsStoredRepairOperatorTest,SkillsPipelineIT#activatedAccountGetsNewSnapshotWhileLegacyComparisonRemainsUnchanged+boundedStoredCppRepairUsesRealExtractionAndPreservesPrimaryAndOwnerHistory+actualApplicationRoleCapturesAndRefreshesWithOnlyTheAdditiveContract",
+        "test"
+      ],
+      "cwd": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent",
+      "startedUtc": "2026-12-13T22:02:56.978892+00:00",
+      "elapsedSeconds": 9.237,
+      "exitCode": 0,
+      "log": "/private/tmp/job-agent-skills-cpp-review-followup-20261213/focused-java.log",
+      "logSha256": "7d899d70be7e1a2a1313c9e0cd19927aad4c6f9bbd56791c9f5c79c69a8734f5",
+      "sourceHashesSha256": {
+        "docs/BUGS.md": "05c719938add85ba572b6e4737febc63098c8167986ce864e54fd04e47c79265",
+        "docs/PROJECT_HANDOVER.md": "b6650ad1441e9c8808e4b95808f1d264be1e14933d65997b0e9ae727c2f038ff",
+        "docs/SKILLS_CPP_TARGETING_FIX.md": "c150a957b50e1a67ca6b04fbe353d24dda6d09e1846259f0c5a46a6f4dab8527",
+        "docs/SKILLS_EXCLUSION_CONTRACT.md": "6ac1fb15368c10ad504b236005396de32b5597a9767944102a743c5f63291ca8",
+        "docs/SKILLS_STORED_REPAIR_OPERATOR.md": "e6d765271d4a8725e4e210d11bc238c0a597093fb142bdf0291fdf0d1e7bfdb3",
+        "infra/batch/repair_skills_stored.py": "a2b8c6be040c2b7b08c31f4c482e480f1e177623d4f470e502c41c0650f6435a",
+        "infra/batch/skills_stored_freeze.sql": "87c843ca92d3abdcff4368e9ed4d6c15d3da8f0ab9e0a7e09adc2a46f73340d9",
+        "infra/batch/tests/test_repair_skills_stored.py": "8e80c0246a7634b8e6b580e2ddf832575d4dd0ced1f2e20665bcee84794f1c07",
+        "infra/page/lambda/handler.py": "d068187f611b0ce0338c7ad95cb99661fcc792c07d471f9982a5604d7f008624",
+        "infra/page/test_skills_exclusion_sql.py": "7a3f564f6c3372e8f205e75b95b24967eccb17273aa9d01277bf301c90ff445f",
+        "infra/page/test_skills_targeting_sql.py": "95981a4a07ddd7353ba975c4ae2b0956a22e80def65c978bd0e12ce54f63dda8",
+        "infra/page/test_sql_integration.py": "47712befe16fe0a7d45b6b0921013c9cf7726e9e2875ab7c6ad934f934e7d7a4",
+        "infra/page/tests/skills_v2_browser_server.py": "adb65ba3a59feb13b1b664b5db9bc59a335416c0b056bddca9a1f0e9273ab1e5",
+        "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java": "7cb86ba093a232561f5e192264b38d772f9632adb94a7982f705a5ec87476a20",
+        "src/main/java/com/alexs/jobagent/skills/scoring/ScoringRequirements.java": "f739f13cdc45c520ebdf67a86c836cb116f5878fe5584ada3a7c36b60d6113f0",
+        "src/main/java/com/alexs/jobagent/skills/scoring/SkillMatchPolicy.java": "8ecf60e44a01fd95153cdffb1de535a3d9b96acfc71803f1c45042813ca52188",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillScoreRefresh.java": "839b3201fb9473465e1cf48dbaae85292e2b41c98da3125aa9636a9b0f9d56e8",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "c140832eeeb7a1554db4b0d07d16ed3c3f8819d6235e77c223f671f9aa62895a",
+        "src/main/resources/db/migration/V60__cpp_scoring_freshness.sql": "feaf3da37d660c5206fa8556226b40a75a82042c9a3eeeaae1d08fce0aa42b2e",
+        "src/main/resources/skills/scoring-rules-v2.json": "508835753f09fb800632dc4b2c88979d2624840ad5ee8ed798d356ca81ef9759",
+        "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "580a1fc07e9cd9bf10f68eb4aedb21f7de843da5d59983df7c20cf66e697547a",
+        "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java": "172b1a590c7ba1c186bd5fed0cab1d5a121f9c445ad602856204c9375615fd52",
+        "src/test/java/com/alexs/jobagent/skills/scoring/ScoringRequirementsTest.java": "d341ca9ead458419a218e9ad3b8001cb7126bd9233deeff8d90e9940ddf433a5",
+        "src/test/java/com/alexs/jobagent/skills/service/SkillScoreRefreshTest.java": "edcec7a4a428d56fff81a684395d13bc1b04e9d7fa5b49217f689797881b926e"
+      }
+    },
+    "focused-launcher": {
+      "command": [
+        "python3",
+        "-B",
+        "-m",
+        "unittest",
+        "infra.batch.tests.test_repair_skills_stored",
+        "-v"
+      ],
+      "cwd": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent",
+      "startedUtc": "2026-12-13T22:03:20.004332+00:00",
+      "elapsedSeconds": 0.207,
+      "exitCode": 0,
+      "log": "/private/tmp/job-agent-skills-cpp-review-followup-20261213/focused-launcher.log",
+      "logSha256": "3b99d9966f62532ff27a81649b994afdaf568988d77187428dcc28aa8eaf553e",
+      "sourceHashesSha256": {
+        "docs/BUGS.md": "05c719938add85ba572b6e4737febc63098c8167986ce864e54fd04e47c79265",
+        "docs/PROJECT_HANDOVER.md": "b6650ad1441e9c8808e4b95808f1d264be1e14933d65997b0e9ae727c2f038ff",
+        "docs/SKILLS_CPP_TARGETING_FIX.md": "c150a957b50e1a67ca6b04fbe353d24dda6d09e1846259f0c5a46a6f4dab8527",
+        "docs/SKILLS_EXCLUSION_CONTRACT.md": "6ac1fb15368c10ad504b236005396de32b5597a9767944102a743c5f63291ca8",
+        "docs/SKILLS_STORED_REPAIR_OPERATOR.md": "e6d765271d4a8725e4e210d11bc238c0a597093fb142bdf0291fdf0d1e7bfdb3",
+        "infra/batch/repair_skills_stored.py": "a2b8c6be040c2b7b08c31f4c482e480f1e177623d4f470e502c41c0650f6435a",
+        "infra/batch/skills_stored_freeze.sql": "87c843ca92d3abdcff4368e9ed4d6c15d3da8f0ab9e0a7e09adc2a46f73340d9",
+        "infra/batch/tests/test_repair_skills_stored.py": "8e80c0246a7634b8e6b580e2ddf832575d4dd0ced1f2e20665bcee84794f1c07",
+        "infra/page/lambda/handler.py": "d068187f611b0ce0338c7ad95cb99661fcc792c07d471f9982a5604d7f008624",
+        "infra/page/test_skills_exclusion_sql.py": "7a3f564f6c3372e8f205e75b95b24967eccb17273aa9d01277bf301c90ff445f",
+        "infra/page/test_skills_targeting_sql.py": "95981a4a07ddd7353ba975c4ae2b0956a22e80def65c978bd0e12ce54f63dda8",
+        "infra/page/test_sql_integration.py": "47712befe16fe0a7d45b6b0921013c9cf7726e9e2875ab7c6ad934f934e7d7a4",
+        "infra/page/tests/skills_v2_browser_server.py": "adb65ba3a59feb13b1b664b5db9bc59a335416c0b056bddca9a1f0e9273ab1e5",
+        "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java": "7cb86ba093a232561f5e192264b38d772f9632adb94a7982f705a5ec87476a20",
+        "src/main/java/com/alexs/jobagent/skills/scoring/ScoringRequirements.java": "f739f13cdc45c520ebdf67a86c836cb116f5878fe5584ada3a7c36b60d6113f0",
+        "src/main/java/com/alexs/jobagent/skills/scoring/SkillMatchPolicy.java": "8ecf60e44a01fd95153cdffb1de535a3d9b96acfc71803f1c45042813ca52188",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillScoreRefresh.java": "839b3201fb9473465e1cf48dbaae85292e2b41c98da3125aa9636a9b0f9d56e8",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "c140832eeeb7a1554db4b0d07d16ed3c3f8819d6235e77c223f671f9aa62895a",
+        "src/main/resources/db/migration/V60__cpp_scoring_freshness.sql": "feaf3da37d660c5206fa8556226b40a75a82042c9a3eeeaae1d08fce0aa42b2e",
+        "src/main/resources/skills/scoring-rules-v2.json": "508835753f09fb800632dc4b2c88979d2624840ad5ee8ed798d356ca81ef9759",
+        "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "580a1fc07e9cd9bf10f68eb4aedb21f7de843da5d59983df7c20cf66e697547a",
+        "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java": "172b1a590c7ba1c186bd5fed0cab1d5a121f9c445ad602856204c9375615fd52",
+        "src/test/java/com/alexs/jobagent/skills/scoring/ScoringRequirementsTest.java": "d341ca9ead458419a218e9ad3b8001cb7126bd9233deeff8d90e9940ddf433a5",
+        "src/test/java/com/alexs/jobagent/skills/service/SkillScoreRefreshTest.java": "edcec7a4a428d56fff81a684395d13bc1b04e9d7fa5b49217f689797881b926e"
+      }
+    },
+    "focused-b1": {
+      "command": [
+        "python3",
+        "-B",
+        "/private/tmp/job-agent-skills-cpp-review-followup-20261213/check_b1.py"
+      ],
+      "cwd": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent",
+      "startedUtc": "2026-12-13T22:03:47.175101+00:00",
+      "elapsedSeconds": 0.049,
+      "exitCode": 0,
+      "log": "/private/tmp/job-agent-skills-cpp-review-followup-20261213/focused-b1.log",
+      "logSha256": "088fecafa413f00f2223cc2a119f2f45f47747f941a780fc4bec38b9229f3369",
+      "sourceHashesSha256": {
+        "docs/BUGS.md": "05c719938add85ba572b6e4737febc63098c8167986ce864e54fd04e47c79265",
+        "docs/PROJECT_HANDOVER.md": "b6650ad1441e9c8808e4b95808f1d264be1e14933d65997b0e9ae727c2f038ff",
+        "docs/SKILLS_CPP_TARGETING_FIX.md": "c150a957b50e1a67ca6b04fbe353d24dda6d09e1846259f0c5a46a6f4dab8527",
+        "docs/SKILLS_EXCLUSION_CONTRACT.md": "6ac1fb15368c10ad504b236005396de32b5597a9767944102a743c5f63291ca8",
+        "docs/SKILLS_STORED_REPAIR_OPERATOR.md": "e6d765271d4a8725e4e210d11bc238c0a597093fb142bdf0291fdf0d1e7bfdb3",
+        "infra/batch/repair_skills_stored.py": "a2b8c6be040c2b7b08c31f4c482e480f1e177623d4f470e502c41c0650f6435a",
+        "infra/batch/skills_stored_freeze.sql": "87c843ca92d3abdcff4368e9ed4d6c15d3da8f0ab9e0a7e09adc2a46f73340d9",
+        "infra/batch/tests/test_repair_skills_stored.py": "8e80c0246a7634b8e6b580e2ddf832575d4dd0ced1f2e20665bcee84794f1c07",
+        "infra/page/lambda/handler.py": "d068187f611b0ce0338c7ad95cb99661fcc792c07d471f9982a5604d7f008624",
+        "infra/page/test_skills_exclusion_sql.py": "7a3f564f6c3372e8f205e75b95b24967eccb17273aa9d01277bf301c90ff445f",
+        "infra/page/test_skills_targeting_sql.py": "95981a4a07ddd7353ba975c4ae2b0956a22e80def65c978bd0e12ce54f63dda8",
+        "infra/page/test_sql_integration.py": "47712befe16fe0a7d45b6b0921013c9cf7726e9e2875ab7c6ad934f934e7d7a4",
+        "infra/page/tests/skills_v2_browser_server.py": "adb65ba3a59feb13b1b664b5db9bc59a335416c0b056bddca9a1f0e9273ab1e5",
+        "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java": "7cb86ba093a232561f5e192264b38d772f9632adb94a7982f705a5ec87476a20",
+        "src/main/java/com/alexs/jobagent/skills/scoring/ScoringRequirements.java": "f739f13cdc45c520ebdf67a86c836cb116f5878fe5584ada3a7c36b60d6113f0",
+        "src/main/java/com/alexs/jobagent/skills/scoring/SkillMatchPolicy.java": "8ecf60e44a01fd95153cdffb1de535a3d9b96acfc71803f1c45042813ca52188",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillScoreRefresh.java": "839b3201fb9473465e1cf48dbaae85292e2b41c98da3125aa9636a9b0f9d56e8",
+        "src/main/java/com/alexs/jobagent/skills/service/SkillsRefreshService.java": "c140832eeeb7a1554db4b0d07d16ed3c3f8819d6235e77c223f671f9aa62895a",
+        "src/main/resources/db/migration/V60__cpp_scoring_freshness.sql": "feaf3da37d660c5206fa8556226b40a75a82042c9a3eeeaae1d08fce0aa42b2e",
+        "src/main/resources/skills/scoring-rules-v2.json": "508835753f09fb800632dc4b2c88979d2624840ad5ee8ed798d356ca81ef9759",
+        "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java": "580a1fc07e9cd9bf10f68eb4aedb21f7de843da5d59983df7c20cf66e697547a",
+        "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java": "172b1a590c7ba1c186bd5fed0cab1d5a121f9c445ad602856204c9375615fd52",
+        "src/test/java/com/alexs/jobagent/skills/scoring/ScoringRequirementsTest.java": "d341ca9ead458419a218e9ad3b8001cb7126bd9233deeff8d90e9940ddf433a5",
+        "src/test/java/com/alexs/jobagent/skills/service/SkillScoreRefreshTest.java": "edcec7a4a428d56fff81a684395d13bc1b04e9d7fa5b49217f689797881b926e"
+      }
+    }
+  },
+  "verifiedRuntimeAndTestSourcesMatchCapturedReceipts": true,
+  "documentationUpdatedAfterChecks": true,
+  "artifact": {
+    "jar": "/Users/alex/.codex/worktrees/skills-cpp-targeting-fix/job-agent/target/job-agent-0.1.0-SNAPSHOT.jar",
+    "sha256": "ffcf38ac923f1f72029a8fa3fd226d4016388032d8f6cd4636a870df78408afc",
+    "builds": 1,
+    "offline": true
+  },
+  "postgres": {
+    "image": "postgres:17.11-alpine",
+    "version": "17.11",
+    "isolatedPostgresContainers": 1,
+    "pullPolicy": "local images only"
+  },
+  "operatorResults": {
+    "first": {
+      "launcherExitCode": 0,
+      "jvmExitCode": 0,
+      "savedByThisCall": 1,
+      "previousCalculationId": "2",
+      "calculationId": "3"
+    },
+    "retry": {
+      "launcherExitCode": 0,
+      "jvmExitCode": 0,
+      "savedByThisCall": 0
+    },
+    "wrongProfile": {
+      "launcherExitCode": 1,
+      "jvmExitCode": 1,
+      "reason": "PREVIOUS_CALCULATION_MISMATCH"
+    },
+    "reports": "/private/tmp/job-agent-skills-cpp-review-followup-20261213/operator"
+  },
+  "staticB1Check": "both snapshot declarations v2.2; both browser expectation files match main bytes; not a browser run",
+  "focusedTests": {
+    "javaPostgres": 5,
+    "launcher": 4
+  },
+  "changedSincePreviousHandoff": [
+    "docs/BUGS.md",
+    "docs/PROJECT_HANDOVER.md",
+    "docs/SKILLS_CPP_TARGETING_FIX.md",
+    "docs/SKILLS_STORED_REPAIR_OPERATOR.md",
+    "infra/batch/repair_skills_stored.py",
+    "infra/batch/skills_stored_freeze.sql",
+    "infra/batch/tests/test_repair_skills_stored.py",
+    "infra/page/tests/skills_v2_browser_server.py",
+    "src/main/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperator.java",
+    "src/test/java/com/alexs/jobagent/SkillsPipelineIT.java",
+    "src/test/java/com/alexs/jobagent/skills/command/SkillsStoredRepairOperatorTest.java"
+  ],
+  "reviewFollowupPatch": {
+    "path": "/private/tmp/job-agent-skills-cpp-review-followup-20261213/review-followup.patch",
+    "sha256": "86efcc5d9edfec5700ce2b3fad3db4e6f2d7852d450bbfe109314fa3ecb3d7ff"
+  },
+  "notExecuted": [
+    "full local run",
+    "browser scenarios",
+    "independent narrow operator review",
+    "auxiliary psql freeze recipe",
+    "cloud operations",
+    "production recalculation",
+    "commit",
+    "push",
+    "deploy"
+  ],
+  "pending": [
+    "narrow independent operator review",
+    "one full local run including both browsers, test_sql_integration, Java IT",
+    "owner publication/CI/agreed release",
+    "stepwise live owner website/Telegram acceptance"
+  ]
+}
