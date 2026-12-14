@@ -1,6 +1,7 @@
 """Synthetic end-to-end controller paths; no live AWS, Terraform or Docker."""
 import base64
 import copy
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -122,3 +123,191 @@ class FlowTest(unittest.TestCase):
                 with patch('infra.release.controller.changes',return_value=[]):c.prepare()
                 c.tf.assert_not_called();c.publish.assert_not_called();self.assertIsNone(c.store.json('active.json')[0])
             finally:os.chdir(old)
+
+    def test_backend_receipt_is_disabled_by_default(self):
+        with self.receipt_flow(enabled=False) as (controller, approval):
+            controller.deploy(approval)
+            self.assertIsNone(controller.store.get('frontend/backend.json')[0])
+            self.assertNotIn('frontend_backend_receipt', controller.state['operations'])
+
+    @contextmanager
+    def receipt_flow(self, enabled=True):
+        with tempfile.TemporaryDirectory() as directory:
+            old = os.getcwd()
+            try:
+                os.chdir(directory)
+                controller, runtime = self.fixture(directory)
+                self.runtime = runtime
+                if enabled:
+                    controller.config['publish_frontend_backend_receipt'] = True
+                with patch('infra.release.controller.changes', return_value=['worker']), \
+                        patch('infra.release.controller.time.sleep'), \
+                        patch('infra.release.controller.github', return_value={'id': 1}):
+                    controller.prepare()
+                    yield controller, json.loads((controller.root/'approval.json').read_text())
+            finally:
+                os.chdir(old)
+
+    def test_receipt_write_is_after_restore_and_verification_and_before_finish(self):
+        with self.receipt_flow() as (controller, approval):
+            events = []
+            put = controller.store.put
+            finish = controller.store.finish
+
+            def traced_put(name, data, *args, **kwargs):
+                if name == 'frontend/backend.json':
+                    live.assert_called_once()
+                    self.assertIsNone(self.runtime['concurrency'])
+                    self.assertEqual('Enabled', self.runtime['mapping']['State'])
+                    self.assertEqual({'release': controller.revision}, controller.store.json('active.json')[0])
+                    journal = controller.store.journal(controller.revision)[0]
+                    self.assertEqual('verified', journal['phase'])
+                    self.assertEqual('intent', journal['operations']['frontend_backend_receipt']['status'])
+                    events.append('receipt')
+                return put(name, data, *args, **kwargs)
+
+            def traced_finish(revision):
+                journal = controller.store.journal(revision)[0]
+                self.assertEqual('done', journal['operations']['frontend_backend_receipt']['status'])
+                events.append('finish')
+                return finish(revision)
+
+            with patch.object(controller, 'verify_live', wraps=controller.verify_live) as live, \
+                    patch.object(controller.store, 'put', side_effect=traced_put), \
+                    patch.object(controller.store, 'finish', side_effect=traced_finish):
+                controller.deploy(approval)
+                live.assert_called_once()
+            self.assertEqual(['receipt', 'finish'], events)
+            receipt, _ = controller.store.json('frontend/backend.json')
+            self.assertEqual(controller.revision, receipt['revision'])
+            self.assertEqual('job-agent-page-api-v1', receipt['apiContract'])
+            self.assertEqual('release/runs/'+controller.revision+'/journal.json', receipt['verification']['key'])
+            op = controller.store.journal(controller.revision)[0]['operations']['frontend_backend_receipt']
+            self.assertEqual(digest(encoded(op['verification'])), receipt['verification']['sha256'])
+
+    def test_verification_failure_never_publishes(self):
+        for method in ('verify_live', 'verify_policies'):
+            with self.subTest(method=method), self.receipt_flow() as (controller, approval):
+                previous = encoded({'revision': 'b'*40, 'apiContract': 'old'})
+                tag = controller.store.put('frontend/backend.json', previous, create=True)
+                with patch.object(controller, method, side_effect=ReleaseError('VERIFICATION_FAILED')):
+                    with self.assertRaisesRegex(ReleaseError, 'VERIFICATION_FAILED'):
+                        controller.deploy(approval)
+                self.assertEqual((previous, tag), controller.store.get('frontend/backend.json'))
+                self.assertEqual(controller.revision, controller.store.json('active.json')[0]['release'])
+
+    def test_unknown_receipt_write_retains_lock_and_resumes_by_readback(self):
+        for committed in (False, True):
+            with self.subTest(committed=committed), self.receipt_flow() as (controller, approval):
+                previous = encoded({'revision': 'b'*40})
+                tag = controller.store.put('frontend/backend.json', previous, create=True)
+                put = controller.store.put
+                get = controller.store.get
+                writes = []
+                unclear = False
+
+                def lost(name, data, *args, **kwargs):
+                    nonlocal unclear
+                    if name != 'frontend/backend.json':
+                        return put(name, data, *args, **kwargs)
+                    writes.append(name)
+                    self.assertEqual(tag, kwargs['etag'])
+                    if len(writes) == 1:
+                        if committed:
+                            put(name, data, *args, **kwargs)
+                        unclear = True
+                        raise TimeoutError('synthetic response loss')
+                    return put(name, data, *args, **kwargs)
+
+                def read(name):
+                    if name == 'frontend/backend.json' and unclear:
+                        raise ReleaseError('EVIDENCE_READ_FAILED')
+                    return get(name)
+
+                with patch.object(controller.store, 'put', side_effect=lost), \
+                        patch.object(controller.store, 'get', side_effect=read):
+                    with self.assertRaisesRegex(ReleaseError, 'EVIDENCE_READ_FAILED'):
+                        controller.deploy(approval)
+                    controller.state, controller.etag = controller.store.journal(controller.revision)
+                    self.assertEqual('verified', controller.state['phase'])
+                    self.assertEqual('intent', controller.state['operations']['frontend_backend_receipt']['status'])
+                    self.assertEqual(controller.revision, controller.store.json('active.json')[0]['release'])
+                    unclear = False
+                    pointer_before_resume = controller.store.get('frontend/backend.json')
+                    controller.deploy(approval)
+                self.assertEqual(1 if committed else 2, len(writes))
+                if committed:
+                    self.assertEqual(pointer_before_resume, controller.store.get('frontend/backend.json'))
+                self.assertEqual(1, controller.apply_count)
+                self.assertIsNone(controller.store.json('active.json')[0])
+
+    def test_outstanding_receipt_blocks_frontend_then_invalidates_its_approval(self):
+        from infra.release.frontend_delivery.core import Delivery, DeliveryError, WriteRejected
+        from infra.release.frontend_delivery.discovery import evidence
+        from infra.release.frontend_delivery.store import Objects
+        from infra.release.frontend_delivery.tests.support import archive, compatible, seed
+
+        with self.receipt_flow() as (controller, approval):
+            backend_store = controller.store
+
+            class FrontendStore(Objects):
+                @staticmethod
+                def key(name):
+                    return name if name == 'active.json' else 'frontend/' + name
+
+                def get(self, name):
+                    return backend_store.get(self.key(name))
+
+                def put(self, name, data, tag=None, create=False):
+                    try:
+                        return backend_store.put(self.key(name), data, etag=tag, create=create)
+                    except ReleaseError as error:
+                        raise WriteRejected('OBJECT_CAS_CONFLICT') from error
+
+            frontend = FrontendStore()
+            # Preparation can read the old receipt while the backend holds the shared lock.
+            seed(frontend)
+            data, run, jobs, checks, artifact = archive()
+            delivery = Delivery(frontend, {'environment': 'rehearsal'}, compatible)
+            prepared, _ = delivery.discover(data, evidence(run, jobs, checks, artifact, 77))
+            put = backend_store.put
+
+            def fail_receipt(name, *args, **kwargs):
+                if name == 'frontend/backend.json':
+                    raise TimeoutError()
+                return put(name, *args, **kwargs)
+
+            with patch.object(backend_store, 'put', side_effect=fail_receipt):
+                with self.assertRaisesRegex(ReleaseError, 'FRONTEND_BACKEND_RECEIPT_UNCONFIRMED'):
+                    controller.deploy(approval)
+            with self.assertRaises(WriteRejected):
+                delivery.promote(prepared['candidate']['id'], prepared['approval'], Mock())
+            controller.state, controller.etag = backend_store.journal(controller.revision)
+            controller.deploy(approval)
+            with self.assertRaisesRegex(DeliveryError, 'PREPARATION_STALE_RECHECK_AND_APPROVE'):
+                delivery.promote(prepared['candidate']['id'], prepared['approval'], Mock())
+            self.assertEqual(prepared['context']['pointer'], frontend.json('pointer.json')[0])
+            self.assertIsNone(backend_store.json('active.json')[0])
+
+    def test_receipt_resume_refuses_a_third_party_receipt_change(self):
+        with self.receipt_flow() as (controller, approval):
+            key = 'frontend/backend.json'
+            controller.store.put(key, encoded({'revision': 'b'*40}), create=True)
+            original = controller.store.put
+
+            def unavailable(name, *args, **kwargs):
+                if name == key:
+                    raise TimeoutError()
+                return original(name, *args, **kwargs)
+
+            with patch.object(controller.store, 'put', side_effect=unavailable):
+                with self.assertRaisesRegex(ReleaseError, 'FRONTEND_BACKEND_RECEIPT_UNCONFIRMED'):
+                    controller.deploy(approval)
+            # Inject an unexpected concurrent writer despite the lock.
+            other = encoded({'revision': 'c'*40})
+            new_tag = original(key, other, etag=controller.store.get(key)[1])
+            controller.state, controller.etag = controller.store.journal(controller.revision)
+            with self.assertRaisesRegex(ReleaseError, 'FRONTEND_BACKEND_RECEIPT_CHANGED'):
+                controller.deploy(approval)
+            self.assertEqual((other, new_tag), controller.store.get(key))
+            self.assertEqual(controller.revision, controller.store.json('active.json')[0]['release'])

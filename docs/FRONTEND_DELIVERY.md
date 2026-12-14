@@ -81,14 +81,52 @@ backend image replacement, database migration or source collection is needed.
 
 ## Backend dependency receipt
 
-After successful backend deployment, production verification and restoration, the
-backend release controller should publish `release/frontend/backend.json` with
-actual revision, API-contract identity and deployment evidence. Only that trusted
-backend path may publish it; a frontend candidate cannot declare the live backend.
-This hook is specified but not installed in the current backend controller.
-Frontend preparation binds the receipt, so later deployment invalidates preparation.
-No automatic frontend Git commit is necessary. A changed dependency is not proof
-of compatibility: connected tests and a new approval remain required.
+After backend deployment, restoration and live verification, the backend release
+controller can publish `release/frontend/backend.json` before releasing the
+shared lock. The hook runs only when the trusted release configuration contains
+the boolean `publish_frontend_backend_receipt: true`. The current production
+configuration and permission setup are unchanged. Any future activation requires
+owner approval and a check of the backend release role's exact-key IAM access.
+
+The controller derives `revision` from the approved deployment manifest whose
+artifacts passed release verification. It sets `apiContract` to the backend-owned
+identifier `job-agent-page-api-v1`. Change that identifier when the page API
+contract changes. The `verification` field identifies the private journal key
+and verification record, with its SHA-256 digest. The verification record binds
+the revision, CI run, approved manifest and successful verification/restoration.
+A GitHub deployment marker is best-effort reporting and is not the receipt source.
+
+### A5 publication recovery
+
+1. Under the shared lock, finalization records the exact intended receipt,
+   verification evidence and prior ETag in the journal. It creates the receipt
+   conditionally if absent and uses If-Match for an existing receipt.
+2. Completion requires an exact byte-for-byte readback with an ETag. If the
+   request fails or the result is unreadable, the release stays in `verified`
+   with its shared lock. Frontend preparation may read the old receipt during
+   this interval, but the backend lock blocks frontend promotion.
+3. Inspect the same release and resume the existing protected deploy action
+   using its original revision, CI run, manifest hash and plan hash. The existing
+   verified path rechecks live restoration and policy evidence. If the receipt
+   already matches the recorded intent, finalization records the observed ETag
+   and finishes without writing again. If the old ETag still matches, the
+   controller retries only the conditional receipt write. A different receipt
+   or ETag stops recovery for review. Keep the lock and existing configuration
+   while resolving missing permissions or readback issues.
+4. After readback is durable, finalization checkpoints completion and calls
+   `finish()`. The new receipt invalidates older frontend preparations and
+   approvals through the existing context fence. Re-prepare to check compatibility
+   with the new backend and obtain fresh approval.
+
+Local verification on branch `codex/frontend-delivery-backend-receipt`, base
+`8758ce14e32a9282307348042306c0af8ba20fe5`, passed 148 release-controller tests
+and 53 frontend-delivery tests. Both commands exited 0. Synthetic controller and
+shared-store checks cover ordering, no receipt after failed live or policy
+verification, a lost response before and after the write, refusal to overwrite
+an unexpected receipt, and rejection of a frontend approval prepared against
+the prior backend. Logs, command receipts, hashes and diff are in
+`/private/tmp/frontend-backend-receipt-a5/`. A6–A9 remain separate.
+
 
 ## AWS and GitHub hookup for separate approval
 
@@ -381,10 +419,9 @@ A4 S3Store does not separate a definite rejection from an unknown outcome.
 - Location: store.py:85-92.
 - S3Store.put/delete do not distinguish 412/409 (definitely not written) from transport errors (unknown). A1–A3 recovery cannot classify outcomes without this.
 
-A5 The backend.json publication hook is not installed.
-- Until it is, backend deploys do not invalidate frontend approvals.
-- It must be written inside the backend's own lock, after verification and before finish().
-- Its writer is the backend release role only.
+A5 The backend.json publication hook is implemented and locally verified.
+- Its default is disabled. Production activation and effective permissions remain pending.
+- See the [backend dependency receipt and recovery](#backend-dependency-receipt).
 
 A6 Approval and trust wiring.
 - The approval must also bind the backend controller SHA and the action.
