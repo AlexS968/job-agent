@@ -50,19 +50,21 @@ job must use that explicit retry path, not edit/delete journal objects.
 Preparation snapshots the backend receipt and current pointer with their ETags.
 A changed backend or site invalidates approval; explicit re-preparation must check
 compatibility again. The same source SHA with a changed receipt/ETag also fences.
-Under the shared backend production lock, promotion rechecks context, records intent,
-conditionally switches the pointer, verifies served hashes, durably finalizes and
-releases only its own lock. An uncertain pointer write is reconciled by reading the
-actual pointer; it is not blindly repeated. Verification/finalization failure retains
-the lock and journal. Reconciliation can verify/finalize a confirmed switch.
-A rejected/unchanged switch remains blocked for reviewed recovery; no automatic
-lock stealing, expiry, retry or undocumented journal editing is supplied.
+Under the shared backend production lock, promotion rechecks context, records
+switch intent, conditionally changes the pointer, verifies served hashes, and
+records completion before releasing its own lock. A confirmed pre-switch
+rejection can release that lock. An unresolved write keeps the lock and the
+available journal evidence. A subsequent call can reacquire the same owner
+without writing another lock object.
 
-Rollback has a separate approval identity, checks the current pointer/ETag and
-backend, then conditionally restores the previous pair under the same lock.
-Uncertain rollback/finalization recovery is not yet a production-supported operation;
-it must be completed/reviewed before activation. The local rehearsal proves the
-successful rollback path only. Previous version assets remain immutable/readable.
+Rollback uses a separate approval bound to the candidate, current pointer and
+ETag, backend receipt and ETag, and the previous pointer. A verified switch or a
+failed-verification switch can be restored. A switch with a lost response is
+eligible only when the live pointer matches the intended version and hashes and
+the original lock is still held. The rollback reuses that lock for an incomplete
+promotion. It records `rolling_back` with the approved context, target and owner
+before writing the pointer. See the [A1–A4 local verification](#a1a4-recovery-local-verification)
+for recovery steps and evidence.
 
 ## Serving contract
 
@@ -350,6 +352,10 @@ P3 INFO: real-format assumptions are untested.
 
 5. MUST COMPLETE BEFORE PRODUCTION HOOKUP / ACTIVATION
 
+A1–A4 below are the original review findings. The implementation and local
+evidence for their correction are recorded in the A1–A4 recovery section at the
+end of this document. Production activation remains a separate decision.
+
 A1 Failed verification leaves an unverified version live with no way back.
 - Location: core.py:199-201, 229-231.
 - After the pointer switch, verify() failure leaves phase "switched" with the lock held.
@@ -602,3 +608,50 @@ Evidence: /private/tmp/job-agent-frontend-github-intake/live-1/receipt.json,
 metadata.json, original.zip, tests-1.log, tests-2.log, correction.diff and
 final-receipt.json. Archive binaries/temporary signed download URLs are not in Git.
 Request affected review of the GET transport, evidence pinning and this intake result.
+
+
+## A1–A4 recovery local verification
+
+Branch `codex/frontend-delivery-recovery` starts at main `b34ad73` (PR #127).
+
+- After verification fails following a switch, request a separate rollback
+  approval with `rollback_request(candidate_id)`. Pass that approval to
+  `rollback(candidate_id, approval, verify)`. The source version, hashes and
+  ETag must match and the backend receipt must still match. The verification
+  callback must confirm the restored site before the journal records `restored`
+  and releases the rollback owner's shared lock.
+- After an interrupted rollback, call `reconcile_rollback(candidate_id, verify)`.
+  If the pointer matches the persisted target, verify and finalize without
+  another pointer write. If it still matches the approved pre-rollback snapshot
+  including ETag, resume with the original conditional write. Any other pointer
+  is stale and requires operator review. If the intent write never persisted,
+  the original rollback request can be submitted after checking journal and
+  pointer. A `restored` record with a lost unlock response can finish cleanup.
+- For an interrupted promotion, `reconcile(candidate_id, verify)` reads journal
+  and pointer before deciding whether to verify an observed switch or continue
+  the original conditional switch. A confirmed rejected switch records
+  `switch_rejected` and releases only its own lock. A rejected intent write does
+  not release a lock already associated with a persisted intent. Unrecognized
+  state keeps the lock for review.
+- Conditional 409/412 responses without an SDK retry are confirmed rejection.
+  Transport failures, retry history on a failed response, and missing write
+  receipts are unknown. Unknown outcomes require readback. Local SQLite gives
+  deterministic ETags and persistence. The S3 adapter tests use response doubles.
+
+Local check:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s infra/release/frontend_delivery/tests -t . -v
+```
+
+All 53 cases passed with exit 0. Lifecycle tests validate a synthetic candidate ZIP
+and verify served HTML, JS and CSS against their hashes. They cover confirmed
+pre-switch failure, failed live verification followed by approved restoration,
+interruption before and after the restore write, matching version with a changed
+ETag, stale rollback after a newer promotion, and unlock after restoration.
+Commands, log, exit code, source hashes and diff are in
+`/private/tmp/frontend-recovery-a1-a4/`.
+
+A5–A9 remain the next stage. This evidence uses local synthetic storage and
+transport. Live AWS, IAM, protected approval, scheduling and production delivery
+are outside this verification.
