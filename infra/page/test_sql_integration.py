@@ -60,16 +60,55 @@ def safe_error(stderr):
     return re.sub(r"(?i)(password|secret|token)\s*[:=]\s*\S+", r"\1=<redacted>", excerpt)
 
 
+PG_CONNECTION = ["-h", "127.0.0.1", "-p", "5432", "-U", "postgres"]
+
+
 def startup_connection_failure(stderr):
     message = (stderr or "").lower()
-    return ("connection to server" in message and
-            ("failed" in message or "starting up" in message)) or \
-        "server closed the connection unexpectedly" in message
+    return any(marker in message for marker in (
+        "connection refused", "starting up", "database system is shutting down",
+        "server closed the connection unexpectedly"))
+
+
+def wait_for_database(container, database, run=subprocess.run, pause=time.sleep, now=time.monotonic):
+    # The image's initialization server accepts Unix sockets before its restart;
+    # only the final TCP listener and a real query establish readiness.
+    deadline = now() + 15
+    command = ["docker", "exec", container, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+               *PG_CONNECTION, "-d", database, "-c", "SELECT 1"]
+    detail = "no response"
+    while True:
+        remaining = deadline - now()
+        if remaining <= 0:
+            raise AssertionError(f"Isolated PostgreSQL readiness timed out for {database}: {detail}")
+        try:
+            result = run(command, capture_output=True, text=True, timeout=min(2, remaining))
+        except subprocess.TimeoutExpired as error:
+            raise AssertionError(f"Isolated PostgreSQL readiness command timed out for {database}") from error
+        if result.returncode == 0:
+            if result.stdout.strip() != "1":
+                raise AssertionError(f"Unexpected PostgreSQL readiness query output for {database}")
+            return
+        detail = safe_error(result.stderr)
+        if not startup_connection_failure(result.stderr):
+            raise AssertionError(f"Isolated PostgreSQL readiness failed for {database}: {detail}")
+        pause(max(0, min(0.25, deadline - now())))
+
+
+def postgres_diagnostics(container):
+    details = []
+    for args in (["inspect", "--format", "{{json .State}}", container], ["logs", "--tail", "20", container]):
+        try:
+            result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=2)
+            details.append(safe_error(result.stdout + result.stderr))
+        except (OSError, subprocess.TimeoutExpired):
+            details.append("container diagnostics unavailable")
+    return " | ".join(details)
 
 
 def create_database(container, run=subprocess.run, pause=time.sleep, now=time.monotonic):
     deadline = now() + 10
-    command = ["docker", "exec", container, "createdb", "-U", "postgres", "job_agent"]
+    command = ["docker", "exec", container, "createdb", *PG_CONNECTION, "job_agent"]
     last_detail = "no response"
     while True:
         remaining = deadline - now()
@@ -139,6 +178,54 @@ class DatabaseStartupTest(unittest.TestCase):
         self.assertLessEqual(len(calls), 41)
 
 
+    def test_temporary_unix_readiness_does_not_admit_migrations(self):
+        calls = []
+        def run(command, **_kwargs):
+            calls.append(command)
+            # A socket-only initialization server would report ready. It must not be used.
+            if "-h" not in command:
+                return subprocess.CompletedProcess(command, 0, "1\n", "")
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(command, 2, "", "connection refused")
+            return subprocess.CompletedProcess(command, 0, "1\n", "")
+        wait_for_database("synthetic", "job_agent", run=run, pause=lambda _: None)
+        self.assertEqual(2, len(calls))
+        for command in calls:
+            self.assertEqual("127.0.0.1", command[command.index("-h") + 1])
+            self.assertEqual("job_agent", command[command.index("-d") + 1])
+            self.assertEqual("SELECT 1", command[-1])
+
+    def test_readiness_rejects_unrelated_errors_and_unexpected_output_immediately(self):
+        for reply, message in [(subprocess.CompletedProcess([], 2, "", "password authentication failed password=synthetic-secret"), "password=<redacted>"),
+                               (subprocess.CompletedProcess([], 0, "wrong output", ""), "Unexpected")]:
+            calls = []
+            def run(command, **_kwargs):
+                calls.append(command)
+                return reply
+            with self.assertRaisesRegex(AssertionError, message):
+                wait_for_database("synthetic", "job_agent", run=run)
+            self.assertEqual(1, len(calls))
+
+    def test_readiness_timeout_is_bounded_and_preserves_last_error(self):
+        elapsed = [0.0]
+        def run(command, **_kwargs):
+            return subprocess.CompletedProcess(command, 2, "", "database system is shutting down")
+        def pause(seconds):
+            elapsed[0] += seconds
+        with self.assertRaisesRegex(AssertionError, "readiness timed out.*shutting down"):
+            wait_for_database("synthetic", "job_agent", run=run, pause=pause, now=lambda: elapsed[0])
+        self.assertEqual(15, elapsed[0])
+
+    def test_createdb_uses_the_same_final_tcp_listener(self):
+        calls = []
+        def run(command, **_kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, "", "")
+        create_database("synthetic", run=run)
+        self.assertEqual("127.0.0.1", calls[0][calls[0].index("-h") + 1])
+        self.assertEqual("5432", calls[0][calls[0].index("-p") + 1])
+
+
 class SqlIntegrationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -148,22 +235,17 @@ class SqlIntegrationTest(unittest.TestCase):
                         "-e", "POSTGRES_PASSWORD=synthetic-test-only", "postgres:17.11-alpine"],
                        check=True, capture_output=True)
         try:
-            for _ in range(60):
-                ready = subprocess.run(["docker", "exec", cls.container, "pg_isready", "-U", "postgres"],
-                                       capture_output=True)
-                if ready.returncode == 0:
-                    break
-                time.sleep(0.25)
-            else:
-                raise RuntimeError("Isolated PostgreSQL did not become ready")
+            wait_for_database(cls.container, "postgres")
             create_database(cls.container)
+            wait_for_database(cls.container, "job_agent")
             for migration in sorted((ROOT / "src/main/resources/db/migration").glob("V*.sql"),
                                     key=lambda p: int(p.name.split("__")[0][1:])):
                 if int(migration.name.split("__")[0][1:]) <= getattr(cls, "migration_ceiling", float("inf")):
                     cls.sql(migration.read_text())
-        except Exception:
+        except Exception as error:
+            diagnostics = postgres_diagnostics(cls.container)
             subprocess.run(["docker", "stop", cls.container], capture_output=True)
-            raise
+            raise AssertionError(f"{error} | {diagnostics}") from error
 
     @classmethod
     def tearDownClass(cls):
@@ -174,7 +256,7 @@ class SqlIntegrationTest(unittest.TestCase):
         # Existing fixtures explicitly represent the original owner and reviewed legacy binding.
         statement = statement.replace(":legacy_owner", "'synthetic-owner'").replace(":owner", "'synthetic-owner'")
         result = subprocess.run(["docker", "exec", "-i", cls.container, "psql", "-X", "-q", "-A", "-t",
-                                 "-F", "|", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "job_agent"],
+                                 "-F", "|", "-v", "ON_ERROR_STOP=1", *PG_CONNECTION, "-d", "job_agent"],
                                 input=statement, text=True, capture_output=True)
         if result.returncode:
             raise AssertionError(result.stderr[:1000])

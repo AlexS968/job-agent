@@ -1,5 +1,16 @@
 # Job Agent — Project Handover Summary
 
+## PR125 combined CI/Sonar correction — 2026-12-14
+
+Uncommitted correction on codex/skills-cpp-targeting-fix, published base 29edb61:
+TCP PostgreSQL readiness and all 15 reported Sonar sites, with meaningful operator
+coverage and unchanged thresholds/scope. See [the affected-review handoff](PR125_CI_SONAR_FIX_HANDOFF.md)
+for exact evidence and limits. Focused checks passed: 8 startup regressions,
+2 real-PG reader methods, offline package, 52 Java/operator checks. Operator line/
+branch coverage is 98.2%/96.6%; official Sonar measurement remains pending.
+Affected independent review precedes the one final full local run with both
+browsers. No cloud/production/commit/push/deploy. Earlier sections are historical.
+
 ## Local implementation handoff — 2026-12-13
 
 Uncommitted minimal Skills correction from main `e5d5147`: private C++ version/

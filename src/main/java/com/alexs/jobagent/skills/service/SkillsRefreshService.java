@@ -62,9 +62,10 @@ public class SkillsRefreshService {
         int saved=0;
         var attempted=new HashSet<Long>();
         while (time(deadline) && attempted.size()<sources.size()) {
-            var step=transaction.execute(tx->scoring.nextStored(namespace,profile,id->{},attempted,sources));
-            if (step==null) break;
-            if (step.saved()) saved++;
+            var selected=Objects.requireNonNull(transaction.execute(tx ->
+                Optional.ofNullable(scoring.nextStored(namespace,profile,id->{},attempted,sources))));
+            if (selected.isEmpty()) break;
+            if (selected.orElseThrow().saved()) saved++;
         }
         return new RefreshDTO(0,saved,0,!time(deadline));
     }
