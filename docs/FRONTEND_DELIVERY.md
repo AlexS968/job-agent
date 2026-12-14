@@ -1,0 +1,482 @@
+# Independent frontend delivery: publication and local rehearsal
+
+## Scope and status
+
+Frontend base: 80d6dbfc30c69a1d35a662abe1396e15a2fa3b37.
+Backend base: 83306863aba9a7cc5f7b12fcc4e0ca2ed7960e10.
+Branches: codex/frontend-artifact-delivery and codex/frontend-delivery.
+All changes are uncommitted. Existing worktrees and unrelated edits are preserved.
+
+Implemented: frontend main candidate publication; backend bounded ZIP/provenance
+validation, read-only discovery normalizer/poll core, durable conditional journal,
+backend-owned production admission, approval identity/context fences, immutable
+staging, conditional pointer switch, HTTP static reader and conditional rollback.
+The local object store uses SQLite solely to emulate conditional objects; it is
+not a new application database/service. A prepared S3 adapter is not live-tested.
+
+Not installed: scheduled GitHub/AWS transports, protected environment jobs, IAM,
+S3 static serving in the current API handler, embedded-mode control or receipt
+publication by the backend release controller. These are explicit bootstrap gates,
+not functionality claimed by the local rehearsal. No production workflow is enabled.
+Do not treat this increment as a production-ready deployment system.
+
+## Candidate and trust contract
+
+The frontend publishes candidate.json/candidate.sha256 plus four exact dist files.
+Backend intake checks the GitHub ZIP digest and independent metadata digest,
+source/run/attempt, numeric repository and configured workflow identity, successful
+Frontend CI job and Sonar check, file hashes/sizes, archive paths/types/duplicates,
+8 MB ZIP / 16 MB expanded limits and a one-JS/one-CSS HTML/manifest contract.
+Poll scans at most 20 runs/20 artifacts and downloads at most one archive per call.
+No candidate JavaScript runs in privileged preparation.
+
+`production-policy.json` is backend-owned and has an EMPTY exact-pair allowlist.
+A frontend stage label cannot admit a candidate. Production also requires connected
+API compatibility evidence bound to that candidate and deployed backend identity.
+Local-static evidence is explicitly rejected in production. Policy/environment
+identities are fenced; rehearsal preparation cannot be promoted in production.
+The compatibility callback is a trusted integration boundary, not a frontend field.
+
+## Preparation, approval and recovery
+
+Candidate identity is SHA-256(frontend revision + ':' + bundle digest), independent
+of a rediscovered archive's run attempt. The journal stores previous attempts.
+Repeated polls return the existing record without a new approval announcement.
+Failed/cancelled preparation requires explicit retry; retry creates a new attempt,
+new compatibility receipt and approval identity. Poll never retries it implicitly.
+An orchestration runner lost between durable preparation and creating its approval
+job must use that explicit retry path, not edit/delete journal objects.
+
+Preparation snapshots the backend receipt and current pointer with their ETags.
+A changed backend or site invalidates approval; explicit re-preparation must check
+compatibility again. The same source SHA with a changed receipt/ETag also fences.
+Under the shared backend production lock, promotion rechecks context, records intent,
+conditionally switches the pointer, verifies served hashes, durably finalizes and
+releases only its own lock. An uncertain pointer write is reconciled by reading the
+actual pointer; it is not blindly repeated. Verification/finalization failure retains
+the lock and journal. Reconciliation can verify/finalize a confirmed switch.
+A rejected/unchanged switch remains blocked for reviewed recovery; no automatic
+lock stealing, expiry, retry or undocumented journal editing is supplied.
+
+Rollback has a separate approval identity, checks the current pointer/ETag and
+backend, then conditionally restores the previous pair under the same lock.
+Uncertain rollback/finalization recovery is not yet a production-supported operation;
+it must be completed/reviewed before activation. The local rehearsal proves the
+successful rollback path only. Previous version assets remain immutable/readable.
+
+## Serving contract
+
+The prepared reader serves only /, /app.js?v=<version> and /style.css?v=<version>.
+It maps Vite's output to those routes while staging, uses no-store for HTML and
+immutable version-qualified assets, and takes CSP from its host. Unknown versions
+fail explicitly instead of substituting current assets. Existing API/auth/session,
+hash/deep-link and retained-write contracts are untouched.
+
+Before bootstrap, bind this reader into existing public static GET handling only,
+preserve the actual CSP and same origin, package an independently usable embedded
+fallback, and test S3 denial/mode recovery with the real handler. No /assets/* route,
+backend image replacement, database migration or source collection is needed.
+
+## Backend dependency receipt
+
+After successful backend deployment, production verification and restoration, the
+backend release controller should publish `release/frontend/backend.json` with
+actual revision, API-contract identity and deployment evidence. Only that trusted
+backend path may publish it; a frontend candidate cannot declare the live backend.
+This hook is specified but not installed in the current backend controller.
+Frontend preparation binds the receipt, so later deployment invalidates preparation.
+No automatic frontend Git commit is necessary. A changed dependency is not proof
+of compatibility: connected tests and a new approval remain required.
+
+## AWS and GitHub hookup for separate approval
+
+`infra/release/frontend_delivery/aws-permissions.json` is a review-only permission matrix,
+not an installed policy. Bind its ${BUCKET} to the existing private release bucket.
+Keep SSE-S3 encryption and current region/account. No bucket creation, broad IAM,
+PassRole, database, Telegram or collection permissions are required.
+
+- Static reader: GetObject only for the pointer and immutable version prefix.
+- Preparation: GetObject for backend/pointer/candidates/versions; PutObject for
+  candidate journals and immutable versions. No pointer/lock mutation.
+- Promotion/rollback: GetObject for the same evidence plus existing release lock;
+  PutObject only for pointer, candidate journals and release/active.json;
+  DeleteObject only for release/active.json. No immutable-version deletion.
+- Verified backend receipt publisher: GetObject/PutObject only for backend.json.
+
+Object creation uses If-None-Match:*. Mutable writes use If-Match. Lock deletion is
+conditional. Review bucket-policy enforcement, installed SDK support and actual
+role memberships before installation; local tests do not establish IAM behavior.
+See [S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+and [enforcement](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html).
+
+Use a frontend-repository read-only Actions/contents credential if the intended
+backend Actions identity cannot download sibling artifacts. Do not assume its
+GITHUB_TOKEN has that access. Configure a disabled-by-default scheduled workflow,
+with discovery/preparation separate from a protected production approval job; bind
+approval to backend controller SHA, candidate, context and action. Reuse backend
+production concurrency/lock without holding the global lock while waiting for review.
+Verify actual production required-reviewer protection before enabling it.
+See [cross-run/repository downloads](https://github.com/actions/download-artifact).
+
+One bootstrap release/permission amendment requires separate owner approval.
+Ordinary subsequent UI releases stage files and switch the pointer; no Java build,
+image push, migration or backend rebuild. Costs are Actions, artifact retention and
+private S3 storage/reads. No new always-on resources; actual costs are unmeasured.
+
+## Focused verification and remaining gates
+
+Commands/results and source manifests: /private/tmp/job-agent-independent-delivery/.
+The local rehearsal uses the REAL emitted frontend bundle and actual validation,
+poll, journal, reader and switch/rollback code, with synthetic GitHub/deployment
+metadata and localhost HTTP. It proves no live API compatibility, S3/IAM behavior,
+GitHub approval enforcement, browser UI parity or production deployment.
+
+Before activation: affected independent review; remote CI/Sonar; real sibling access;
+backend-owned compatibility admission process; connected API checks; bounded live
+identity read approval; scheduled/protected workflow wiring; IAM/SDK verification;
+real-handler embedded fallback and unchanged-switch/rollback recovery; reviewed
+bootstrap plan; explicit production approval. The foundation must never be promoted.
+
+## Executed local evidence (2026-12-14)
+
+Evidence root: `/private/tmp/job-agent-independent-delivery/`.
+
+- `npm ci --ignore-scripts --offline`: PASS; no dependency downloads.
+- `npm run typecheck`: PASS.
+- `npm test`: imported 110/110 and foundation 16/16 PASS, no skips.
+- `npm run build` and `npm run check:artifact`: PASS; one JS + one CSS.
+- `npm run publish:candidate`: PASS with explicitly SYNTHETIC run 424242/1
+  and frontend source identity 80d6dbfc30c69a1d35a662abe1396e15a2fa3b37.
+- Initial backend unit run: 15/15 PASS; initial localhost rehearsal PASS.
+- Namespace-correction backend run after moving the package under release tooling:
+  `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest infra.release.frontend_delivery.tests.test_delivery -v`:
+  16/16 PASS, including unchanged runtime-artifact classification.
+- Namespace-correction rehearsal:
+  `PYTHONDONTWRITEBYTECODE=1 python3 -m infra.release.frontend_delivery.rehearsal --candidate-directory /Users/alex/.codex/worktrees/frontend-artifact-delivery/job-agent-frontend/.frontend-candidate --output /private/tmp/job-agent-independent-delivery/rehearsal-2`:
+  PASS; seven steps, including duplicate poll suppression, stop before approval,
+  wrong-approval rejection, exact served hashes after test approval, retained old
+  assets, and separately approved rollback to the exact previous site.
+- Candidate ID: f4c5e57c91a90a28004c3cb2391346c0d09f9db2fed647738a30286791acaf4c.
+- AWS calls / production changes: zero. No test/build failures occurred.
+- The duplicate-ZIP negative test intentionally emits Python's duplicate-entry
+  warning; rejection is asserted. It is not a skipped/failed check.
+
+The first successful run is preserved in results.json. The namespace correction
+moved tooling from infra/frontend_delivery to infra/release/frontend_delivery so
+it does not trigger a Java/runtime rebuild through the existing classifier.
+The classifier itself is unchanged. Only affected backend tests/rehearsal were
+repeated, recorded in affected-results.json. Frontend executable hashes were
+unchanged, so its successful evidence is reused; subsequent edits are documentation.
+Final-source/preservation/whitespace receipts and exact diffs accompany the logs.
+
+The rehearsal uses a real built frontend candidate and actual delivery/reader code,
+with synthetic GitHub and deployed-backend evidence. It does NOT prove real API
+compatibility, S3/SDK/IAM behavior, protected GitHub approval or installed scheduling.
+Request affected review of publication, validation, journal/context/approval fences
+and local serving/rollback. Production hookup and activation remain separately gated.
+
+### Final admission-fenced source
+
+A final contract check extended production environment/policy admission to recovery
+and rollback as well as promotion. Added a regression proving that production cannot
+reconcile or restore a rehearsal state. Only affected backend checks were repeated:
+17/17 PASS in backend-tests-fenced.log; the seven-step localhost cycle PASS in
+rehearsal-fenced.log and rehearsal-3/result.json. No failures or skips.
+Source receipts: fenced-tested-source.json and final-receipt.json. Previous results
+and namespace-correction runs remain preserved separately. Frontend executable
+sources remain identical to their successful 110+16/typecheck/build/publish run.
+No code changed after this final affected run; only evidence documentation changed.
+
+## B1/B2 affected-review correction — 2026-12-14
+
+Scope: review-only permission matrix, this handoff and focused permission checks.
+No runtime code, frontend, controller, schedule, trust policy or AWS role was changed.
+The following policies are fragments for later reviewed installation, not installed
+permissions. Existing P1–P3 and A1–A9 remain open as recorded below.
+
+### B1 — Scoped listing and fail-closed missing-object handling
+
+Each identity policy now allows s3:ListBucket on the BUCKET ARN (not an object ARN),
+conditioned by StringLike on the actual s3:prefix request context:
+
+| Role | Permitted requested prefixes/keys |
+| --- | --- |
+| static_reader | release/frontend/pointer.json; release/frontend/versions/* |
+| preparation | backend.json and pointer.json under release/frontend/; release/frontend/candidates/*; release/frontend/versions/* |
+| promotion | The preparation set plus release/active.json |
+| backend_receipt_publisher | release/frontend/backend.json only |
+
+Concrete ListObjectsV2 requests use Prefix equal to the full required key, e.g.
+reader Prefix=release/frontend/versions/<version>/app.js; preparation
+Prefix=release/frontend/candidates/<candidate>.json; promotion
+Prefix=release/active.json. Use MaxKeys=1 for the diagnostic, never unscoped listing.
+The policy limits requested prefixes, not returned exact-key equality: results may
+include longer names sharing an exact-key prefix; any future existence probe must
+compare the returned Key exactly. It must not infer exact-key presence from KeyCount.
+
+CRITICAL LIMIT: current S3Store.get calls GetObject(Bucket, Key); it does NOT make a
+ListObjectsV2 request or supply s3:prefix. The local policy truth table therefore
+rejects a ListBucket check with absent prefix context. We do NOT assert that this
+scoped permission makes a missing GetObject return 404 on S3. No StringLikeIfExists,
+empty-prefix wildcard or unscoped ListBucket is added to manufacture that claim.
+AWS documents that missing GET status depends on effective ListBucket permission;
+its scoped-condition evaluation for this GET path must be established on AWS.
+[GetObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+
+Existing S3Store.get is unchanged: only explicit NoSuchKey/404 is absence.
+AccessDenied/403 and all other failures propagate. The local error-double regression
+proves only this client branch; it is not SDK or live S3 permission validation.
+If missing GET remains 403, use the owner-approved N2 create-first plan below for
+writable new objects; do not treat 403 as absence or broaden listing. Activation
+stays BLOCKED until that runtime path is implemented and verified. Read-only static
+reads continue to fail closed; this plan grants no new writes to the reader.
+
+#### Exact AWS hookup test — NOT EXECUTED
+
+After separate permission/setup approval, use a reviewed isolated bootstrap fixture
+with the SAME key layout and rendered policies, actual installed role sessions,
+endpoint/bucket policies and boundaries. It must contain no personal/production data.
+Run the absent-object tests ONLY as dedicated frontend static_reader, preparation
+and promotion role sessions. Record their exact session/role identities and verify
+that no other identity, session, bucket/access-point or other applicable grant
+supplies broader ListBucket permission. Retain the effective-policy evidence and
+negative unscoped/out-of-prefix listing results. If a separate ListBucket grant
+exists, the session is not an eligible test subject until its isolation is resolved.
+NEVER use the existing backend release role for this proof: its broader permissions
+could produce a false 404 success. The backend receipt publisher's permissions are
+reviewed separately; its session is not missing-object evidence for frontend roles.
+
+For each dedicated frontend role, select one existing allowed key and one absent
+allowed key of each needed family. Reader tests pointer.json and
+versions/<fixture-id>/app.js; preparation adds backend.json and
+candidates/<fixture-id>.json; promotion adds release/active.json. The preparation
+and promotion sessions also cover backend.json reads. Test missing exact singleton
+keys only in the isolated fixture; NEVER delete a live pointer/lock/receipt.
+
+Run the following requests for each existing/missing pair under its actual role
+session, using the same installed SDK/configuration as delivery:
+
+```python
+client.get_object(Bucket=bucket, Key=key)  # EXACT current runtime request; no Prefix
+client.list_objects_v2(Bucket=bucket, Prefix=key, MaxKeys=1)
+```
+
+Assertions: existing GET=200 with expected bytes/ETag; absent GET=404 NoSuchKey;
+scoped listing=200 and exact Key absent/present as seeded. Unscoped ListObjectsV2
+and Prefix=release/private/ must be AccessDenied under these isolated roles.
+Then temporarily attach an isolated-fixture explicit GetObject Deny for an existing
+allowed key and verify GetObject returns AccessDenied and S3Store.get raises; it
+must never return (None,None). Restore the fixture policy through the approved path.
+Record role ARN, exact key/prefix, HTTP status, safe error category and request ID;
+never credentials or object body. A 404 is valid evidence only from the isolated
+frontend sessions above. If an absent GET returns 403, the original GET-first path
+has NOT passed; select and verify N2 below. Successful scoped listing alone does
+not pass that path. No automatic policy widening or 403-to-absence mapping.
+
+### B2 — AWS-enforced immutable versions and pointer authority
+
+The JSON remains a matrix of four identity policies and now includes a separate
+bucket_guardrails RESOURCE-policy fragment. Merge that fragment with the existing
+bucket policy; never replace its unrelated safeguards. Substitute BUCKET,
+PREPARATION_ROLE_ARN and PROMOTION_ROLE_ARN only from approved identities.
+Neither delivery role receives PutBucketPolicy, IAM mutation or bypass authority.
+
+- Preparation's version PutObject Allow requires literal s3:if-none-match="*".
+- Bucket Deny blocks missing/wrong If-None-Match and version writes by principals
+  other than the preparation ROLE ARN, even with another broad identity Allow.
+- Bucket Deny also blocks DeleteObject/DeleteObjectVersion for version keys so a
+  delete/recreate API sequence cannot bypass immutability.
+- Pointer writes are denied to every principal except the promotion ROLE ARN.
+- Promotion's pointer Allow requires nonempty, non-wildcard s3:if-match. Bucket
+  Deny blocks absent/empty/wildcard If-Match, including an extra identity Allow.
+- Pointer deletion is denied. These denies touch only pointer.json and versions/*;
+  candidate journals, backend receipt and shared-lock permissions are preserved.
+
+IAM enforces required headers/principal; S3 enforces the actual create/CAS
+precondition: If-None-Match:* on an existing key and stale If-Match must fail (412,
+or the documented concurrent-operation conflict), not replace the bytes. A valid
+header alone is not proof of matching state. No multipart/copy exemptions are granted;
+this bounded uploader uses single PutObject. No object-lock/WORM, lifecycle or
+administrator-proof retention claim is made. Inspect existing lifecycle settings
+before activation. Bootstrap must establish the approved initial pointer before
+these regular-operation guardrails are enforced; regular promotion has no pointer
+create-only exception. First-cutover/embedded recovery remains A7, not resolved here.
+[Conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+[Policy enforcement](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html)
+
+"After approval" depends on installing A6: only the protected production approval
+job may assume promotion. IAM cannot inspect a GitHub Approve event itself. These
+fragments restrict writes to that role, but do not claim installed trust/reviewer
+protection. Without A6, production remains disabled.
+
+The local tests model only the listed condition operators/statement precedence.
+They show explicit Deny defeats a broader Allow, normal unconditioned writes fail,
+correct conditional requests are allowed by the matrix, and out-of-scope listing
+is not allowed. They are NOT an AWS IAM simulator or live effective-policy proof.
+
+Before activation, test actual fixture roles against rendered identity + bucket
+policies: unconditioned version PUT=403; first create-only PUT=200; second PUT of
+DIFFERENT bytes with If-None-Match:*=412/conflict and original bytes unchanged;
+version PUT by promotion/reader/receipt roles=403; DeleteObject/DeleteObjectVersion
+on a version=403. Pointer PUT by preparation=403 even with matching ETag; promotion
+PUT with no condition or If-None-Match only or If-Match:*=403; stale ETag=412/conflict;
+current ETag=200; reread exact bytes/ETag. Verify no tested role can modify the guardrail
+policy or assume another role. Use the isolated fixture only, NOT production keys.
+
+### Retained independent review — verbatim owner-provided disposition
+
+The following are NOT fixed by B1/B2 and are NOT owner-accepted deferrals.
+P1–P3 are non-blocking for this local increment; A1–A9 block production hookup.
+In addition, rehash/recheck prepared version files immediately before switching
+remains a required activation-stage correction. No earlier stage hash verification
+is being presented as that pre-switch recheck.
+
+```text
+4. NON-BLOCKING NOW (fix before production hookup)
+
+P1 LOW: rehearsal policy is not bound to the store.
+- Location: core.py:131-133.
+- Trigger: Delivery(S3Store, {"environment": "rehearsal"}) admits everything on the real bucket.
+- Fix: S3Store, or the future production entry point, requires policy environment == "production". The rehearsal entry point requires LocalStore.
+
+P2 LOW: frontend lock records are indistinguishable from backend locks.
+- Location: store.py:23-25.
+- Trigger: a stuck frontend owner looks like an unknown backend revision. Backend releases stop with UNRESOLVED_PRIOR_RELEASE and no pointer to the frontend journal.
+- Fix: write {"release": owner, "kind": "frontend", "candidate": id}. The backend reads only "release", so this is compatible.
+
+P3 INFO: real-format assumptions are untested.
+- validate_archive assumes the real upload-artifact@v4 ZIP has exactly 6 file entries and no directory entries, and that the REST "digest" field equals the downloaded bytes.
+- Missing fields raise KeyError rather than a DeliveryError category. It fails closed, but loses the constant category.
+
+5. MUST COMPLETE BEFORE PRODUCTION HOOKUP / ACTIVATION
+
+A1 Failed verification leaves an unverified version live with no way back.
+- Location: core.py:199-201, 229-231.
+- After the pointer switch, verify() failure leaves phase "switched" with the lock held.
+- reconcile only re-verifies, and rollback_request requires phase "complete". The bad version stays served and the shared lock also blocks backend releases.
+- Needed: an approved "restore from switched/switching" action that is CAS-bound to promoted_pointer_tag and runs under the same owner.
+
+A2 Rollback has no intent record and no recovery.
+- Location: core.py:244-255.
+- No "rolling_back" phase, target or owner is journaled before the pointer write.
+- After an uncertain write or a verify failure: state stays "complete", the pointer is no longer the candidate, the approval recomputes differently and reconcile refuses. This is a dead end with the lock held.
+- Needed: journal intent before the write, plus a reconcile-rollback path.
+
+A3 Lock leaks when a step fails before any switch.
+- Location: store.py:23-25; core.py:188-196.
+- acquire is create-only, so it is not idempotent for its own owner: a lost acquire response, or a CAS conflict on the "switching" journal write (for example a concurrent explicit retry), leaves the lock held while the journal says "prepared".
+- Re-promotion then fails and reconcile refuses.
+- Needed:
+  - same-owner idempotent acquire, as the backend's is;
+  - release on a definite pre-switch failure;
+  - an unchanged-switch recovery path (already listed in the handoff).
+
+A4 S3Store does not separate a definite rejection from an unknown outcome.
+- Location: store.py:85-92.
+- S3Store.put/delete do not distinguish 412/409 (definitely not written) from transport errors (unknown). A1–A3 recovery cannot classify outcomes without this.
+
+A5 The backend.json publication hook is not installed.
+- Until it is, backend deploys do not invalidate frontend approvals.
+- It must be written inside the backend's own lock, after verification and before finish().
+- Its writer is the backend release role only.
+
+A6 Approval and trust wiring.
+- The approval must also bind the backend controller SHA and the action.
+- The matrix has no trust policies:
+  - preparation: assumable only from the backend main scheduled workflow;
+  - promotion/rollback: only from the protected "production" environment (OIDC sub claim);
+  - verify required reviewers.
+
+A7 The first cutover has no defined rollback target.
+- The current legacy site (/app.js, /browser-session.js, /read-recovery.js, ?asset=brand-icon) cannot be represented as a pointer version by StaticReader, which serves only / plus two versioned files.
+- Needed: define the baseline pointer, or embedded mode as the first rollback target, and test it with the real handler, its CSP and S3 denial.
+
+A8 Real-world rehearsal.
+- Rehearse with a real GitHub artifact ZIP and digest, real cross-repository read access, the Sonar check name, a production verify against the real handler's CSP, and failure-path rehearsals of A1–A3.
+
+A9 Connected API compatibility.
+- Provide the connected API compatibility producer (a trusted callback) and the owner process for production_pairs.
+```
+
+### B1/B2 local result and handoff
+
+Executed only:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest infra.release.frontend_delivery.tests.test_permissions -v
+git diff --check
+```
+
+Result: 10/10 PASS, 0 failures/errors/skips; no downloads, SDK installation,
+AWS calls, schedule changes or deployments. Static matrix checks include both
+conditional-write positive cases and explicit-Deny negative cases with an extra
+broad Allow. The legacy unconditional-write case is accepted without the guardrail
+and rejected with it, so the regression detects the original permission gap.
+AccessDenied/403 propagation is tested with a transport error double, not a real SDK.
+Tracked/untracked whitespace and preservation receipts accompany the exact task diff.
+
+Evidence: /private/tmp/job-agent-frontend-delivery-b1-b2/permissions-tests.log,
+before-source.json, correction.diff and receipt.json. All existing delivery/runtime
+files are byte-identical to their pre-task snapshot. Earlier lifecycle/rehearsal
+results are reused for unchanged code, not presented as newly executed checks.
+No broad suite/build/HTTP rehearsal was repeated for this policy-only correction.
+
+B1 remains subject to the exact scoped-missing-GET AWS activation gate above.
+B2 is locally checked policy enforcement intent, not installed/effective AWS proof.
+Request narrow re-review of B1/B2 matrix, conditions and retained activation gates.
+
+## B1/B2 re-review disposition and AWS test-plan addendum — N1/N2
+
+Owner disposition: B1/B2 re-review READY. This documentation clarification requires
+no further review. The earlier narrow re-review request is fulfilled. This does
+not authorize AWS installation, scheduling, deployment or activation; P1–P3 and
+A1–A9 remain recorded and open for their stated production gates.
+
+### N1 — Isolated frontend-role evidence
+
+The AWS missing-object test above now requires only dedicated frontend reader,
+preparation and promotion sessions, with evidence that they have no independent
+ListBucket grant beyond the proposed scoped policy. Verify all applicable policy
+paths, not just the new fragment. The existing backend release role MUST NOT be
+used: its permissions could mask the defect. Record isolation alongside each
+missing-object response; a 404 from an ineligible session proves nothing here.
+
+### N2 — Create-first when missing reads are access-denied
+
+This is the approved implementation/test plan for the AWS hookup stage, NOT a
+runtime change in this documentation task:
+
+1. If scoped missing-object GET returns 403, preserve that as AccessDenied. For
+   operations authorized to create a new object, attempt the conditional creation
+   directly with If-None-Match:*. The right to attempt creation comes from the
+   operation/role, not an inference that the 403 meant the object was absent.
+2. If conditional creation succeeds, read the object back and validate its exact
+   bytes/hash and required identity before treating staging/preparation as confirmed.
+3. If creation returns 412 PreconditionFailed, do not overwrite or invent a new
+   request. Read the already existing object and validate its content/identity;
+   follow the existing journal/CAS semantics for mutable state.
+4. For immutable version files, REMOVE the preliminary GET altogether: create-only
+   PUT first, then verify the stored contents, including the 412-existing-object
+   path. Both a new object and an identical existing object must verify; different
+   contents or a failed verification must stop preparation.
+5. A subsequent GET 403 remains an error. A failed/missing read-back does not confirm
+   content. Classify 409 and uncertain transport outcomes under A4 and reconcile
+   before any retry; this addendum does not introduce blind retries.
+
+Do not expand ListBucket. Do not map any 403 to absence. This plan applies only to
+writable new-object operations: it grants no PutObject to the reader, no authority
+to create/replace the active pointer, and no new bootstrap exception. Pointer
+updates still require promotion authority and exact If-Match, as B2 specifies.
+
+Add AWS fixture cases: create-first on an absent allowed version key; the same
+create on an identical existing key returning 412 followed by successful content
+verification; 412 with different stored contents rejected; read-back 403 rejected;
+ordinary overwrite still denied by policy. Record that no preliminary version GET
+occurs. Use the same dedicated role sessions and policy-isolation evidence as N1.
+Keep A1–A4 recovery, A5 backend receipt, A6 controller/action/approval binding,
+A7–A9 and pre-switch prepared-file rehashing as separate activation prerequisites.
+
+Only this handoff changed. No runtime/policy changes, tests/builds, AWS operations,
+schedule changes or deployment were performed for N1/N2. Documentation consistency
+and tracked/untracked preservation/whitespace checks are recorded in
+/private/tmp/job-agent-frontend-delivery-n1-n2/receipt.json and correction.diff.

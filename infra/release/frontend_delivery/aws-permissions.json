@@ -1,0 +1,275 @@
+{
+  "static_reader": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/versions/*"
+        ]
+      },
+      {
+        "Sid": "ListOnlyRequiredPrefixes",
+        "Effect": "Allow",
+        "Action": "s3:ListBucket",
+        "Resource": "arn:aws:s3:::${BUCKET}",
+        "Condition": {
+          "StringLike": {
+            "s3:prefix": [
+              "release/frontend/pointer.json",
+              "release/frontend/versions/*"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "preparation": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/backend.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/candidates/*",
+          "arn:aws:s3:::${BUCKET}/release/frontend/versions/*"
+        ]
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:PutObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/candidates/*"
+        ]
+      },
+      {
+        "Sid": "ListOnlyRequiredPrefixes",
+        "Effect": "Allow",
+        "Action": "s3:ListBucket",
+        "Resource": "arn:aws:s3:::${BUCKET}",
+        "Condition": {
+          "StringLike": {
+            "s3:prefix": [
+              "release/frontend/backend.json",
+              "release/frontend/pointer.json",
+              "release/frontend/candidates/*",
+              "release/frontend/versions/*"
+            ]
+          }
+        }
+      },
+      {
+        "Sid": "CreateImmutableVersionOnly",
+        "Effect": "Allow",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/versions/*",
+        "Condition": {
+          "StringEquals": {
+            "s3:if-none-match": "*"
+          }
+        }
+      }
+    ]
+  },
+  "promotion": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/backend.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/candidates/*",
+          "arn:aws:s3:::${BUCKET}/release/frontend/versions/*",
+          "arn:aws:s3:::${BUCKET}/release/active.json"
+        ]
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:PutObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/candidates/*",
+          "arn:aws:s3:::${BUCKET}/release/active.json"
+        ]
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:DeleteObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/active.json"
+        ]
+      },
+      {
+        "Sid": "ListOnlyRequiredPrefixes",
+        "Effect": "Allow",
+        "Action": "s3:ListBucket",
+        "Resource": "arn:aws:s3:::${BUCKET}",
+        "Condition": {
+          "StringLike": {
+            "s3:prefix": [
+              "release/frontend/backend.json",
+              "release/frontend/pointer.json",
+              "release/frontend/candidates/*",
+              "release/frontend/versions/*",
+              "release/active.json"
+            ]
+          }
+        }
+      },
+      {
+        "Sid": "CompareAndSwapExistingPointerOnly",
+        "Effect": "Allow",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
+        "Condition": {
+          "Null": {
+            "s3:if-match": "false"
+          },
+          "StringNotEquals": {
+            "s3:if-match": [
+              "",
+              "*"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "backend_receipt_publisher": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/backend.json"
+        ]
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:PutObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/backend.json"
+        ]
+      },
+      {
+        "Sid": "ListOnlyRequiredPrefixes",
+        "Effect": "Allow",
+        "Action": "s3:ListBucket",
+        "Resource": "arn:aws:s3:::${BUCKET}",
+        "Condition": {
+          "StringLike": {
+            "s3:prefix": [
+              "release/frontend/backend.json"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "bucket_guardrails": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "DenyVersionWritesOutsidePreparation",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/versions/*",
+        "Condition": {
+          "ArnNotEquals": {
+            "aws:PrincipalArn": "${PREPARATION_ROLE_ARN}"
+          }
+        }
+      },
+      {
+        "Sid": "DenyVersionWritesWithoutCreateCondition",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/versions/*",
+        "Condition": {
+          "Null": {
+            "s3:if-none-match": "true"
+          }
+        }
+      },
+      {
+        "Sid": "DenyVersionWritesWithWrongCreateCondition",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/versions/*",
+        "Condition": {
+          "StringNotEquals": {
+            "s3:if-none-match": "*"
+          }
+        }
+      },
+      {
+        "Sid": "DenyVersionDeletionAndRecreation",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": [
+          "s3:DeleteObject",
+          "s3:DeleteObjectVersion"
+        ],
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/versions/*"
+      },
+      {
+        "Sid": "DenyPointerWritesOutsidePromotion",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
+        "Condition": {
+          "ArnNotEquals": {
+            "aws:PrincipalArn": "${PROMOTION_ROLE_ARN}"
+          }
+        }
+      },
+      {
+        "Sid": "DenyPointerWritesWithoutMatch",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
+        "Condition": {
+          "Null": {
+            "s3:if-match": "true"
+          }
+        }
+      },
+      {
+        "Sid": "DenyPointerWritesWithUnfencedMatch",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
+        "Condition": {
+          "StringEquals": {
+            "s3:if-match": [
+              "",
+              "*"
+            ]
+          }
+        }
+      },
+      {
+        "Sid": "DenyPointerDeletion",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": [
+          "s3:DeleteObject",
+          "s3:DeleteObjectVersion"
+        ],
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json"
+      }
+    ]
+  }
+}
