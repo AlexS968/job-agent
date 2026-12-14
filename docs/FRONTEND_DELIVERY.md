@@ -480,3 +480,125 @@ Only this handoff changed. No runtime/policy changes, tests/builds, AWS operatio
 schedule changes or deployment were performed for N1/N2. Documentation consistency
 and tracked/untracked preservation/whitespace checks are recorded in
 /private/tmp/job-agent-frontend-delivery-n1-n2/receipt.json and correction.diff.
+
+## Real GitHub frontend artifact intake — 2026-12-14
+
+### Scope/source
+
+Backend base/main: c961586ae12629543ed5809ea28aef9457428f6a (merged PR #126).
+Branch: codex/frontend-delivery-github-intake.
+Worktree: /Users/alex/.codex/worktrees/frontend-delivery-github-intake/job-agent.
+Frontend source: b0b319fcb63c8db5d2da36a87ad686a82d25bb1d.
+Existing worktrees were preserved. No frontend or delivery-runtime policy was changed.
+
+Added github_intake.py: fixed-repository GET-only GitHub CLI transport with request
+IDs/SHA pins, 30-second per-request timeout, bounded metadata collections (100,
+reject incomplete responses), a 2 MB metadata limit and existing 8 MB archive limit.
+The workflow identity is backend-pinned to ID 453649146 and .github/workflows/ci.yml.
+There are no write-method, schedule, AWS, production-approval or S3-switch operations.
+The CLI exercises discovery/dedup only in explicit local SQLite stores; it does
+not call promote or rollback. Existing archive validator/discovery core is unchanged.
+
+### Verified real evidence
+
+- Repository: AlexS968/job-agent-frontend, numeric ID 1496282955.
+- Workflow ID 453649146, path .github/workflows/ci.yml, active.
+- Run 49338455274, attempt 1, push/main, completed/success, exact b0b319f... SHA.
+- Frontend CI job: same run/attempt/SHA, completed/success.
+- Latest SonarCloud Code Analysis: same SHA, sonarqubecloud app, completed/success.
+- Artifact ID 16781393810, exact run/attempt-bound name, same repository lineage,
+  unexpired, size 70472 bytes.
+- REST digest and ORIGINAL downloaded ZIP SHA-256 both:
+  ee98c947722c0c6d7ebbada37db4a0ea17e88d383da5701bead1951a0dc1e26c.
+- A preliminary original download and the download through the new transport are
+  byte-identical. Neither was repacked; no bytes from extraction were rezipped.
+- Six regular file entries, no directory entries:
+
+```text
+candidate.json (1039 bytes)
+candidate.sha256 (65 bytes)
+dist/.vite/manifest.json (185 bytes)
+dist/assets/index-DxEaeYWx.js (220277 bytes)
+dist/assets/index-zPYi-qyc.css (871 bytes)
+dist/index.html (474 bytes)
+```
+
+The existing validator accepted the original ZIP and all file/provenance/hash
+checks. Real layout matches its six-entry assumption; NO validator change was
+necessary. This resolves only P3's layout/digest assumption for this one real
+artifact, not its general malformed-input error-category observation or all future
+upload-artifact formats. Candidate ID:
+66dbc4ed0c7039bd2ee46182bb933f488532bf27552f58f596a26bccf0c601a4.
+
+Actual core poll/journal exercised twice using the verified metadata/original ZIP:
+first local preparation=true; repeated preparation=false. These local preparation
+identities are NOT real GitHub approval requests. The SAME Foundation ZIP was
+rejected through the backend production admission with PRODUCTION_PAIR_NOT_APPROVED.
+production-policy.json remains unchanged with an empty production_pairs list.
+No runtime write, switch, real owner decision or production request was performed.
+
+### Executed checks and history
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest infra.release.frontend_delivery.tests.test_github_intake infra.release.frontend_delivery.tests.test_delivery infra.release.frontend_delivery.tests.test_permissions -v
+```
+
+Final result: 41/41 PASS (14 new intake + 17 lifecycle + 10 policy checks), no skips.
+The first attempt aborted at import because the newly added newline-injection test
+fixture contained an incorrectly escaped newline. Corrected that fixture only;
+preserved tests-1.log, and ran the final source successfully in tests-2.log.
+The successful real-network intake used the same unchanged transport source.
+Static whitespace/preservation/source receipts accompany the exact task diff.
+No Maven/Docker/Node/build/broad suite was run or required for this Python tooling.
+
+The generic GitHub connector read metadata but cannot return binary archives; its
+direct-artifact URL was also unsupported. Original ZIP download therefore used
+existing local gh authentication, not a substitute repacked payload. A sandbox-only
+gh auth status reported invalid access before network escalation; authenticated
+GETs outside that network restriction succeeded, so no reauthentication was needed.
+
+### Repeat without mutations
+
+Requirements: existing GitHub CLI with authenticated frontend Actions read access,
+Python standard library, checkout of this backend branch, and a NEW output path.
+Do not put a token on the command line or in Git. The artifact expires; an expired
+or changed artifact fails closed and must not be silently replaced with a newer run.
+No package installation or AWS credential is needed.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m infra.release.frontend_delivery.github_intake \
+  --run-id 49338455274 \
+  --artifact-id 16781393810 \
+  --revision b0b319fcb63c8db5d2da36a87ad686a82d25bb1d \
+  --archive-sha256 ee98c947722c0c6d7ebbada37db4a0ea17e88d383da5701bead1951a0dc1e26c \
+  --output /private/tmp/job-agent-frontend-intake-repeat
+```
+
+The command retains original.zip, metadata.json, receipt.json and local-only journal
+files. It refuses to overwrite an existing output directory. Failed attempts retain
+a failure marker; an explicit retry uses another output directory.
+
+### Access actually checked / workflow gap
+
+Successful metadata and original-ZIP reads used the owner's existing LOCAL gh
+credential context, confirmed login AlexS968. The transport issued GET requests only.
+This proves that context can read this artifact; it does NOT prove that its token
+has no write capabilities or that another token/identity has access. No credential
+was installed, rotated, exported to files/logs or added to GitHub secrets.
+
+Before future workflow hookup, repeat this pinned intake using the intended backend
+Actions identity and frontend-repository-limited read-only credential (Actions read,
+Checks read, and only needed repository metadata/contents access). Verify the actual
+installation/token permissions and cross-repository artifact download, workflow/job
+identity and latest Sonar evidence. Do not assume the backend GITHUB_TOKEN inherits
+the owner's local access. Use that identity without a local gh user credential and
+without granting write/admin permissions. No such workflow-context proof is claimed.
+
+Live API compatibility, production approval, schedule/trust wiring, AWS/S3 rights,
+N1/N2 AWS tests, backend receipt hookup, pre-switch hash revalidation and the other
+retained P/A activation gates remain unchanged. Foundation is not production-ready.
+
+Evidence: /private/tmp/job-agent-frontend-github-intake/live-1/receipt.json,
+metadata.json, original.zip, tests-1.log, tests-2.log, correction.diff and
+final-receipt.json. Archive binaries/temporary signed download URLs are not in Git.
+Request affected review of the GET transport, evidence pinning and this intake result.
