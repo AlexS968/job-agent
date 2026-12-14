@@ -17,6 +17,10 @@ from .store import Store
 from .acl import contracts, query as acl_query
 
 
+# Backend-owned compatibility identifier. Bump when the page API contract changes.
+FRONTEND_BACKEND_API_CONTRACT = 'job-agent-page-api-v1'
+
+
 def error_category(error):
     if isinstance(error,ReleaseError):
         value=str(error)
@@ -834,7 +838,11 @@ class Controller:
             require((saved['serial'], saved['lineage']) == (live['serial'], live['lineage']), 'STALE_PLAN_REAPPROVAL_REQUIRED')
             self.verify_operational_state(original)
         if self.state['phase'] == 'verified':
-            self.verify_live(original); self.finalize(approval,original,latest,latest_etag); return
+            self.verify_live(original)
+            if self.config.get('publish_frontend_backend_receipt') is True:
+                self.verify_policies(json.loads((self.root/'state-before.json').read_text()))
+            self.finalize(approval,original,latest,latest_etag)
+            return
         def reconcile_apply(op):
             outcome=self.assess_apply()
             require(outcome=='applied', 'UNCHANGED_FAILED_APPLY_RESTORE_REQUIRES_APPROVAL' if outcome=='unchanged' else 'PARTIAL_APPLY_REQUIRES_REVIEWED_CORRECTION')
@@ -969,6 +977,63 @@ class Controller:
             print('::warning::GITHUB_DEPLOYMENT_MARKER_UNCONFIRMED — production verified; see journal marker outcome')
         return result
 
+    def publish_frontend_backend_receipt(self, approval):
+        """Publish only the verified backend identity, while the shared lock is held."""
+        operations = self.state['operations']
+        name = 'frontend_backend_receipt'
+        intent = operations.get(name)
+        if self.config.get('publish_frontend_backend_receipt') is not True:
+            require(intent is None, 'FRONTEND_BACKEND_RECEIPT_DISABLED_WITH_INTENT')
+            return
+
+        active, lock_tag = self.store.json('active.json')
+        require(active and active['release'] == self.revision and lock_tag, 'LOCK_OWNER_MISMATCH')
+        require(self.state['phase'] == 'verified' and self.manifest['revision'] == self.revision
+                and self.state['approval'] == approval, 'PRODUCTION_NOT_VERIFIED')
+        verification = {
+            'status': 'verified_and_restored',
+            'revision': self.revision,
+            'ci_run': self.manifest['ci_run'],
+            'manifest_sha256': approval['manifest_sha256'],
+        }
+        receipt = {
+            'revision': self.revision,
+            'apiContract': FRONTEND_BACKEND_API_CONTRACT,
+            'verification': {
+                'key': self.store.prefix + self.remote('journal.json'),
+                'record': '/operations/frontend_backend_receipt/verification',
+                'sha256': digest(encoded(verification)),
+            },
+        }
+        key = 'frontend/backend.json'
+        desired = encoded(receipt)
+        observed, etag = self.store.get(key)
+        require((observed is None) == (etag is None), 'FRONTEND_BACKEND_RECEIPT_READ_UNCONFIRMED')
+        if intent is None:
+            intent = {'status': 'intent', 'prior_etag': etag, 'receipt': receipt, 'verification': verification}
+            operations[name] = intent
+            self.checkpoint()
+        require(intent['receipt'] == receipt and intent['verification'] == verification,
+                'FRONTEND_BACKEND_RECEIPT_INTENT_MISMATCH')
+        if intent['status'] == 'done':
+            require(observed == desired and etag == intent['result']['etag'],
+                    'FRONTEND_BACKEND_RECEIPT_CHANGED')
+            return
+
+        if observed != desired:
+            require(etag == intent['prior_etag'], 'FRONTEND_BACKEND_RECEIPT_CHANGED')
+            require(self.store.json('active.json') == (active, lock_tag), 'LOCK_OWNER_MISMATCH')
+            try:
+                self.store.put(key, desired, etag=etag, create=observed is None)
+            except Exception:
+                # A failed response can follow a committed write. Read before deciding.
+                pass
+            observed, etag = self.store.get(key)
+        require(observed == desired and etag, 'FRONTEND_BACKEND_RECEIPT_UNCONFIRMED')
+        require(self.store.json('active.json') == (active, lock_tag), 'LOCK_OWNER_MISMATCH')
+        intent.update(status='done', result={'etag': etag})
+        self.checkpoint()
+
     def finalize(self, approval, original, latest, latest_etag):
         # Reporting/retention failures resume here, without pausing, migrating or applying.
         prior = self.state['baseline_before_finalization']
@@ -983,6 +1048,7 @@ class Controller:
                 for artifact in previous['artifacts'].values(): self.tag_completed(artifact['key'])
             self.store.put('previous.json', encoded(prior), previous_etag, create=previous is None)
         self.archive_evidence(completed=True)
+        self.publish_frontend_backend_receipt(approval)
         self.state['phase'] = 'complete'; self.checkpoint()
         self.store.finish(self.revision)
         self.summary({'revision': self.revision, 'image_digest': self.manifest['image_digest'], 'components': self.manifest['components'],
