@@ -94,9 +94,9 @@ class DeliveryTest(unittest.TestCase):
 
     def test_production_pair_still_requires_connected_api_receipt(self):
         candidate = validate_archive(self.data, self.proof)[0]
-        policy = {'environment': 'production', 'production_pairs': [{'candidate': candidate['id'], 'backend': 'b' * 40}]}
+        policy = {'environment': 'production', 'production_pairs': [{'candidate': candidate['id'], 'backend': 'b' * 40, 'archive_sha256': self.proof['archive_sha256'], 'probe_sha': '2' * 40}]}
         with self.assertRaisesRegex(DeliveryError, 'PRODUCTION_COMPATIBILITY_MISSING'):
-            Delivery(self.store, policy, compatible, controller_sha='a'*40).discover(self.data, self.proof)
+            Delivery(self.store, policy, lambda *_: {'passed': True, 'scope': 'local-static-only'}, controller_sha='a'*40).discover(self.data, self.proof)
 
     def test_compatibility_failure_never_changes_pointer(self):
         delivery = Delivery(self.store, {'environment': 'rehearsal'}, lambda candidate, backend: {'passed': False})

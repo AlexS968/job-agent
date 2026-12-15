@@ -6,14 +6,14 @@ import zipfile
 from ..core import digest, encoded
 
 
-def archive(candidate_directory=None, revision='a' * 40, stage='foundation'):
+def archive(candidate_directory=None, revision='a' * 40, stage='foundation', browser=None):
     if candidate_directory:
         root = Path(candidate_directory)
         files = {str(file.relative_to(root)): file.read_bytes() for file in root.rglob('*') if file.is_file()}
         metadata = json.loads(files['candidate.json'])
     else:
         contents = {'index.html': b'<div id="root"></div><script type="module" src="./assets/main.js"></script><link rel="stylesheet" href="./assets/main.css">',
-                    'assets/main.js': b'console.log("synthetic version");', 'assets/main.css': b'body {color: navy}',
+                    'assets/main.js': browser if browser is not None else b'console.log("synthetic version");', 'assets/main.css': b'body {color: navy}',
                     '.vite/manifest.json': encoded({'index.html': {'file': 'assets/main.js', 'isEntry': True, 'css': ['assets/main.css']}})}
         listing = [{'path': key, 'sha256': digest(value), 'size': len(value)} for key, value in sorted(contents.items())]
         metadata = {'schema': 1, 'repository': 'AlexS968/job-agent-frontend', 'repositoryId': '1496282955',

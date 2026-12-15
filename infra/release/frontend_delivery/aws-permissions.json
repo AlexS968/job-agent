@@ -34,6 +34,7 @@
         "Action": "s3:GetObject",
         "Resource": [
           "arn:aws:s3:::${BUCKET}/release/frontend/backend.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/compatibility/*",
           "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
           "arn:aws:s3:::${BUCKET}/release/active.json",
           "arn:aws:s3:::${BUCKET}/release/frontend/candidates/*",
@@ -56,6 +57,7 @@
           "StringLike": {
             "s3:prefix": [
               "release/frontend/backend.json",
+              "release/frontend/compatibility/*",
               "release/frontend/pointer.json",
               "release/active.json",
               "release/frontend/candidates/*",
@@ -85,6 +87,7 @@
         "Action": "s3:GetObject",
         "Resource": [
           "arn:aws:s3:::${BUCKET}/release/frontend/backend.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/compatibility/*",
           "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
           "arn:aws:s3:::${BUCKET}/release/frontend/candidates/*",
           "arn:aws:s3:::${BUCKET}/release/frontend/versions/*",
@@ -115,6 +118,7 @@
           "StringLike": {
             "s3:prefix": [
               "release/frontend/backend.json",
+              "release/frontend/compatibility/*",
               "release/frontend/pointer.json",
               "release/frontend/candidates/*",
               "release/frontend/versions/*",
@@ -271,6 +275,37 @@
           "s3:DeleteObjectVersion"
         ],
         "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json"
+      }
+    ]
+  },
+  "mode_preflight": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/versions/*",
+          "arn:aws:s3:::${BUCKET}/release/frontend/backend.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/compatibility/*"
+        ]
+      },
+      {
+        "Sid": "ListOnlyRequiredPrefixes",
+        "Effect": "Allow",
+        "Action": "s3:ListBucket",
+        "Resource": "arn:aws:s3:::${BUCKET}",
+        "Condition": {
+          "StringLike": {
+            "s3:prefix": [
+              "release/frontend/pointer.json",
+              "release/frontend/versions/*",
+              "release/frontend/backend.json",
+              "release/frontend/compatibility/*"
+            ]
+          }
+        }
       }
     ]
   }

@@ -967,3 +967,227 @@ check.
   retrievable before promotion. Verify actual powers of the Lambda mode role
   and confirm the protected trigger and approval controls. F1, F2 and F6
   remain activation blockers. Production flags remain disabled.
+
+
+## A9 connected API compatibility and pair admission
+
+### What the probe measures
+
+The probe serves the exact candidate ZIP through normalized HTML, JS and CSS
+using Git objects at the deployed backend revision for the page and session
+handlers. It captures the dense Skills inventory fixture and v2 write
+fixture from that revision's executable `test_skills_handler.py` tests.
+The adapter supplies one synthetic item and substitutes deterministic display
+identity and the actual request ID. The provider data shapes, inventory
+metadata and request/receipt fields come from the backend tests. The signed
+report includes Git-object hashes of both fixture tests and both handlers.
+
+A loopback browser exercises anonymous read and missing-CSRF denial, the
+normal and excluded Vacancies partitions, Skills inventory consumption and
+protected Skills v2 write/retry. Browser checks record `pass`, `fail` or
+`not_run` individually. The runner also records whether the browser process
+completed successfully, verifies the fixture response shape, and corroborates
+that the real handler used both partitions, read inventory, and accepted two
+identical write requests with one synthetic provider write. A failed report
+with per-check diagnostics may be retained, but is ineligible for signing.
+The probe does not exercise PostgreSQL grants, SQL response generation, database
+idempotency, Cognito or live API Gateway routing. F2 still requires the real
+frontend consumer and a separately agreed browser scenario.
+
+### Evidence and admission
+
+The `isolated-linux` mode requires a clean pinned backend checkout, the
+backend-main workflow identity and only a loopback interface. The browser
+uses a disposable profile without an AWS, GitHub or OIDC credential, access to
+the signing key, or a release storage client. Its sandbox stays enabled.
+`local-synthetic` mode has a distinct signed schema value and is always
+rejected by the production verifier. There is no workstation browser
+acceptance route.
+
+At bootstrap, configure the exact backend-owned
+`.github/workflows/frontend-compatibility.yml` workflow on
+`refs/heads/main`, with the `workflow_dispatch` event. Pin its numeric workflow
+ID through `FRONTEND_COMPATIBILITY_WORKFLOW_ID`. Each execution uses an
+independently reviewed exact controller SHA. The isolated job receives that
+pin through `FRONTEND_COMPATIBILITY_PROBE_SHA` and checks it against its
+checkout and GitHub workflow and run context. The protected signer has a
+separate reviewed JSON list in `FRONTEND_COMPATIBILITY_SIGNING_PROBE_SHAS`.
+Its `--probe-sha` argument must be in that list. The signer verifies the
+actual SHA through authenticated GitHub provenance.
+
+Freeze candidate bytes using the trusted bounded GitHub intake. Freeze the
+A5 deployment inputs with the dedicated read-only role and the
+`seal_compatibility freeze --output <external-directory>` command. It reads
+the exact current receipt and its referenced completed backend journal,
+validates the verification record, hashes the complete journal canonically
+and rereads the receipt with the same ETag. It writes one reduced
+`deployment.json` containing the receipt and ETag, completion status,
+verification record and complete-journal digest. The full journal stays in
+the trusted acquisition and signer roles. Pass the file and the independently
+emitted freeze SHA-256 through the trusted job handoff. Keep the candidate
+and browser out of both inputs. Use only a disposable filesystem and keep
+frozen artifacts outside the Git checkout.
+
+The `Run isolated connected probe` job runs `probe --archive ... --run ...
+--deployment ... --deployment-sha256 ... --chrome ... --report ...` using
+Python module `infra.release.frontend_delivery.probe`. The probe compares the
+reduced file to the trusted handoff digest and validates its receipt and
+verification bindings. The report binds the controller SHA,
+workflow ID and ref, run ID and attempt, execution mode, browser version,
+creation time, individual check outcomes and source fixture hashes. The pair
+binds candidate ID, archive and served hashes, and the backend revision,
+receipt digest and ETag, and completed journal digest.
+
+After a successful isolated job, a separate trusted
+`Publish connected probe report` job uploads an archive containing only
+`report.json`, with artifact name `connected-probe-<run-id>-<attempt>`.
+That job emits exactly one pipeline-generated log marker in the following
+format. Its values come from the upload action and GitHub context:
+
+```text
+JOB_AGENT_COMPATIBILITY_ARTIFACT {"artifact_id":123,"digest":"sha256:<hex>","run_id":456,"attempt":2}
+```
+
+The publication job may handle the report as bounded data. It must not
+execute or relay candidate-controlled content into its logs. Pin the
+upload action and the orchestration in the reviewed workflow. The separate
+signing process uses `seal_compatibility sign --probe-sha ... --run-id ... --attempt ...
+--artifact-id ... --private-key ... --output ...` under an Actions-read role
+and a deployment-input read role. It independently verifies the pinned
+workflow, successful originating run, isolated probe and publication jobs, attempt-specific
+job log, exact artifact digest and report lineage. It rereads A5 data from
+backend storage and checks source fixture hashes against the Git objects.
+It signs the report plus authenticated publication job and artifact identity.
+This path accepts no operator-supplied report or hash for signing. The
+workflow and roles are contracts for bootstrap and remain uninstalled here.
+
+Give the distinct publisher create-only access to
+`release/frontend/compatibility/<trusted-probe-and-pair-sha256>.json`, with no
+delete or overwrite. The signer prints the relative key, which includes the controller SHA, workflow ID
+and signer key fingerprint in its index. Configure the
+trusted Ed25519 public key as base64 of the raw 32 bytes via
+`FRONTEND_COMPATIBILITY_PUBLIC_KEY`. Freeze, signing and publication permissions
+do not include pointer, lock, versions, backend receipt or candidate journal
+writes. The browser does not assume any of these roles.
+
+The owner reviews the candidate run, ZIP digest, backend deployment receipt,
+probe report and precise intended pair. In backend main add one
+`production_pairs` entry with `candidate`, `backend`, `archive_sha256` and
+the exact reviewed `probe_sha`. Use a unique entry for each candidate and
+backend revision. A6 and A7 resolve their receipt lookup from this entry.
+The workflow, current key fingerprint, exact pair and admitted SHA identify
+the one receipt slot. A candidate or receipt cannot choose another slot.
+Adding a pair with SHA Y leaves the receipt for an existing pair at SHA X
+verifiable. Removing a pair or replacing its SHA withdraws its eligibility.
+Adding or removing any entry changes the existing full policy hash. Prepared
+approvals on the prior hash cannot execute and need explicit re-preparation
+and approval. Pending mutation intents with a changed policy require the
+protected recovery review described below. A policy-only change follows
+`NO_RUNTIME_CHANGES` against an otherwise current backend baseline and does
+not republish the A5 receipt.
+
+The checked-in allowlist remains empty. A6 binds the complete signed evidence
+into approval and rechecks it under the release lock. A7 uses the same verifier
+at planning, read-only preflight and protected apply. The embedded path remains
+independent of these permissions.
+
+### Interrupted promotion and activation gates
+
+Before the first pointer write, a conditional journal update marks permission
+to issue that write. Only a confirmed missing, invalid or changed proof can
+cause pre-claim `switch_rejected`. A timeout, denied storage read or other
+infrastructure failure leaves the switching journal and owned lock for retry.
+The rejection and pointer-write claim arbitrate on the same journal ETag. A
+lost rejection response requires journal readback before lock release.
+
+Each production promotion records the shared lock's exact acquisition object
+with a random acquisition ID and its ETag. A reused owner identifier under a
+replacement lock cannot continue or release an earlier promotion. Recovery
+checks the original approval, policy, backend receipt and ETag, pointer context
+and continuous lock ownership. A crash immediately after the write-claim CAS
+can retry with the exact still-trusted original evidence. If that evidence is
+missing, invalid or changed, a claimed write stays pending and issues no PUT.
+A lost pointer-write response that already committed may be confirmed by
+readback of the exact approved target under the same acquisition and current
+approval. Confirmation verifies the site and pointer before releasing the
+lock. It does not issue another pointer PUT. Legacy production claims without
+continuous acquisition evidence require protected review.
+
+For an unavailable receipt with the original trust intact, the protected
+recovery operator validates the original signed envelope against the exact
+approval and reacquires the evidence from the trusted source. Restore the
+identical immutable receipt only if absent, then resume the original approved
+operation with the same controller, journal and acquisition. Never overwrite
+a different receipt. Key rotation alone does not grant permission to reuse an
+old approval with newly signed evidence. Removing the admitted probe or
+revoking its key must not be reversed merely to recover a release.
+
+If continuity or trust cannot be established, leave the original lock and
+journal in place. The owner must use a separately approved protected recovery
+operation. Quiesce relevant mutation jobs and establish that no writer can
+still issue an old pointer request. Read the candidate journal, current A5
+receipt, pointer and lock with their ETags. If the approved target is live,
+verify it and choose an approved restoration or recovery under the current
+trust policy. If the original pointer is conclusively unchanged and the
+lock acquisition is verified, an approved maintenance operation can record
+a terminal rejection by matching the observed journal ETag and delete only
+the matching lock acquisition by ETag. Preserve the journal and lock if the
+outcome remains uncertain, and do not replay a rejected request. This manual
+recovery is a separate protected procedure. The mutator exposes no generic
+override or unlock.
+
+F1, F2 and F6 from A7 remain activation blockers. A5 publication, effective
+AWS and GitHub permissions, attestation workflow installation and egress
+isolation, real frontend acceptance and live origin and recovery rehearsal
+remain bootstrap or A8 work. No production flags are enabled.
+
+### A9 local verification status
+
+The frontend-delivery suite passed 78 tests, including acceptance of a signed
+synthetic receipt by A6 and A7. The browser case was run separately. The
+affected page, session and Skills handler suite passed 75 tests. A direct
+synthetic HTTP diagnostic against the probe bridge confirmed authorization,
+both Vacancies partitions, inventory, CSRF denial and a replay after the
+synthetic provider's first write response was lost.
+
+The exact-ZIP browser acceptance remains open. On the first attempt the local
+Chrome launch under Rosetta failed before the consumer scenario, and Chrome's
+updater made a telemetry POST. The ARM64 retry used a host policy to block
+external connections and the updater. Chrome's renderer sandbox then failed
+to initialize under that host policy. Neither run produced a passing browser
+receipt. Run the exact connected and mismatch cases on an approved isolated
+Linux runner before marking A9 browser acceptance complete.
+
+The patch, executed commands, exit codes, logs and source hashes are in
+`/private/tmp/frontend-delivery-a9/`.
+
+
+### A9 follow-up verification
+
+The F1, F3, F4 and F5 follow-up uses focused local tests and mocks the GitHub
+and deployment-storage read boundaries. It does not claim that a real
+workflow or production IAM has been verified. No workstation Chrome run was
+attempted in the follow-up. Commands, logs and source hashes are in
+`/private/tmp/frontend-delivery-a9-followup/`. Original A9 evidence is
+preserved separately.
+
+
+### A9 follow-up 2 verification and bootstrap
+
+N1–N4 are covered by focused local cases. Intake mocks also reject wrong
+workflow path and ID, wrong controller SHA, failed workflow or job, wrong
+artifact name or lineage, timestamp ordering, and ambiguous log markers.
+The policy-only A5 regression remains in the focused set.
+
+N5 requires live GitHub checks for the exact publication log line and its
+timestamp prefix, attempt-specific job and log identity after a rerun, and
+the artifact API digest, archive bytes and download transport behavior.
+N6 is a bootstrap trust-configuration decision. Specify who owns and reviews
+the signer SHA list, workflow ID and public-key configuration, which
+protected identity can change them, and the approval and revocation path.
+No live GitHub, IAM, browser or production outcome is inferred from mock
+tests. A9 F2 and A7 F1, F2 and F6 remain separate.
+
+Follow-up 2 diff, logs, commands and exact hashes are in
+`/private/tmp/frontend-delivery-a9-followup2/`. Earlier receipts and logs are
+preserved in their own evidence directories.

@@ -9,6 +9,7 @@ import re
 import subprocess
 import time
 
+from .compatibility import CompatibilityVerifier, admit, settings
 from .core import DeliveryError, encoded, digest, require
 from .store import S3Store
 from .workflow_entry import BACKEND_ID, BACKEND_REPOSITORY, REF
@@ -44,12 +45,10 @@ def remote_identity(store, policy, compatibility):
     reader = static.StaticReader(store, '')
     pointer, pointer_tag = reader.pointer()
     backend, backend_tag = store.json('backend.json')
-    require(backend and backend_tag and {'candidate': pointer['version'], 'backend': backend['revision']}
-            in policy['production_pairs'] and policy['environment'] == 'production', 'REMOTE_PAIR_NOT_APPROVED')
-    proof = compatibility(pointer['version'], backend)
-    require(proof.get('scope') == 'connected-api' and proof.get('passed') is True
-            and proof.get('candidate') == pointer['version'] and proof.get('backend') == backend,
-            'PRODUCTION_COMPATIBILITY_MISSING')
+    require(backend and backend_tag, 'REMOTE_PAIR_NOT_APPROVED')
+    archive = admit(policy, pointer['version'], backend, reason='REMOTE_PAIR_NOT_APPROVED')['archive_sha256']
+    proof = compatibility(pointer['version'], archive, backend, backend_tag, pointer['hashes'])
+    require(proof.get('scope') == 'connected-api' and proof.get('passed') is True, 'PRODUCTION_COMPATIBILITY_MISSING')
     for name in static.MIME:
         data, _ = store.get(f"versions/{pointer['version']}/{name}")
         require(data is not None and len(data) <= static.MAX_ASSET_BYTES
@@ -153,7 +152,7 @@ def verify_job(controller, environ):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('plan', 'summarize', 'apply'))
+    parser.add_argument('action', choices=('plan', 'summarize', 'preflight', 'apply'))
     parser.add_argument('--mode', choices=('remote', 'embedded'))
     args = parser.parse_args()
     controller = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
@@ -180,16 +179,18 @@ def main():
     import boto3
     from botocore.config import Config
     config = Config(retries={'total_max_attempts': 1}, connect_timeout=5, read_timeout=10)
-    client = boto3.client('lambda', region_name='us-east-1', config=config)
     store = policy = compatibility = None
     if mode == 'remote':
         store = S3Store(boto3.client('s3', region_name='us-east-1', config=config), os.environ['RELEASE_BUCKET'])
         policy = json.loads(Path(__file__).with_name('production-policy.json').read_text())
 
-        def compatibility(version, backend):
-            # A9 owns the trusted connected-API evidence producer.
-            raise DeliveryError('PRODUCTION_COMPATIBILITY_MISSING')
+        compatibility = CompatibilityVerifier(store, os.environ.get('FRONTEND_COMPATIBILITY_PUBLIC_KEY'), policy, settings(os.environ)[1])
 
+    if args.action == 'preflight':
+        require(mode == 'remote' and store.bucket == request.get('bucket')
+                and remote_identity(store, policy, compatibility) == request.get('remote'), 'MODE_APPROVAL_STALE')
+        return
+    client = boto3.client('lambda', region_name='us-east-1', config=config)
     if args.action == 'plan':
         result = plan(client, controller, mode, store, policy, compatibility)
         print(json.dumps({'operation': result, 'approval': digest(encoded(result))}))

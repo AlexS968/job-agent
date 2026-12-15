@@ -18,7 +18,6 @@ BACKEND_ID = '1414298987'
 REF = 'refs/heads/main'
 WORKFLOW_PATH = '.github/workflows/frontend-delivery.yml'
 WORKFLOW_REF = f'{BACKEND_REPOSITORY}/{WORKFLOW_PATH}@{REF}'
-API_SCOPE_MISSING = 'PRODUCTION_COMPATIBILITY_MISSING'
 
 
 def trusted_job(environ, phase, checkout):
@@ -177,11 +176,11 @@ def configured_delivery(controller_sha):
     client = boto3.client('s3', region_name='us-east-1', config=Config(
         retries={'total_max_attempts': 1}, connect_timeout=5, read_timeout=60))
 
-    def compatibility(candidate, backend):
-        # A9 owns the trusted connected-API evidence producer.
-        raise DeliveryError(API_SCOPE_MISSING)
+    from .compatibility import CompatibilityVerifier, settings
 
-    return Delivery(S3Store(client, os.environ['RELEASE_BUCKET']), policy, compatibility, controller_sha)
+    store = S3Store(client, os.environ['RELEASE_BUCKET'])
+    verifier = CompatibilityVerifier(store, os.environ.get('FRONTEND_COMPATIBILITY_PUBLIC_KEY'), policy, settings(os.environ)[1])
+    return Delivery(store, policy, verifier, controller_sha)
 
 
 def main():
