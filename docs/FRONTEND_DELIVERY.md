@@ -136,9 +136,10 @@ Keep SSE-S3 encryption and current region/account. No bucket creation, broad IAM
 PassRole, database, Telegram or collection permissions are required.
 
 - Static reader: GetObject only for the pointer and immutable version prefix.
-- Preparation: GetObject for backend/pointer/candidates/versions; PutObject for
-  candidate journals and immutable versions. No pointer/lock mutation.
-- Promotion/rollback: GetObject for the same evidence plus existing release lock;
+- Preparation: GetObject for backend/pointer/candidates/versions and the exact
+  shared lock key `release/active.json`. PutObject for candidate journals and
+  immutable versions. The lock is read-only for preparation.
+- Promotion/rollback: GetObject for the same evidence and shared release lock;
   PutObject only for pointer, candidate journals and release/active.json;
   DeleteObject only for release/active.json. No immutable-version deletion.
 - Verified backend receipt publisher: GetObject/PutObject only for backend.json.
@@ -153,8 +154,9 @@ Use a frontend-repository read-only Actions/contents credential if the intended
 backend Actions identity cannot download sibling artifacts. Do not assume its
 GITHUB_TOKEN has that access. Configure a disabled-by-default scheduled workflow,
 with discovery/preparation separate from a protected production approval job; bind
-approval to backend controller SHA, candidate, context and action. Reuse backend
-production concurrency/lock without holding the global lock while waiting for review.
+approval to backend controller SHA, candidate, context and action. Use a
+dedicated GitHub queue for protected frontend jobs and share the durable S3 lock
+with the backend only during execution.
 Verify actual production required-reviewer protection before enabling it.
 See [cross-run/repository downloads](https://github.com/actions/download-artifact).
 
@@ -242,14 +244,14 @@ conditioned by StringLike on the actual s3:prefix request context:
 | Role | Permitted requested prefixes/keys |
 | --- | --- |
 | static_reader | release/frontend/pointer.json; release/frontend/versions/* |
-| preparation | backend.json and pointer.json under release/frontend/; release/frontend/candidates/*; release/frontend/versions/* |
-| promotion | The preparation set plus release/active.json |
+| preparation | backend.json and pointer.json under release/frontend/; release/frontend/candidates/*; release/frontend/versions/*; release/active.json |
+| promotion | The same read prefixes as preparation |
 | backend_receipt_publisher | release/frontend/backend.json only |
 
 Concrete ListObjectsV2 requests use Prefix equal to the full required key, e.g.
 reader Prefix=release/frontend/versions/<version>/app.js; preparation
-Prefix=release/frontend/candidates/<candidate>.json; promotion
-Prefix=release/active.json. Use MaxKeys=1 for the diagnostic, never unscoped listing.
+Prefix=release/frontend/candidates/<candidate>.json; both preparation and promotion
+may request Prefix=release/active.json. Use MaxKeys=1 for the diagnostic, never unscoped listing.
 The policy limits requested prefixes, not returned exact-key equality: results may
 include longer names sharing an exact-key prefix; any future existence probe must
 compare the returned Key exactly. It must not infer exact-key presence from KeyCount.
@@ -423,12 +425,8 @@ A5 The backend.json publication hook is implemented and locally verified.
 - Its default is disabled. Production activation and effective permissions remain pending.
 - See the [backend dependency receipt and recovery](#backend-dependency-receipt).
 
-A6 Approval and trust wiring.
-- The approval must also bind the backend controller SHA and the action.
-- The matrix has no trust policies:
-  - preparation: assumable only from the backend main scheduled workflow;
-  - promotion/rollback: only from the protected "production" environment (OIDC sub claim);
-  - verify required reviewers.
+A6 Approval and trust wiring is implemented for local review. See
+[the A6 handoff](#a6-approval-and-trust-handoff) for activation gates.
 
 A7 The first cutover has no defined rollback target.
 - The current legacy site (/app.js, /browser-session.js, /read-recovery.js, ?asset=brand-icon) cannot be represented as a pointer version by StaticReader, which serves only / plus two versioned files.
@@ -692,3 +690,111 @@ Commands, log, exit code, source hashes and diff are in
 A5–A9 remain the next stage. This evidence uses local synthetic storage and
 transport. Live AWS, IAM, protected approval, scheduling and production delivery
 are outside this verification.
+
+
+## A6 approval and trust handoff
+
+Phase 10.3, branch `codex/frontend-delivery-approval-trust`, main baseline
+`08a8de7e86acd6bc7a22203ac65ba6a993144a43` (PR #129).
+
+`.github/workflows/frontend-delivery.yml` defines a scheduled discovery job.
+`FRONTEND_PREPARATION_ENABLED` and `FRONTEND_MUTATION_ENABLED` must each be the
+string `true` for their jobs to run. With unset flags both jobs skip, even when
+GitHub generates a scheduled event. The checked-in admission policy has an
+empty pair list, and the trusted production compatibility callback fails closed
+until A9 supplies connected evidence. The two flags do not replace these fences.
+
+The scheduled job uses the PR #127 snapshot and original ZIP transport. It
+lists up to 20 successful runs and 20 artifacts per run and downloads at most
+one archive. The selected candidate must pass the full pinned snapshot checks.
+The journal emits the prepared promotion approval once. Polling, staging and
+waiting for approval take place outside the shared release lock. For a failed
+or cancelled preparation, or a prepared operation whose handoff was lost, set a
+one-attempt `FRONTEND_EXPLICIT_RETRY` object for the scheduled preparation job.
+Its fields are `candidate`, `attempt`, `run_id`, `artifact_id`, `revision` and
+`archive_sha256`. The latter four pin the original GitHub artifact; the first
+two pin the existing journal attempt to replace. After the new attempt exists,
+the same request produces no new approval. Clear the variable after processing.
+Switching, switched, complete and rolling-back operations follow durable
+recovery instead of preparation retry.
+
+Review the operation summary before the protected job. It has the exact action,
+full controller SHA, candidate, archive digest, journal attempt, approval digest
+and restoration target when applicable. The digest also binds policy,
+compatibility evidence, backend receipt and ETag, and site pointer and ETag.
+Both jobs check out the workflow SHA, and execution revalidates the operation
+rather than trusting a summary or runner input. A preparation from an older
+controller can recover under its original pinned execution or be explicitly
+reprepared if it has no mutation intent. Legacy approvals need a new preparation
+and are rejected for production mutation on this path.
+
+For rollback, an authorized read-only operator on the exact trusted main
+checkout can use `python3 -m infra.release.frontend_delivery.workflow_entry
+describe-rollback --candidate <64-hex-id>` to obtain the operation JSON. Use
+credentials permitted to read only the required journal, pointer and backend
+receipt and supply the private release bucket configuration. Submit that exact
+JSON as the manual workflow input. The read-only summary job uses no OIDC role.
+The protected job checks the supplied approval against current state before
+taking the mutation lock. For an interrupted protected job, rerun with the
+original workflow SHA and operation. The original intent and lock owner remain
+authoritative; A1–A4 conditional writes and readback decide completion. The
+protected job uses the dedicated `job-agent-frontend-mutation` GitHub queue.
+Backend jobs keep `job-agent-production`, so a pending frontend approval does
+not occupy the backend queue. Actual mutations still use the same durable S3
+lock at `release/active.json`. The protected job acquires it during mutation or
+checks the existing owner during recovery. Post-switch checking uses bounded HTTPS reads from the configured
+backend-owned site origin, with no redirects, and compares version headers and
+asset hashes. A7/A8 still need to demonstrate this with the deployed reader.
+
+### Planned trust and live checks
+
+`oidc-trust.json` is a review-only IAM template. No workflow installs it.
+Use the preparation permissions and promotion permissions in
+`aws-permissions.json` with distinct role ARNs. Preparation may get
+`release/active.json` and use that exact string as a scoped ListBucket prefix
+when retrying `switch_rejected` or `restored`. It cannot create, replace or
+delete the lock. Set up a limited frontend
+artifact-read credential separately for the preparation job only. Privileged
+jobs run checkout-pinned backend code and treat archives and operation JSON as
+data. They neither check out frontend source nor execute archived scripts.
+
+- GitHub job filters require the backend repository name and numeric ID, exact
+  workflow ref, ref `refs/heads/main`, and the appropriate event. The Python
+  entry point also checks that HEAD matches both the workflow and event SHA.
+- AWS trust uses exact audience `sts.amazonaws.com` and subject equality. The
+  proposed repository subject template includes numeric repository ID,
+  context, ref, workflow ref and event. Preparation trusts only the main ref
+  context and schedule event. Mutation trusts only the `production` context,
+  the same main ref/workflow and schedule or manual dispatch. The explicit ref
+  remains required for mutation because environment context alone does not pin
+  the branch.
+- Before activation, capture actual OIDC claim/subject shapes for both jobs with
+  credentials kept out of logs. Verify role denial from the wrong repository,
+  ref, workflow, event and environment. Verify actual scoped permissions
+  independently, including isolation from existing backend role grants.
+  The subject customization is repository-wide. Review its impact on every
+  other OIDC consumer and coordinate their trust migration before installation.
+- In GitHub verify that `production` requires the designated reviewers, forbids
+  self-review, admits only the protected main branch, and prevents administrators
+  from bypassing the protection rules. Review who can edit workflow files,
+  branch rules, environment settings, variables and role configuration. Verify
+  with native GitHub evidence that a protected job cannot acquire write
+  credentials before approval and that reruns preserve the operation identity.
+  Local assertions cover definitions, not their installation or live enforcement.
+
+### Local evidence and release boundary
+
+Focused offline unittest discovery passed 62 frontend-delivery and 148 backend
+release tests (both exit 0). The first frontend pass found an assertion bug in
+the new role split test: the existing IAM Resource may be a string or a list.
+The corrected test handles both, and retains the original failed log.
+Commands, raw logs, exit codes, exact source hashes and patch are retained in
+`/private/tmp/frontend-delivery-a6/`. These cases exercise a new approval,
+deduplication and explicit retry, eligibility and A9 denial, exact promotion
+and rollback, mismatch rejection, A5 invalidation and original-intent recovery.
+
+Ready for one independent review. There were zero Docker builds, image pushes,
+Terraform plans/applies or controlled AWS runs. Production flags, credentials,
+OIDC subject/IAM installation and A5 receipt activation need a distinct bootstrap
+decision. A7 owns first cutover and embedded fallback. A9 owns connected
+compatibility and admission. Run the A8 live rehearsal after A9.

@@ -35,6 +35,7 @@
         "Resource": [
           "arn:aws:s3:::${BUCKET}/release/frontend/backend.json",
           "arn:aws:s3:::${BUCKET}/release/frontend/pointer.json",
+          "arn:aws:s3:::${BUCKET}/release/active.json",
           "arn:aws:s3:::${BUCKET}/release/frontend/candidates/*",
           "arn:aws:s3:::${BUCKET}/release/frontend/versions/*"
         ]
@@ -56,6 +57,7 @@
             "s3:prefix": [
               "release/frontend/backend.json",
               "release/frontend/pointer.json",
+              "release/active.json",
               "release/frontend/candidates/*",
               "release/frontend/versions/*"
             ]

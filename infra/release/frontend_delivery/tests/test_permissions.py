@@ -65,7 +65,8 @@ class PermissionTest(unittest.TestCase):
         requests = {
             'static_reader': ['release/frontend/pointer.json', 'release/frontend/versions/' + 'a' * 64 + '/app.js'],
             'preparation': ['release/frontend/backend.json', 'release/frontend/pointer.json',
-                            'release/frontend/candidates/' + 'b' * 64 + '.json', 'release/frontend/versions/a/app.js'],
+                            'release/frontend/candidates/' + 'b' * 64 + '.json', 'release/frontend/versions/a/app.js',
+                            'release/active.json'],
             'promotion': ['release/frontend/backend.json', 'release/frontend/pointer.json',
                           'release/frontend/candidates/a.json', 'release/frontend/versions/a/app.js', 'release/active.json'],
             'backend_receipt_publisher': ['release/frontend/backend.json'],
@@ -85,8 +86,20 @@ class PermissionTest(unittest.TestCase):
                                       {'s3:prefix': 'release/frontend/backend.json'}), 'implicitDeny')
         self.assertEqual(decision('static_reader', 's3:ListBucket', BUCKET,
                                   {'s3:prefix': 'release/frontend/candidates/a.json'}), 'implicitDeny')
-        self.assertEqual(decision('preparation', 's3:ListBucket', BUCKET,
-                                  {'s3:prefix': 'release/active.json'}), 'implicitDeny')
+
+    def test_preparation_can_only_read_the_exact_shared_lock_key(self):
+        lock = 'release/active.json'
+        self.assertEqual(decision('preparation', 's3:GetObject', BUCKET + '/' + lock), 'allowed')
+        self.assertEqual(decision('preparation', 's3:ListBucket', BUCKET, {'s3:prefix': lock}), 'allowed')
+        for other in ('release/', 'release/active', lock + '.backup', lock + '/child'):
+            with self.subTest(other=other):
+                self.assertEqual(decision('preparation', 's3:GetObject', BUCKET + '/' + other), 'implicitDeny')
+                self.assertEqual(decision('preparation', 's3:ListBucket', BUCKET, {'s3:prefix': other}), 'implicitDeny')
+        for condition in ({}, {'s3:if-none-match': '*'}, {'s3:if-match': 'lock-etag'}):
+            self.assertEqual(decision('preparation', 's3:PutObject', BUCKET + '/' + lock, condition),
+                             'implicitDeny')
+        for action in ('s3:DeleteObject', 's3:DeleteObjectVersion'):
+            self.assertEqual(decision('preparation', action, BUCKET + '/' + lock), 'implicitDeny')
 
     def test_get_has_no_prefix_context_so_no_claim_of_missing_get_404(self):
         # A normal GetObject carries Bucket/Key, not ListObjectsV2's Prefix parameter.

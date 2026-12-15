@@ -96,7 +96,7 @@ class DeliveryTest(unittest.TestCase):
         candidate = validate_archive(self.data, self.proof)[0]
         policy = {'environment': 'production', 'production_pairs': [{'candidate': candidate['id'], 'backend': 'b' * 40}]}
         with self.assertRaisesRegex(DeliveryError, 'PRODUCTION_COMPATIBILITY_MISSING'):
-            Delivery(self.store, policy, compatible).discover(self.data, self.proof)
+            Delivery(self.store, policy, compatible, controller_sha='a'*40).discover(self.data, self.proof)
 
     def test_compatibility_failure_never_changes_pointer(self):
         delivery = Delivery(self.store, {'environment': 'rehearsal'}, lambda candidate, backend: {'passed': False})
@@ -134,11 +134,14 @@ class DeliveryTest(unittest.TestCase):
     def test_existing_backend_lock_and_obsolete_release_cannot_be_overwritten(self):
         state = self.prepare()
         self.store.acquire('d' * 40)
+        pointer = self.store.get('pointer.json')
+        lock = self.store.get('active.json')
         with self.assertRaisesRegex(DeliveryError, 'OBJECT_CAS_CONFLICT'):
             self.delivery.promote(state['candidate']['id'], state['approval'], self.verify)
         with self.assertRaisesRegex(DeliveryError, 'LOCK_OWNER_MISMATCH'):
             self.store.release('e' * 40)
-        self.assertEqual(self.store.json('active.json')[0]['release'], 'd' * 40)
+        self.assertEqual(self.store.get('pointer.json'), pointer)
+        self.assertEqual(self.store.get('active.json'), lock)
 
     def test_confirmed_pre_switch_journal_rejection_releases_only_our_lock(self):
         state = self.prepare()
