@@ -21,9 +21,9 @@ class Objects:
         require(observed == value, 'IMMUTABLE_CONTENT_MISMATCH')
 
     def acquire(self, owner):
-        # Same shape and key as the existing backend release lock; never steal it.
+        # Only a confirmed create yields a fresh acquisition ETag.
         try:
-            self.put('active.json', encoded({'release': owner}), create=True)
+            return self.put('active.json', encoded({'release': owner}), create=True)
         except (WriteRejected, WriteUnknown):
             value, _ = self.json('active.json')
             if value != {'release': owner}:
@@ -36,12 +36,12 @@ class Objects:
     def release(self, owner):
         self._release(owner, strict=True)
 
-    def release_if_owned(self, owner):
-        self._release(owner, strict=False)
+    def release_if_owned(self, owner, expected_tag=None):
+        self._release(owner, strict=False, expected_tag=expected_tag)
 
-    def _release(self, owner, strict):
+    def _release(self, owner, strict, expected_tag=None):
         value, tag = self.json('active.json')
-        if value is None:
+        if value is None or (expected_tag is not None and tag != expected_tag):
             return
         if value != {'release': owner}:
             require(not strict, 'LOCK_OWNER_MISMATCH')

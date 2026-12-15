@@ -1981,22 +1981,59 @@ def write_page_request(event, client):
     return write_feedback(event, client)
 
 
+def static_response(path, query):
+    legacy = {"/": ("index.html", "text/html; charset=utf-8"),
+              "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+              "/style.css": ("style.css", "text/css; charset=utf-8"),
+              "/read-recovery.js": ("read-recovery.js", "text/javascript; charset=utf-8"),
+              "/browser-session.js": ("browser-session.js", "text/javascript; charset=utf-8")}
+    if path == "/" and query == {"asset": "brand-icon"}:
+        asset = response(200, Path(__file__).with_name("brand-icon.png.base64").read_text().strip(), "image/png")
+        asset["isBase64Encoded"] = True
+        return asset
+
+    mode = os.environ.get("FRONTEND_SERVING_MODE", "embedded")
+    versioned = path in ("/app.js", "/style.css") and "v" in query
+    if mode == "embedded" and versioned:
+        return response(404, {"code": "STATIC_VERSION_UNAVAILABLE"})
+    if (path == "/" or versioned) and mode != "embedded":
+        if mode != "remote":
+            return response(503, {"code": "STATIC_UNAVAILABLE"})
+        return remote_static_response(path, query)
+    filename, mime = legacy[path]
+    return response(200, Path(__file__).with_name(filename).read_text(encoding="utf-8"), mime)
+
+
+def remote_static_response(path, query):
+    from frontend_static import StaticError, StaticReader, StaticS3, valid_version
+    from botocore.config import Config
+
+    if path != "/" and (set(query) != {"v"} or not valid_version(query["v"])):
+        return response(404, {"code": "STATIC_VERSION_INVALID"})
+    envelope = response(200, "")
+    try:
+        client = boto3.client("s3", config=Config(connect_timeout=2, read_timeout=4,
+                                                 retries={"total_max_attempts": 1}))
+        reader = StaticReader(StaticS3(client, os.environ["FRONTEND_RELEASE_BUCKET"]),
+                              envelope["headers"]["Content-Security-Policy"])
+        data, headers = reader.read(path, query.get("v"))
+        envelope["body"] = data.decode("utf-8")
+        envelope["headers"].update(headers)
+        return envelope
+    except StaticError as error:
+        if path != "/" and str(error) == "STATIC_VERSION_UNAVAILABLE":
+            return response(404, {"code": "STATIC_VERSION_UNAVAILABLE"})
+    except Exception:
+        logging.getLogger(__name__).warning("Remote frontend read unavailable")
+    return response(503, {"code": "STATIC_UNAVAILABLE"})
+
+
 def handler(event, _context):
     path = event.get("rawPath", "/")
-    if path == "/":
-        if event.get("queryStringParameters") == {"asset": "brand-icon"}:
-            asset = response(200, Path(__file__).with_name("brand-icon.png.base64").read_text().strip(), "image/png")
-            asset["isBase64Encoded"] = True
-            return asset
-        return response(200, Path(__file__).with_name("index.html").read_text(), "text/html; charset=utf-8")
-    if path == "/read-recovery.js":
-        return response(200, Path(__file__).with_name("read-recovery.js").read_text(), "text/javascript; charset=utf-8")
-    if path == "/browser-session.js":
-        return response(200, Path(__file__).with_name("browser-session.js").read_text(), "text/javascript; charset=utf-8")
-    if path == "/app.js":
-        return response(200, Path(__file__).with_name("app.js").read_text(), "text/javascript; charset=utf-8")
-    if path == "/style.css":
-        return response(200, Path(__file__).with_name("style.css").read_text(), "text/css; charset=utf-8")
+    if path in ("/", "/app.js", "/style.css", "/browser-session.js", "/read-recovery.js"):
+        if event.get("requestContext", {}).get("http", {}).get("method", "GET") != "GET":
+            return response(404, {"error": "Not found"})
+        return static_response(path, event.get("queryStringParameters") or {})
     if path == "/config":
         return response(200, {"feedbackEnabled": os.environ.get("PAGE_FEEDBACK_ENABLED") == "true"})
     if path == "/market-analysis":
