@@ -128,8 +128,28 @@ def validate_archive(data, run):
 
 
 class Delivery:
-    def __init__(self, store, policy, compatibility):
+    def __init__(self, store, policy, compatibility, controller_sha=None):
+        require(controller_sha is None or re.fullmatch('[a-f0-9]{40}', controller_sha), 'CONTROLLER_SHA_INVALID')
         self.store, self.policy, self.compatibility = store, policy, compatibility
+        self.controller_sha = controller_sha
+
+    def _binding(self, action):
+        require(self.controller_sha or self.policy['environment'] == 'rehearsal', 'CONTROLLER_BINDING_REQUIRED')
+        return {'controller_sha': self.controller_sha, 'action': action} if self.controller_sha else {}
+
+    def _promotion_plan(self, state):
+        return {key: state[key] for key in ('candidate', 'policy', 'environment', 'context',
+                                             'attempt', 'compatibility', 'served_hashes', 'artifact', 'binding')}
+
+    def _check_promotion(self, state, approval, match_controller=True):
+        if not self._binding('promote'):
+            return
+        binding = state.get('binding') or {}
+        controller = binding.get('controller_sha', '')
+        require(binding.get('action') == 'promote' and re.fullmatch('[a-f0-9]{40}', controller)
+                and (not match_controller or controller == self.controller_sha), 'PROMOTION_BINDING_MISMATCH')
+        require(state.get('artifact') and approval == state.get('approval')
+                and approval == digest(encoded(self._promotion_plan(state))), 'PROMOTION_BINDING_MISMATCH')
 
     def context(self):
         backend, backend_tag = self.store.json('backend.json')
@@ -150,13 +170,15 @@ class Delivery:
                 and state['policy'] == digest(encoded(self.policy)), 'POLICY_CHANGED')
         self.allowed(state['candidate'], state['context'])
 
-    def discover(self, data, run, retry=False):
+    def discover(self, data, run, retry=False, expected_attempt=None):
         candidate, content, script, css = validate_archive(data, run)
         key = 'candidates/' + candidate['id'] + '.json'
         previous, tag = self.store.json(key)
         if previous is not None:
             require(previous['environment'] == self.policy['environment'], 'ENVIRONMENT_MISMATCH')
         if previous is not None and not retry:
+            return previous, False
+        if expected_attempt is not None and (not previous or previous['attempt'] != expected_attempt):
             return previous, False
         require(not previous or previous['phase'] not in ('switching', 'switched', 'complete', 'rolling_back'), 'RECONCILE_BEFORE_RETRY')
         if previous and previous['phase'] in ('switch_rejected', 'restored'):
@@ -165,6 +187,7 @@ class Delivery:
             require(not owner or lock != {'release': owner}, 'RECONCILE_BEFORE_RETRY')
         context = self.context()
         self.allowed(candidate, context)
+        binding = self._binding('promote')
         state = {'candidate': candidate, 'environment': self.policy['environment'], 'policy': digest(encoded(self.policy)),
                  'context': context, 'attempt': 1 + (previous['attempt'] if previous else 0),
                  'phase': 'preparing', 'previous_attempt': previous}
@@ -183,7 +206,10 @@ class Delivery:
                 self.store.immutable('versions/' + version + '/' + name, value)
             state.update(phase='prepared', compatibility=receipt,
                          served_hashes={name: digest(value) for name, value in served.items()})
-            state['approval'] = digest(encoded(state))
+            if binding:
+                state.update(binding=binding, artifact={key: run[key] for key in
+                             ('archive_sha256', 'artifact_id', 'run_id', 'run_attempt')})
+            state['approval'] = digest(encoded(self._promotion_plan(state) if binding else state))
             self.store.put(key, encoded(state), tag=tag)
             return state, True
         except Exception:
@@ -196,6 +222,7 @@ class Delivery:
         state, tag = self.store.json(key)
         require(state and state['phase'] == 'prepared' and state['approval'] == approval, 'APPROVAL_MISMATCH')
         self.admit_state(state)
+        self._check_promotion(state, approval)
         require(self.context() == state['context'], 'PREPARATION_STALE_RECHECK_AND_APPROVE')
         owner = digest(('frontend:' + approval).encode())[:40]
         self.store.acquire(owner)
@@ -254,12 +281,13 @@ class Delivery:
         require(all(context[field] == state['context'][field] for field in ('backend', 'backend_tag')),
                 'BACKEND_CHANGED')
 
-    def reconcile(self, candidate_id, verify):
+    def reconcile(self, candidate_id, verify, approval=None):
         key = 'candidates/' + candidate_id + '.json'
         state, tag = self.store.json(key)
         require(state and state['phase'] in ('switching', 'switched', 'complete', 'switch_rejected'),
                 'NOT_RECONCILABLE')
         self.admit_state(state)
+        self._check_promotion(state, approval)
         if state['phase'] in ('complete', 'switch_rejected'):
             self.store.release_if_owned(state['lock'])
             return state
@@ -277,12 +305,11 @@ class Delivery:
         require(context['pointer'] == {'version': candidate_id, 'hashes': state['served_hashes']}
                 and context['pointer_tag'] == state.get('promoted_pointer_tag', context['pointer_tag']),
                 'ROLLBACK_STALE')
-        if state['phase'] != 'complete':
-            self.store.require_owner(state['lock'])
+        self._check_promotion(state, state['approval'], match_controller=False)
         target = state['context']['pointer']
         require(target['version'] != candidate_id, 'ROLLBACK_TARGET_INVALID')
         return {'action': 'rollback', 'candidate': candidate_id, 'promotion': state['approval'],
-                'context': context, 'target': target}
+                'context': context, 'target': target, **self._binding('rollback')}
 
     def rollback_request(self, candidate_id):
         state, _ = self.store.json('candidates/' + candidate_id + '.json')
@@ -299,6 +326,8 @@ class Delivery:
         require(digest(encoded(plan)) == approval, 'ROLLBACK_APPROVAL_MISMATCH')
         retained = state['phase'] != 'complete'
         owner = state['lock'] if retained else digest(('rollback:' + approval).encode())[:40]
+        if retained:
+            self.store.require_owner(owner)
         self.store.acquire(owner)
         try:
             context = self.context()
@@ -316,12 +345,18 @@ class Delivery:
             raise
         return self._finish_rollback(key, state, tag, context, verify)
 
-    def reconcile_rollback(self, candidate_id, verify):
+    def reconcile_rollback(self, candidate_id, verify, approval=None):
         key = 'candidates/' + candidate_id + '.json'
         state, tag = self.store.json(key)
         require(state and state['phase'] in ('rolling_back', 'restored'), 'ROLLBACK_NOT_RECONCILABLE')
         self.admit_state(state)
         require(state.get('rollback'), 'ROLLBACK_NOT_RECONCILABLE')
+        binding = self._binding('rollback')
+        if binding:
+            intent = state['rollback']
+            plan = intent['plan']
+            require(all(plan.get(key) == value for key, value in binding.items())
+                    and approval == intent['approval'] == digest(encoded(plan)), 'ROLLBACK_BINDING_MISMATCH')
         if state['phase'] == 'restored':
             self.store.release_if_owned(state['rollback']['lock'])
             return state

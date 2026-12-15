@@ -1,0 +1,169 @@
+{
+  "name": "Frontend delivery",
+  "on": {
+    "schedule": [
+      {
+        "cron": "17 */2 * * *"
+      }
+    ],
+    "workflow_dispatch": {
+      "inputs": {
+        "operation": {
+          "description": "Exact rollback request JSON from the trusted read-only planner",
+          "required": true,
+          "type": "string"
+        }
+      }
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "env": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "RELEASE_BUCKET": "${{ vars.RELEASE_BUCKET }}"
+  },
+  "jobs": {
+    "prepare": {
+      "if": "github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.workflow_ref == 'AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main' && github.event_name == 'schedule' && vars.FRONTEND_PREPARATION_ENABLED == 'true'",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 15,
+      "concurrency": {
+        "group": "job-agent-frontend-preparation",
+        "cancel-in-progress": false
+      },
+      "permissions": {
+        "contents": "read",
+        "id-token": "write"
+      },
+      "outputs": {
+        "operation": "${{ steps.prepare.outputs.operation }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false
+          }
+        },
+        {
+          "env": {
+            "PREPARE_ROLE": "${{ vars.FRONTEND_PREPARE_ROLE_ARN }}",
+            "MUTATION_ROLE": "${{ vars.FRONTEND_MUTATION_ROLE_ARN }}"
+          },
+          "run": "test -n \"$PREPARE_ROLE\" && test -n \"$MUTATION_ROLE\" && test \"$PREPARE_ROLE\" != \"$MUTATION_ROLE\""
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "run": "python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock"
+        },
+        {
+          "uses": "aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a",
+          "with": {
+            "role-to-assume": "${{ vars.FRONTEND_PREPARE_ROLE_ARN }}",
+            "aws-region": "us-east-1",
+            "allowed-account-ids": "212857059160"
+          }
+        },
+        {
+          "id": "prepare",
+          "run": "python3 -m infra.release.frontend_delivery.workflow_entry prepare",
+          "env": {
+            "GH_TOKEN": "${{ secrets.FRONTEND_ARTIFACT_READ_TOKEN }}",
+            "FRONTEND_EXPLICIT_RETRY": "${{ vars.FRONTEND_EXPLICIT_RETRY }}"
+          }
+        }
+      ]
+    },
+    "describe_rollback": {
+      "if": "github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.workflow_ref == 'AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.FRONTEND_MUTATION_ENABLED == 'true'",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 5,
+      "outputs": {
+        "operation": "${{ steps.describe.outputs.operation }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false
+          }
+        },
+        {
+          "id": "describe",
+          "run": "python3 -m infra.release.frontend_delivery.workflow_entry summarize-rollback",
+          "env": {
+            "OPERATION": "${{ inputs.operation }}"
+          }
+        }
+      ]
+    },
+    "mutate": {
+      "needs": [
+        "prepare",
+        "describe_rollback"
+      ],
+      "if": "!cancelled() && github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.workflow_ref == 'AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main' && vars.FRONTEND_MUTATION_ENABLED == 'true' && ((github.event_name == 'schedule' && needs.prepare.result == 'success' && needs.prepare.outputs.operation != '') || (github.event_name == 'workflow_dispatch' && needs.describe_rollback.result == 'success' && needs.describe_rollback.outputs.operation != ''))",
+      "name": "Approve ${{ fromJSON(needs.prepare.outputs.operation || needs.describe_rollback.outputs.operation || '{}').action }} / candidate ${{ fromJSON(needs.prepare.outputs.operation || needs.describe_rollback.outputs.operation || '{}').candidate }} / controller ${{ fromJSON(needs.prepare.outputs.operation || needs.describe_rollback.outputs.operation || '{}').controller_sha }} / ${{ fromJSON(needs.prepare.outputs.operation || needs.describe_rollback.outputs.operation || '{}').approval }}",
+      "environment": "production",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 15,
+      "concurrency": {
+        "group": "job-agent-frontend-mutation",
+        "cancel-in-progress": false,
+        "queue": "max"
+      },
+      "permissions": {
+        "contents": "read",
+        "id-token": "write"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false
+          }
+        },
+        {
+          "env": {
+            "PREPARE_ROLE": "${{ vars.FRONTEND_PREPARE_ROLE_ARN }}",
+            "MUTATION_ROLE": "${{ vars.FRONTEND_MUTATION_ROLE_ARN }}"
+          },
+          "run": "test -n \"$PREPARE_ROLE\" && test -n \"$MUTATION_ROLE\" && test \"$PREPARE_ROLE\" != \"$MUTATION_ROLE\""
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "run": "python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock"
+        },
+        {
+          "uses": "aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a",
+          "with": {
+            "role-to-assume": "${{ vars.FRONTEND_MUTATION_ROLE_ARN }}",
+            "aws-region": "us-east-1",
+            "allowed-account-ids": "212857059160"
+          }
+        },
+        {
+          "run": "python3 -m infra.release.frontend_delivery.workflow_entry execute",
+          "env": {
+            "OPERATION": "${{ needs.prepare.outputs.operation || needs.describe_rollback.outputs.operation }}",
+            "FRONTEND_SITE_ORIGIN": "${{ vars.FRONTEND_SITE_ORIGIN }}"
+          }
+        }
+      ]
+    }
+  }
+}
