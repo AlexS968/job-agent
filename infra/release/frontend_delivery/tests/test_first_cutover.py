@@ -105,7 +105,7 @@ class FirstCutoverTest(unittest.TestCase):
         _, old = self.store.get('backend.json')
         self.store.put('backend.json', encoded({'revision': revision, 'apiContract': 'job-agent-page-api-v1'}),
                        tag=old, create=old is None)
-        self.policy = {'environment': 'production', 'production_pairs': [{'candidate': self.version, 'backend': revision}]}
+        self.policy = {'environment': 'production', 'production_pairs': [{'candidate': self.version, 'backend': revision, 'archive_sha256': '9' * 64, 'probe_sha': '2' * 40}]}
 
     def packaged(self, name, later=False):
         root = ROOT
@@ -188,7 +188,7 @@ class FirstCutoverTest(unittest.TestCase):
         return response['headers']['Content-Security-Policy']
 
     @staticmethod
-    def compatible(version, backend):
+    def compatible(version, archive, backend, etag, hashes):
         return {'scope': 'connected-api', 'passed': True, 'candidate': version, 'backend': backend}
 
     def plan(self, action):
@@ -324,14 +324,19 @@ class FirstCutoverTest(unittest.TestCase):
     def test_mode_workflow_is_protected_and_disabled_by_default(self):
         flow = json.loads((ROOT/'.github/workflows/frontend-serving-mode.yml').read_text())
         self.assertNotIn('id-token', flow['permissions'])
-        self.assertNotIn('permissions', flow['jobs']['describe'])
+        self.assertEqual({'contents': 'read', 'id-token': 'write'}, flow['jobs']['describe']['permissions'])
         apply = flow['jobs']['change_mode']
         self.assertEqual('production', apply['environment'])
         self.assertEqual('describe', apply['needs'])
         self.assertIn("vars.FRONTEND_MODE_CONTROL_ENABLED == 'true'", apply['if'])
         self.assertIn("github.ref == 'refs/heads/main'", apply['if'])
         self.assertEqual("${{ steps.describe.outputs.mode }}", flow['jobs']['describe']['outputs']['mode'])
-        self.assertIn('mode_control summarize', flow['jobs']['describe']['steps'][-1]['run'])
+        steps = flow['jobs']['describe']['steps']
+        self.assertIn('mode_control summarize', steps[1]['run'])
+        for step in steps[2:]:
+            self.assertEqual("steps.describe.outputs.mode == 'remote'", step['if'])
+        self.assertEqual('${{ vars.FRONTEND_MODE_PREFLIGHT_ROLE_ARN }}', steps[-2]['with']['role-to-assume'])
+        self.assertIn('mode_control preflight', steps[-1]['run'])
         queue = apply['concurrency']
         self.assertIs(queue['cancel-in-progress'], False)
         self.assertEqual('job-agent-frontend-mode-${{ needs.describe.outputs.mode }}', queue['group'])

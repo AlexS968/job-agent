@@ -28,13 +28,13 @@ class ProductionApprovalTest(unittest.TestCase):
         self.proof = evidence(self.run, self.jobs, self.checks, self.artifact, 77)
         self.candidate = validate_archive(self.raw, self.proof)[0]['id']
         self.policy = {'environment': 'production', 'production_pairs': [
-            {'candidate': self.candidate, 'backend': 'b' * 40}]}
+            {'candidate': self.candidate, 'backend': 'b' * 40, 'archive_sha256': self.proof['archive_sha256'], 'probe_sha': '2' * 40}]}
         self.delivery = self.controller()
         self.verify = Mock()
 
     def controller(self, sha=CONTROLLER, policy=None, callback=None):
-        def fixture_compatibility(candidate, backend):
-            return {'candidate': candidate['id'], 'backend': backend, 'passed': True, 'scope': 'connected-api'}
+        def fixture_compatibility(candidate, archive, backend, etag, hashes):
+            return {'candidate': candidate, 'backend': backend, 'passed': True, 'scope': 'connected-api'}
         return Delivery(self.store, policy or self.policy, callback or fixture_compatibility, sha)
 
     def prepare(self):
@@ -57,7 +57,7 @@ class ProductionApprovalTest(unittest.TestCase):
     def test_ineligible_and_missing_connected_evidence_never_emit_an_approval(self):
         for controller, reason in [
             (self.controller(policy={'environment': 'production', 'production_pairs': []}), 'PRODUCTION_PAIR_NOT_APPROVED'),
-            (self.controller(callback=lambda c, b: {'passed': True, 'candidate': c['id'], 'backend': b,
+            (self.controller(callback=lambda c, a, b, t, h: {'passed': True, 'candidate': c, 'backend': b,
                                                    'scope': 'local-static-only'}), 'PRODUCTION_COMPATIBILITY_MISSING'),
         ]:
             with self.assertRaisesRegex(DeliveryError, reason):

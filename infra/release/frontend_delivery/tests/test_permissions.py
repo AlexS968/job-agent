@@ -8,7 +8,7 @@ from ..store import S3Store
 
 BUCKET = 'arn:aws:s3:::policy-test-bucket'
 ROOT = BUCKET + '/release/frontend/'
-ROLES = ('static_reader', 'preparation', 'promotion', 'backend_receipt_publisher')
+ROLES = ('static_reader', 'preparation', 'promotion', 'backend_receipt_publisher', 'mode_preflight')
 ARNS = {role: 'arn:aws:iam::123456789012:role/test-' + role for role in ROLES}
 
 
@@ -100,6 +100,20 @@ class PermissionTest(unittest.TestCase):
                              'implicitDeny')
         for action in ('s3:DeleteObject', 's3:DeleteObjectVersion'):
             self.assertEqual(decision('preparation', action, BUCKET + '/' + lock), 'implicitDeny')
+
+    def test_compatibility_consumers_can_read_but_preflight_cannot_mutate_release_state(self):
+        prefix = 'release/frontend/compatibility/'
+        key = BUCKET + '/' + prefix + 'a' * 64 + '.json'
+        for role in ('preparation', 'promotion', 'mode_preflight'):
+            self.assertEqual(decision(role, 's3:GetObject', key), 'allowed')
+            self.assertEqual(decision(role, 's3:ListBucket', BUCKET, {'s3:prefix': prefix + 'a.json'}), 'allowed')
+            self.assertEqual(decision(role, 's3:PutObject', key), 'implicitDeny')
+            self.assertEqual(decision(role, 's3:DeleteObject', key), 'implicitDeny')
+        self.assertEqual(decision('static_reader', 's3:GetObject', key), 'implicitDeny')
+        for key in ('release/active.json', 'release/frontend/pointer.json', 'release/frontend/backend.json',
+                    'release/frontend/versions/a/app.js', prefix + 'a.json'):
+            for action in ('s3:PutObject', 's3:DeleteObject', 's3:DeleteObjectVersion'):
+                self.assertNotEqual(decision('mode_preflight', action, BUCKET + '/' + key), 'allowed')
 
     def test_get_has_no_prefix_context_so_no_claim_of_missing_get_404(self):
         # A normal GetObject carries Bucket/Key, not ListObjectsV2's Prefix parameter.

@@ -20,6 +20,15 @@ class DeliveryError(Exception):
     """Constant, safe failure category."""
 
 
+class CompatibilityRejected(DeliveryError):
+    """Confirmed absent, invalid or changed compatibility evidence."""
+
+
+def require_compatibility(condition, category):
+    if not condition:
+        raise CompatibilityRejected(category)
+
+
 class WriteRejected(DeliveryError):
     """The conditional request was rejected and did not write."""
 
@@ -128,6 +137,16 @@ def validate_archive(data, run):
     return candidate, content, script, css
 
 
+def served_assets(candidate, content, script, css):
+    version = candidate['id']
+    html = content['dist/index.html'].replace(('./' + script).encode(), ('/app.js?v=' + version).encode())
+    html = html.replace(('./' + css).encode(), ('/style.css?v=' + version).encode())
+    served = {'index.html': html, 'app.js': content['dist/' + script], 'style.css': content['dist/' + css]}
+    for value in served.values():
+        require(len(value) <= _StaticModule.MAX_ASSET_BYTES, 'STATIC_ASSET_TOO_LARGE')
+    return served
+
+
 class Delivery:
     def __init__(self, store, policy, compatibility, controller_sha=None):
         require(controller_sha is None or re.fullmatch('[a-f0-9]{40}', controller_sha), 'CONTROLLER_SHA_INVALID')
@@ -158,18 +177,35 @@ class Delivery:
         require(backend and pointer, 'BASELINE_MISSING')
         return {'backend': backend, 'backend_tag': backend_tag, 'pointer': pointer, 'pointer_tag': pointer_tag}
 
-    def allowed(self, candidate, context):
+    def allowed(self, candidate, context, archive=None):
         if self.policy['environment'] == 'rehearsal':
             return
-        require(self.policy['environment'] == 'production', 'POLICY_INVALID')
-        # Only backend-controlled exact pair admission can authorize production.
-        pair = {'candidate': candidate['id'], 'backend': context['backend']['revision']}
-        require(pair in self.policy['production_pairs'], 'PRODUCTION_PAIR_NOT_APPROVED')
+        from .compatibility import admit
+
+        admit(self.policy, candidate['id'], context['backend'], archive)
+
+    def verify_evidence(self, candidate, context, archive, hashes):
+        if self.policy['environment'] == 'production':
+            require_compatibility(archive, 'PRODUCTION_COMPATIBILITY_MISSING')
+            receipt = self.compatibility(candidate['id'], archive, context['backend'], context['backend_tag'], hashes)
+            require_compatibility(receipt.get('scope') == 'connected-api' and receipt.get('passed') is True,
+                    'PRODUCTION_COMPATIBILITY_MISSING')
+            return receipt
+        receipt = self.compatibility(candidate, context['backend'])
+        require(receipt.get('passed') is True and receipt.get('candidate') == candidate['id']
+                and receipt.get('backend') == context['backend'], 'COMPATIBILITY_FAILED')
+        return receipt
+
+    def recheck_evidence(self, state, context):
+        if self.policy['environment'] == 'production':
+            receipt = self.verify_evidence(state['candidate'], context,
+                                           (state.get('artifact') or {}).get('archive_sha256'), state['served_hashes'])
+            require_compatibility(receipt == state['compatibility'], 'PRODUCTION_COMPATIBILITY_CHANGED')
 
     def admit_state(self, state):
         require(state['environment'] == self.policy['environment']
                 and state['policy'] == digest(encoded(self.policy)), 'POLICY_CHANGED')
-        self.allowed(state['candidate'], state['context'])
+        self.allowed(state['candidate'], state['context'], (state.get('artifact') or {}).get('archive_sha256'))
 
     def discover(self, data, run, retry=False, expected_attempt=None):
         candidate, content, script, css = validate_archive(data, run)
@@ -185,30 +221,23 @@ class Delivery:
         if previous and previous['phase'] in ('switch_rejected', 'restored'):
             owner = (previous.get('rollback') or {}).get('lock', previous.get('lock'))
             lock, _ = self.store.json('active.json')
-            require(not owner or lock != {'release': owner}, 'RECONCILE_BEFORE_RETRY')
+            require(not owner or (lock or {}).get('release') != owner, 'RECONCILE_BEFORE_RETRY')
         context = self.context()
-        self.allowed(candidate, context)
+        self.allowed(candidate, context, run['archive_sha256'])
         binding = self._binding('promote')
         state = {'candidate': candidate, 'environment': self.policy['environment'], 'policy': digest(encoded(self.policy)),
                  'context': context, 'attempt': 1 + (previous['attempt'] if previous else 0),
                  'phase': 'preparing', 'previous_attempt': previous}
         tag = self.store.put(key, encoded(state), tag=tag, create=previous is None)
         try:
-            receipt = self.compatibility(candidate, context['backend'])
-            require(receipt.get('passed') is True and receipt.get('candidate') == candidate['id']
-                    and receipt.get('backend') == context['backend'], 'COMPATIBILITY_FAILED')
-            if self.policy['environment'] == 'production':
-                require(receipt.get('scope') == 'connected-api', 'PRODUCTION_COMPATIBILITY_MISSING')
+            served = served_assets(candidate, content, script, css)
+            hashes = {name: digest(value) for name, value in served.items()}
+            receipt = self.verify_evidence(candidate, context, run['archive_sha256'], hashes)
             version = candidate['id']
-            html = content['dist/index.html'].replace(('./' + script).encode(), ('/app.js?v=' + version).encode())
-            html = html.replace(('./' + css).encode(), ('/style.css?v=' + version).encode())
-            served = {'index.html': html, 'app.js': content['dist/' + script], 'style.css': content['dist/' + css]}
-            for value in served.values():
-                require(len(value) <= _StaticModule.MAX_ASSET_BYTES, 'STATIC_ASSET_TOO_LARGE')
             for name, value in served.items():
                 self.store.immutable('versions/' + version + '/' + name, value)
             state.update(phase='prepared', compatibility=receipt,
-                         served_hashes={name: digest(value) for name, value in served.items()})
+                         served_hashes=hashes)
             if binding:
                 state.update(binding=binding, artifact={key: run[key] for key in
                              ('archive_sha256', 'artifact_id', 'run_id', 'run_attempt')})
@@ -228,33 +257,57 @@ class Delivery:
         self._check_promotion(state, approval)
         require(self.context() == state['context'], 'PREPARATION_STALE_RECHECK_AND_APPROVE')
         owner = digest(('frontend:' + approval).encode())[:40]
-        self.store.acquire(owner)
+        production = self.policy['environment'] == 'production'
+        if production:
+            self.store.acquire(owner, unique=True)
+        else:
+            self.store.acquire(owner)
+        lock_identity = self.store.require_owner(owner)
         try:
             context = self.context()
             require(context == state['context'], 'PREPARATION_STALE_RECHECK_AND_APPROVE')
+            self.recheck_evidence(state, context)
         except Exception:
-            self._release_before_intent(key, owner)
+            self._release_before_intent(key, owner, lock_identity[1])
             raise
-        state.update(phase='switching', lock=owner)
+        state.update(phase='switching', lock=owner, pointer_write_started=False)
+        if production:
+            require(lock_identity[0].get('acquisition'), 'PROMOTION_LOCK_CONTINUITY_UNKNOWN')
+            state['lock_identity'] = {'object': lock_identity[0], 'etag': lock_identity[1]}
         try:
             tag = self.store.put(key, encoded(state), tag=tag)
         except WriteRejected:
-            self._release_before_intent(key, owner)
+            self._release_before_intent(key, owner, lock_identity[1])
             raise
         return self._finish_promotion(key, state, tag, context, verify)
 
-    def _release_before_intent(self, key, owner):
+    def _release_before_intent(self, key, owner, tag=None):
         observed, _ = self.store.json(key)
         if not observed or owner not in (observed.get('lock'), (observed.get('rollback') or {}).get('lock')):
-            self.store.release_if_owned(owner)
+            self.store.release_if_owned(owner, expected_tag=tag)
 
     def _finish_promotion(self, key, state, tag, context, verify):
         self._check_backend(state, context)
         owner = state['lock']
-        self.store.require_owner(owner)
+        expected_lock = state.get('lock_identity')
+        lock, lock_tag = self.store.require_owner(owner)
+        if expected_lock is not None:
+            require(expected_lock == {'object': lock, 'etag': lock_tag}, 'PROMOTION_LOCK_REPLACED')
+        elif self.policy['environment'] == 'production':
+            raise DeliveryError('PROMOTION_LOCK_CONTINUITY_UNKNOWN')
         pointer = {'version': state['candidate']['id'], 'hashes': state['served_hashes']}
         pointer_tag = context['pointer_tag']
         if state['phase'] == 'switching' and context == state['context']:
+            try:
+                self.recheck_evidence(state, context)
+            except CompatibilityRejected:
+                self._reject_before_pointer_write(key, state, tag)
+                raise
+            if state.get('pointer_write_started') is False:
+                # The CAS arbitrates between a safe rejection and permission to issue the pointer write.
+                state = {**state, 'pointer_write_started': True}
+                tag = self.store.put(key, encoded(state), tag=tag)
+            require(self.store.require_owner(owner) == (lock, lock_tag), 'PROMOTION_LOCK_REPLACED')
             try:
                 pointer_tag = self.store.put('pointer.json', encoded(pointer), tag=pointer_tag)
             except WriteRejected:
@@ -265,20 +318,45 @@ class Delivery:
                     raise
                 state['phase'] = 'switch_rejected'
                 self.store.put(key, encoded(state), tag=tag)
-                self.store.release_if_owned(owner)
+                self.store.release_if_owned(owner, expected_tag=lock_tag)
                 raise
         else:
             require(context['pointer'] == pointer
                     and (state['phase'] == 'switching' or pointer_tag == state['promoted_pointer_tag']),
                     'SWITCH_OUTCOME_REQUIRES_REVIEW')
+            if self.policy['environment'] == 'production' and state['phase'] == 'switching':
+                require(state.get('pointer_write_started') is True, 'SWITCH_OUTCOME_REQUIRES_REVIEW')
         if state['phase'] == 'switching':
             state.update(phase='switched', promoted_pointer_tag=pointer_tag)
             tag = self.store.put(key, encoded(state), tag=tag)
         verify(pointer)
+        require(self.store.json('pointer.json') == (pointer, pointer_tag)
+                and self.store.require_owner(owner) == (lock, lock_tag), 'SWITCH_OUTCOME_REQUIRES_REVIEW')
         state['phase'] = 'complete'
         self.store.put(key, encoded(state), tag=tag)
-        self.store.release_if_owned(owner)
+        self.store.release_if_owned(owner, expected_tag=lock_tag)
         return state
+
+    def _reject_before_pointer_write(self, key, state, tag):
+        if state.get('pointer_write_started') is not False:
+            return
+        owner = state['lock']
+        lock, lock_tag = self.store.json('active.json')
+        if (lock or {}).get('release') != owner or not lock_tag:
+            return
+        if self.policy['environment'] == 'production' and state.get('lock_identity') != {'object': lock, 'etag': lock_tag}:
+            return
+        context = state['context']
+        if self.store.json('pointer.json') != (context['pointer'], context['pointer_tag']):
+            return
+        rejected = {**state, 'phase': 'switch_rejected', 'rejection_reason': 'COMPATIBILITY_UNAVAILABLE'}
+        try:
+            self.store.put(key, encoded(rejected), tag=tag)
+        except (WriteRejected, WriteUnknown):
+            # A concurrent reconciler can have claimed the pointer write, or this rejection committed.
+            if self.store.json(key)[0] != rejected:
+                return
+        self.store.release_if_owned(owner, expected_tag=lock_tag)
 
     def _check_backend(self, state, context):
         require(all(context[field] == state['context'][field] for field in ('backend', 'backend_tag')),
@@ -292,7 +370,9 @@ class Delivery:
         self.admit_state(state)
         self._check_promotion(state, approval)
         if state['phase'] in ('complete', 'switch_rejected'):
-            self.store.release_if_owned(state['lock'])
+            lock = state.get('lock_identity')
+            if lock or self.policy['environment'] != 'production':
+                self.store.release_if_owned(state['lock'], expected_tag=lock['etag'] if lock else None)
             return state
         return self._finish_promotion(key, state, tag, self.context(), verify)
 
@@ -330,8 +410,11 @@ class Delivery:
         retained = state['phase'] != 'complete'
         owner = state['lock'] if retained else digest(('rollback:' + approval).encode())[:40]
         if retained:
-            self.store.require_owner(owner)
-        self.store.acquire(owner)
+            lock, tag_at_read = self.store.require_owner(owner)
+            if state.get('lock_identity'):
+                require(state['lock_identity'] == {'object': lock, 'etag': tag_at_read}, 'PROMOTION_LOCK_REPLACED')
+        else:
+            self.store.acquire(owner)
         try:
             context = self.context()
             require(context == plan['context'], 'ROLLBACK_STALE')
@@ -361,7 +444,9 @@ class Delivery:
             require(all(plan.get(key) == value for key, value in binding.items())
                     and approval == intent['approval'] == digest(encoded(plan)), 'ROLLBACK_BINDING_MISMATCH')
         if state['phase'] == 'restored':
-            self.store.release_if_owned(state['rollback']['lock'])
+            owner = state['rollback']['lock']
+            acquisition = state.get('lock_identity') if owner == state.get('lock') else None
+            self.store.release_if_owned(owner, expected_tag=acquisition['etag'] if acquisition else None)
             return state
         return self._finish_rollback(key, state, tag, self.context(), verify)
 
@@ -370,7 +455,9 @@ class Delivery:
         plan, owner = intent['plan'], intent['lock']
         require(digest(encoded(plan)) == intent['approval'], 'ROLLBACK_INTENT_INVALID')
         self._check_backend(state, context)
-        self.store.require_owner(owner)
+        lock, lock_tag = self.store.require_owner(owner)
+        if owner == state.get('lock') and state.get('lock_identity'):
+            require(state['lock_identity'] == {'object': lock, 'etag': lock_tag}, 'PROMOTION_LOCK_REPLACED')
         target = plan['target']
         if context == plan['context']:
             pointer_tag = self.store.put('pointer.json', encoded(target), tag=context['pointer_tag'])
@@ -381,7 +468,7 @@ class Delivery:
         require(self.store.json('pointer.json') == (target, pointer_tag), 'ROLLBACK_STALE')
         state.update(phase='restored', restored_pointer_tag=pointer_tag)
         self.store.put(key, encoded(state), tag=tag)
-        self.store.release_if_owned(owner)
+        self.store.release_if_owned(owner, expected_tag=lock_tag)
         return state
 
 

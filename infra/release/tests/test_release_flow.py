@@ -1,7 +1,7 @@
 """Synthetic end-to-end controller paths; no live AWS, Terraform or Docker."""
 import base64
 import copy
-from contextlib import contextmanager
+from contextlib import chdir, contextmanager
 import json
 import os
 from pathlib import Path
@@ -123,6 +123,30 @@ class FlowTest(unittest.TestCase):
                 with patch('infra.release.controller.changes',return_value=[]):c.prepare()
                 c.tf.assert_not_called();c.publish.assert_not_called();self.assertIsNone(c.store.json('active.json')[0])
             finally:os.chdir(old)
+
+    def test_frontend_admission_policy_only_skips_runtime_and_a5_receipt_publication(self):
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            controller, _ = self.fixture(directory)
+            controller.summary, controller.outputs = Mock(), Mock()
+            controller.config['publish_frontend_backend_receipt'] = True
+            baseline = encoded({'revision': controller.store.json('last.json')[0]['revision'],
+                                'apiContract': 'job-agent-page-api-v1'})
+            tag = controller.store.put('frontend/backend.json', baseline, create=True)
+            selected_path = b'infra/release/frontend_delivery/production-policy.json\0'
+            with patch('infra.release.core.subprocess.run', return_value=Mock(returncode=0)) as ancestor, \
+                    patch('infra.release.core.subprocess.check_output', return_value=selected_path) as diff, \
+                    patch.object(controller, 'publish_frontend_backend_receipt') as publish:
+                controller.prepare()
+            ancestor.assert_called_once()
+            diff.assert_called_once()
+            publish.assert_not_called()
+            controller.tf.assert_not_called()
+            controller.publish.assert_not_called()
+            controller.summary.assert_called_once()
+            self.assertEqual('NO_RUNTIME_CHANGES', controller.summary.call_args.args[0]['status'])
+            self.assertEqual('false', controller.outputs.call_args.args[0]['deploy'])
+            self.assertEqual((baseline, tag), controller.store.get('frontend/backend.json'))
+            self.assertEqual((None, None), controller.store.get('active.json'))
 
     def test_backend_receipt_is_disabled_by_default(self):
         with self.receipt_flow(enabled=False) as (controller, approval):

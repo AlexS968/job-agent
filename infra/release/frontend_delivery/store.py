@@ -1,6 +1,7 @@
 """Conditional object stores. SQLite is local rehearsal only, not application storage."""
 import json
 import sqlite3
+from uuid import uuid4
 from .core import MAX_EXPANDED, WriteRejected, WriteUnknown, encoded, require
 
 
@@ -20,18 +21,22 @@ class Objects:
         observed, _ = self.get(key)
         require(observed == value, 'IMMUTABLE_CONTENT_MISMATCH')
 
-    def acquire(self, owner):
+    def acquire(self, owner, unique=False):
         # Only a confirmed create yields a fresh acquisition ETag.
+        value = {'release': owner}
+        if unique:
+            value['acquisition'] = uuid4().hex
         try:
-            return self.put('active.json', encoded({'release': owner}), create=True)
+            return self.put('active.json', encoded(value), create=True)
         except (WriteRejected, WriteUnknown):
-            value, _ = self.json('active.json')
-            if value != {'release': owner}:
+            observed, _ = self.json('active.json')
+            if (observed or {}).get('release') != owner or (unique and not observed.get('acquisition')):
                 raise
 
     def require_owner(self, owner):
-        value, _ = self.json('active.json')
-        require(value == {'release': owner}, 'LOCK_OWNER_MISMATCH')
+        value, tag = self.json('active.json')
+        require((value or {}).get('release') == owner and tag, 'LOCK_OWNER_MISMATCH')
+        return value, tag
 
     def release(self, owner):
         self._release(owner, strict=True)
@@ -43,7 +48,7 @@ class Objects:
         value, tag = self.json('active.json')
         if value is None or (expected_tag is not None and tag != expected_tag):
             return
-        if value != {'release': owner}:
+        if value.get('release') != owner:
             require(not strict, 'LOCK_OWNER_MISMATCH')
             return
         try:
