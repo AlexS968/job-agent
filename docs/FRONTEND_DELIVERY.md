@@ -68,16 +68,23 @@ for recovery steps and evidence.
 
 ## Serving contract
 
-The prepared reader serves only /, /app.js?v=<version> and /style.css?v=<version>.
-It maps Vite's output to those routes while staging, uses no-store for HTML and
-immutable version-qualified assets, and takes CSP from its host. Unknown versions
-fail explicitly instead of substituting current assets. Existing API/auth/session,
-hash/deep-link and retained-write contracts are untouched.
+The page Lambda defaults to the embedded baseline in its own ZIP. The release
+packager and the Terraform archive precondition both check the complete asset
+set against `embedded-release.json` and validate its API contract identifier.
+Both paths check the SHA format of `sourceRevision`. It is a maintainer-recorded
+source reference, not a Git provenance check against that revision's tree.
+The release ZIP and Terraform archive include the manifest, static reader and
+complete embedded assets.
 
-Before bootstrap, bind this reader into existing public static GET handling only,
-preserve the actual CSP and same origin, package an independently usable embedded
-fallback, and test S3 denial/mode recovery with the real handler. No /assets/* route,
-backend image replacement, database migration or source collection is needed.
+Remote mode serves the selected HTML at `/` and only the exact requested
+version at `/app.js?v=<version>` and `/style.css?v=<version>`. HTML uses no-store.
+Versioned assets use immutable cache headers. Existing same-origin routes, CSP,
+MIME and nosniff apply. Unversioned scripts and styles, `/browser-session.js`,
+`/read-recovery.js` and `/?asset=brand-icon` always come from the embedded
+package. They stay available to pre-cutover tabs during an S3 failure. Failed
+remote HTML reads return 503. Missing versioned assets return 404. After
+explicit embedded recovery an already open remote tab may need to reload `/`.
+See [the A7 cutover and recovery handoff](#a7-first-cutover-and-embedded-recovery).
 
 ## Backend dependency receipt
 
@@ -428,9 +435,9 @@ A5 The backend.json publication hook is implemented and locally verified.
 A6 Approval and trust wiring is implemented for local review. See
 [the A6 handoff](#a6-approval-and-trust-handoff) for activation gates.
 
-A7 The first cutover has no defined rollback target.
-- The current legacy site (/app.js, /browser-session.js, /read-recovery.js, ?asset=brand-icon) cannot be represented as a pointer version by StaticReader, which serves only / plus two versioned files.
-- Needed: define the baseline pointer, or embedded mode as the first rollback target, and test it with the real handler, its CSP and S3 denial.
+A7 Local implementation exercises embedded recovery in the actual page
+package. [The A7 handoff](#a7-first-cutover-and-embedded-recovery) records the
+uninstalled bootstrap and live verification gates.
 
 A8 Real-world rehearsal.
 - Rehearse with a real GitHub artifact ZIP and digest, real cross-repository read access, the Sonar check name, a production verify against the real handler's CSP, and failure-path rehearsals of A1–A3.
@@ -798,3 +805,165 @@ Terraform plans/applies or controlled AWS runs. Production flags, credentials,
 OIDC subject/IAM installation and A5 receipt activation need a distinct bootstrap
 decision. A7 owns first cutover and embedded fallback. A9 owns connected
 compatibility and admission. Run the A8 live rehearsal after A9.
+
+
+## A7 first cutover and embedded recovery
+
+Phase 10.3, `codex/frontend-delivery-first-cutover`, base main
+`5b6053d93baf5df7195154d64b0c0c87ffbae2f9` (PR #130). This increment keeps the
+current page Lambda and API Gateway origin. The production mode workflow is
+disabled unless `FRONTEND_MODE_CONTROL_ENABLED` is explicitly set to `true`.
+The admission list is empty, and remote mode planning and execution require
+A9's trusted connected-API evidence producer.
+
+### Bootstrap and first cutover order
+
+1. Deploy the reviewed A7 page ZIP in embedded mode as part of a separately
+   approved bootstrap. Record the deployed page Lambda code hash and the ZIP's
+   embedded manifest. Confirm that all embedded routes at the current origin
+   work and that authenticated API reads still work.
+2. With the mode still embedded, validate the original frontend ZIP and
+   provenance, establish an owner-approved backend/frontend pair and trusted
+   connected-API evidence, and stage the immutable three-file remote layout.
+   The bootstrap actor establishes the **initial** `release/frontend/pointer.json`
+   for that approved staged version with create-only semantics under the
+   shared release lock. Read back the pointer, ETag and staged content hashes.
+   This one-time creation must precede enforcement of the regular conditional
+   pointer guardrails. If a pointer already exists, stop to check ownership and
+   state. Ordinary A1–A6 promotion remains If-Match and retains its lock and
+   journal. No runtime or workflow principal gets an unconditional initializer.
+3. At the exact trusted controller checkout, an approved read-only operator
+   can generate an operation with `python3 -m infra.release.frontend_delivery.mode_control
+   plan --mode remote`. Under A9 this checks the approved pair, connected
+   callback, exact receipt and pointer ETags, UTF-8 bytes and SHA-256 hashes
+   of all three staged files. Submit the emitted `operation` JSON and `approval`
+   SHA-256 as exact inputs to the manual protected `production` job. The summary
+   describes the operation before approval. Its recovery target records
+   **embedded mode in the currently deployed package**, with that package hash.
+4. The protected job checks controller SHA, exact Lambda configuration revision,
+   package hash and operation digest. With the shared S3 release lock held,
+   it rechecks the remote evidence before the conditional configuration update.
+   The operation selects remote serving without rewriting the pointer. The
+   Lambda readback must confirm status, mode, operation receipt and the same
+   code hash. Verify the served site at the origin during the separately
+   approved live rehearsal before enabling independent releases.
+
+### Emergency recovery and returning to remote
+
+Generate and approve a fresh `plan --mode embedded` for the currently deployed
+page package. This path calls only Lambda GetFunctionConfiguration and
+UpdateFunctionConfiguration. It takes no dependency on the bucket, pointer,
+A5 receipt or shared S3 lock. Only the serving-mode environment keys are changed.
+The configuration update uses Lambda `RevisionId` to reject a stale plan and
+readback confirms the same `CodeSha256`. Compare the expected package hash
+before approving. The mode flags are not public API inputs. AWS documents the
+[conditional API](https://docs.aws.amazon.com/lambda/latest/api/API_UpdateFunctionConfiguration.html).
+
+The explicit mode update advances the Lambda configuration revision even when
+selecting the already active mode, so an older pending remote approval cannot
+override it. A switch request with a lost response uses its stable operation
+digest stored in the Lambda environment to confirm completion. Unknown remote
+updates retain their shared lock. After the bucket is reachable, rerun the
+original protected operation to verify readback or reject its stale configuration
+revision and clean up its own lock. Inspect a still-pending or failed Lambda
+update before any further mutation. Do not remove a lock merely because embedded
+recovery worked. Return to remote only with a newly validated plan and protected
+approval for the exact current package and remote pair.
+
+Ordinary API deployments preserve the three serving-control environment keys
+through targeted Terraform ignore rules. They still replace the embedded site
+with the bundle in the newly deployed ZIP. Existing handler resources and
+authorization stay at the same origin. A7 adds no automatic fallback.
+
+### Required bootstrap review
+
+- Install scoped GetObject permission for the actual **page** Lambda execution
+  role on the existing pointer and approved immutable version prefix in the
+  existing private release bucket. Use the existing static-reader policy design.
+  Keep the feedback, session and authorizer roles out of this permission change.
+  Check missing-object and AccessDenied behavior with isolated credentials.
+- Configure a separate mode role for the exact page function's
+  GetFunctionConfiguration and UpdateFunctionConfiguration actions. For remote
+  mode it also needs the exact read keys for pointer, backend receipt and
+  version assets, and the shared lock get, create-only put and conditional
+  delete. The emergency embedded path requires no S3 calls. Effective AWS IAM
+  cannot be assumed to restrict UpdateFunctionConfiguration to individual
+  environment keys. Bind this role to the reviewed workflow and protected job,
+  and verify it has no code-update authority.
+- Extend the proposed A6 OIDC subject/trust configuration for this exact
+  backend workflow, numeric repository 1414298987, `refs/heads/main`,
+  `workflow_dispatch` and the `production` context, with audience
+  `sts.amazonaws.com`. This is a new exact workflow subject, not a wildcard on
+  the A6 role. Confirm actual claim shapes and installed role restrictions.
+  Verify main-only deployment, required reviewers, prevention of self-review,
+  administrator bypass disabled, and role denial before approval. Reserve
+  startup configuration and bootstrap pointer writes for their approved paths.
+
+### Local evidence
+
+The actual release ZIP was built in temporary storage and its extracted page
+handler exercised against isolated local object storage and Lambda/S3 doubles.
+Tests verify all embedded HTML references, legacy paths and the icon. Remote
+checks cover HTML, exact JS/CSS version, asset hashes, CSP, MIME, nosniff and
+cache policy. They inject S3 denial, missing and malformed pointers, stale
+approval/configuration and unknown versions. With S3 denied, the same handler
+and deployed code hash recover through embedded mode, including a real handler
+API/auth probe using synthetic authorizer and Data API responses. The tests then
+simulate a later API ZIP, a fresh backend receipt and an explicitly validated
+return to remote. Local approval and intent fixtures cover a failed first
+switch, lost response and repeated completion without another update.
+
+Focused commands, logs, exit codes, hashes and diff are in
+`/private/tmp/frontend-delivery-a7/`: 68 frontend-delivery, 148 backend release and
+54 handler/session checks passed. Terraform format check passed. Docker builds,
+image pushes, Terraform plans/applies and controlled AWS runs were zero.
+This test evidence covers the package and local control paths. It does not
+establish live AWS, GitHub protection or origin behavior. A5 activation and
+bootstrap permissions remain separate, A9 supplies live compatibility, and
+A8 runs after A9. One affected independent review remains due.
+
+
+### A7 follow-up before PR — F3–F5
+
+A confirmed newly created remote lock can be removed by its acquire ETag if
+the initial Lambda configuration read fails before any configuration update.
+An existing self-owned lock, or one found after an uncertain acquisition
+response, may belong to a prior attempt. A failed configuration read in that
+case preserves the lock for readback-based recovery. The existing conditional
+Lambda update and lost-update-response recovery remain in use.
+
+The description job validates the requested mode and operation digest before
+emitting the mode for queue selection. The protected job uses the
+`job-agent-frontend-mode-embedded` or `job-agent-frontend-mode-remote` queue
+accordingly. Both use the `production` environment and retain
+`cancel-in-progress: false`. Apply also checks the operation against the validated
+queue mode before accessing AWS. A pending remote approval no longer queues
+ahead of an embedded approval within this workflow.
+
+The Terraform archive has an asset precondition for the same manifest contract
+as the release ZIP. A local `terraform console` probe evaluated that exact
+expression with the current assets and with a changed `app.js` whose manifest
+was left unchanged. It returned true and false respectively. The probe did not
+exercise the archive provider. Terraform plans or applies were outside this
+check.
+
+### Remaining activation dependencies
+
+- **F1 — emergency mode versus A6 publication.** Specify how the protected A6
+  executor observes and fences the serving mode across the entire publication
+  operation, and how emergency embedded recovery advances that fence without
+  S3. Test both a new publication in embedded mode and a pause after A6's
+  preflight followed by emergency mode change before its next mutation.
+  Neither may incorrectly finalize a hidden frontend as live. Define the
+  safe recovery result for any already persisted intent or pointer write.
+  A site check alone is not the closing criterion.
+- **F2 — serving mode versus backend Terraform apply.** Agree a shared
+  execution boundary or fence for the actual backend apply interval and mode
+  updates, with an explicit outage recovery path. Test refusal of a stale plan
+  before apply and a mode request interleaved after the final check while apply
+  is in progress. Acceptance requires a consistent package and serving mode
+  in both cases, with no silent overwrite or false success.
+- **F6 — bootstrap.** Decide whether staged versioned JS/CSS may be publicly
+  retrievable before promotion. Verify actual powers of the Lambda mode role
+  and confirm the protected trigger and approval controls. F1, F2 and F6
+  remain activation blockers. Production flags remain disabled.

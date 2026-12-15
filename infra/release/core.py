@@ -16,7 +16,7 @@ CI_WORKFLOW_PATH = '.github/workflows/ci.yml'
 CHECKS = {'Build and test', 'Terraform validate', 'Sonar Quality Gate'}
 LAMBDAS = {
     'page': ('vacancy_page', 'job-agent-p5a-vacancies', 'infra/page/lambda',
-             ('handler.py', 'index.html', 'read-recovery.js', 'browser-session.js', 'app.js', 'style.css', 'brand-icon.png.base64')),
+             ('handler.py', 'frontend_static.py', 'embedded-release.json', 'index.html', 'read-recovery.js', 'browser-session.js', 'app.js', 'style.css', 'brand-icon.png.base64')),
     'session': ('page_session', 'job-agent-p5a-page-session', 'infra/page/session', ()),
     'worker': ('telegram_worker', 'job-agent-p5a-telegram-worker', 'infra/telegram',
                ('telegram_worker.py', 'telegram_shared.py', 'telegram_http.py', 'telegram_messages.py', 'telegram_browsing.py', 'telegram_decisions.py', 'telegram_digest.py')),
@@ -127,6 +127,14 @@ def verify_binding(expected, manifest, plan_bytes):
 def package(root, key, destination):
     _, _, directory, names = LAMBDAS[key]
     require(key != 'session', 'USE_SESSION_PACKAGER')
+    if key == 'page':
+        source = Path(root) / directory
+        manifest = json.loads((source / 'embedded-release.json').read_text())
+        sha(manifest['sourceRevision'])
+        require(manifest['apiContract'] == 'job-agent-page-api-v1'
+                and set(manifest['files']) == set(names) - {'handler.py', 'frontend_static.py', 'embedded-release.json'}
+                and all(digest((source / name).read_bytes()) == expected
+                        for name, expected in manifest['files'].items()), 'EMBEDDED_ASSET_MISMATCH')
     with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as z:
         for name in sorted(names):
             p = Path(root) / directory / name

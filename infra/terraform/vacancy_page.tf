@@ -1,10 +1,40 @@
+locals {
+  embedded_page_manifest = jsondecode(file("${path.module}/../page/lambda/embedded-release.json"))
+  embedded_page_assets = toset([
+    "index.html", "app.js", "style.css", "read-recovery.js", "browser-session.js", "brand-icon.png.base64"
+  ])
+}
+
 data "archive_file" "vacancy_page" {
   count       = var.enable_vacancy_page && !contains(keys(var.release_archive_paths), "page") ? 1 : 0
   type        = "zip"
   output_path = "${path.module}/.vacancy-page.zip"
+
+  lifecycle {
+    precondition {
+      condition = (
+        can(regex("^[0-9a-f]{40}$", local.embedded_page_manifest.sourceRevision)) &&
+        local.embedded_page_manifest.apiContract == "job-agent-page-api-v1" &&
+        toset(keys(local.embedded_page_manifest.files)) == local.embedded_page_assets &&
+        alltrue([
+          for name in local.embedded_page_assets :
+          filesha256("${path.module}/../page/lambda/${name}") == lookup(local.embedded_page_manifest.files, name, "")
+        ])
+      )
+      error_message = "The embedded page manifest does not match the assets in the page archive."
+    }
+  }
   source {
     content  = file("${path.module}/../page/lambda/handler.py")
     filename = "handler.py"
+  }
+  source {
+    content  = file("${path.module}/../page/lambda/frontend_static.py")
+    filename = "frontend_static.py"
+  }
+  source {
+    content  = file("${path.module}/../page/lambda/embedded-release.json")
+    filename = "embedded-release.json"
   }
   source {
     content  = file("${path.module}/../page/lambda/index.html")
@@ -153,6 +183,14 @@ resource "aws_lambda_function" "vacancy_page" {
       ACCOUNT_FOUNDATION_ENABLED = tostring(var.enable_account_foundation)
       LEGACY_FEEDBACK_OWNER_SUB  = var.legacy_feedback_owner_sub
     }
+  }
+  # These three keys belong to the separately approved mode controller.
+  lifecycle {
+    ignore_changes = [
+      environment[0].variables["FRONTEND_SERVING_MODE"],
+      environment[0].variables["FRONTEND_RELEASE_BUCKET"],
+      environment[0].variables["FRONTEND_MODE_RECEIPT"]
+    ]
   }
   depends_on = [aws_iam_role_policy.vacancy_page, aws_cloudwatch_log_group.vacancy_page]
 }

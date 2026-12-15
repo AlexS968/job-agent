@@ -1,5 +1,6 @@
 """Bounded candidate validation and conditional delivery, without executing candidate code."""
 import hashlib
+from importlib import import_module
 from html.parser import HTMLParser
 import io
 import json
@@ -202,6 +203,8 @@ class Delivery:
             html = content['dist/index.html'].replace(('./' + script).encode(), ('/app.js?v=' + version).encode())
             html = html.replace(('./' + css).encode(), ('/style.css?v=' + version).encode())
             served = {'index.html': html, 'app.js': content['dist/' + script], 'style.css': content['dist/' + css]}
+            for value in served.values():
+                require(len(value) <= _StaticModule.MAX_ASSET_BYTES, 'STATIC_ASSET_TOO_LARGE')
             for name, value in served.items():
                 self.store.immutable('versions/' + version + '/' + name, value)
             state.update(phase='prepared', compatibility=receipt,
@@ -382,21 +385,13 @@ class Delivery:
         return state
 
 
-class StaticReader:
-    def __init__(self, store, csp):
-        self.store, self.csp = store, csp
+# Use the exact reader shipped with the page Lambda. Keep the delivery error API.
+_StaticModule = import_module('infra.page.lambda.frontend_static')
 
+
+class StaticReader(_StaticModule.StaticReader):
     def read(self, route, version=None):
-        require(route in ('/', '/app.js', '/style.css'), 'STATIC_ROUTE_INVALID')
-        if route == '/':
-            pointer, _ = self.store.json('pointer.json')
-            require(pointer is not None, 'STATIC_UNAVAILABLE')
-            version = pointer['version']
-        require(isinstance(version, str) and re.fullmatch('[a-f0-9]{64}', version), 'STATIC_VERSION_INVALID')
-        name = 'index.html' if route == '/' else route[1:]
-        data, _ = self.store.get('versions/' + version + '/' + name)
-        require(data is not None, 'STATIC_VERSION_UNAVAILABLE')
-        mime = {'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8',
-                'style.css': 'text/css; charset=utf-8'}[name]
-        return data, {'Content-Type': mime, 'Cache-Control': 'no-store' if route == '/' else 'public, max-age=31536000, immutable',
-                      'Content-Security-Policy': self.csp, 'X-Frontend-Version': version}
+        try:
+            return super().read(route, version)
+        except _StaticModule.StaticError as error:
+            raise DeliveryError(str(error)) from error
