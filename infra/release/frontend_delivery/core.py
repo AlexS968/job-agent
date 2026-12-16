@@ -148,7 +148,8 @@ def served_assets(candidate, content, script, css):
 
 
 class Delivery:
-    def __init__(self, store, policy, compatibility, controller_sha=None):
+    def __init__(self, store, policy, compatibility, controller_sha=None, *, mode_reader=None):
+        self.mode_reader = mode_reader
         require(controller_sha is None or re.fullmatch('[a-f0-9]{40}', controller_sha), 'CONTROLLER_SHA_INVALID')
         self.store, self.policy, self.compatibility = store, policy, compatibility
         self.controller_sha = controller_sha
@@ -171,11 +172,36 @@ class Delivery:
         require(state.get('artifact') and approval == state.get('approval')
                 and approval == digest(encoded(self._promotion_plan(state))), 'PROMOTION_BINDING_MISMATCH')
 
-    def context(self):
+    def context(self, *, rollback=False):
+        serving = self.mode_reader() if self.mode_reader else None
+        if self.mode_reader and not rollback:
+            require(serving.get('mode') == 'remote', 'REMOTE_MODE_REQUIRED')
         backend, backend_tag = self.store.json('backend.json')
         pointer, pointer_tag = self.store.json('pointer.json')
         require(backend and pointer, 'BASELINE_MISSING')
-        return {'backend': backend, 'backend_tag': backend_tag, 'pointer': pointer, 'pointer_tag': pointer_tag}
+        context = {'backend': backend, 'backend_tag': backend_tag, 'pointer': pointer, 'pointer_tag': pointer_tag}
+        if self.mode_reader:
+            context['serving'] = serving
+        return context
+
+    def check_serving(self, context):
+        if self.mode_reader:
+            require(self.mode_reader() == context.get('serving'), 'SERVING_MODE_CHANGED')
+
+    def publish_assets(self, pointer):
+        staged = {}
+        for name, expected in pointer['hashes'].items():
+            suffix = pointer['version'] + '/' + name
+            data, _ = self.store.get('candidates/assets/' + suffix)
+            require(data is not None and digest(data) == expected, 'STAGED_ASSET_MISMATCH')
+            staged[suffix] = data
+        for suffix, data in staged.items():
+            self.store.immutable('versions/' + suffix, data)
+
+    def verify_assets(self, pointer):
+        for name, expected in pointer['hashes'].items():
+            data, _ = self.store.get('versions/' + pointer['version'] + '/' + name)
+            require(data is not None and digest(data) == expected, 'PUBLISHED_ASSET_MISMATCH')
 
     def allowed(self, candidate, context, archive=None):
         if self.policy['environment'] == 'rehearsal':
@@ -235,7 +261,8 @@ class Delivery:
             receipt = self.verify_evidence(candidate, context, run['archive_sha256'], hashes)
             version = candidate['id']
             for name, value in served.items():
-                self.store.immutable('versions/' + version + '/' + name, value)
+                prefix = 'candidates/assets/' if self.policy['environment'] == 'production' else 'versions/'
+                self.store.immutable(prefix + version + '/' + name, value)
             state.update(phase='prepared', compatibility=receipt,
                          served_hashes=hashes)
             if binding:
@@ -288,6 +315,7 @@ class Delivery:
 
     def _finish_promotion(self, key, state, tag, context, verify):
         self._check_backend(state, context)
+        self.check_serving(state['context'])
         owner = state['lock']
         expected_lock = state.get('lock_identity')
         lock, lock_tag = self.store.require_owner(owner)
@@ -300,6 +328,10 @@ class Delivery:
         if state['phase'] == 'switching' and context == state['context']:
             try:
                 self.recheck_evidence(state, context)
+                self.check_serving(state['context'])
+                if self.policy['environment'] == 'production':
+                    self.publish_assets(pointer)
+                    self.verify_assets(pointer)
             except CompatibilityRejected:
                 self._reject_before_pointer_write(key, state, tag)
                 raise
@@ -309,6 +341,7 @@ class Delivery:
                 tag = self.store.put(key, encoded(state), tag=tag)
             require(self.store.require_owner(owner) == (lock, lock_tag), 'PROMOTION_LOCK_REPLACED')
             try:
+                self.check_serving(state['context'])
                 pointer_tag = self.store.put('pointer.json', encoded(pointer), tag=pointer_tag)
             except WriteRejected:
                 current, _ = self.store.json(key)
@@ -332,6 +365,7 @@ class Delivery:
         verify(pointer)
         require(self.store.json('pointer.json') == (pointer, pointer_tag)
                 and self.store.require_owner(owner) == (lock, lock_tag), 'SWITCH_OUTCOME_REQUIRES_REVIEW')
+        self.check_serving(state['context'])
         state['phase'] = 'complete'
         self.store.put(key, encoded(state), tag=tag)
         self.store.release_if_owned(owner, expected_tag=lock_tag)
@@ -383,6 +417,20 @@ class Delivery:
         state['phase'] = 'cancelled'
         self.store.put(key, encoded(state), tag=tag)
 
+    def _embedded_lock(self, state, context):
+        serving = context.get('serving', {})
+        original = state['context'].get('serving', {})
+        owner = digest(('frontend:' + state['approval']).encode())[:40]
+        require(self.mode_reader and serving.get('mode') == 'embedded' and serving.get('revision')
+                and re.fullmatch('[a-f0-9]{64}', serving.get('receipt', ''))
+                and original.get('mode') == 'remote' and serving.get('package')
+                and serving['package'] == original.get('package') and state.get('lock') == owner
+                and state.get('pointer_write_started') is True, 'EMBEDDED_RECOVERY_UNCONFIRMED')
+        lock, etag = self.store.require_owner(owner)
+        identity = {'object': lock, 'etag': etag}
+        require(lock.get('acquisition') and state.get('lock_identity') == identity, 'PROMOTION_LOCK_REPLACED')
+        return identity
+
     def _rollback_plan(self, candidate_id, state, context):
         self._check_backend(state, context)
         require(context['pointer'] == {'version': candidate_id, 'hashes': state['served_hashes']}
@@ -391,21 +439,27 @@ class Delivery:
         self._check_promotion(state, state['approval'], match_controller=False)
         target = state['context']['pointer']
         require(target['version'] != candidate_id, 'ROLLBACK_TARGET_INVALID')
-        return {'action': 'rollback', 'candidate': candidate_id, 'promotion': state['approval'],
+        plan = {'action': 'rollback', 'candidate': candidate_id, 'promotion': state['approval'],
                 'context': context, 'target': target, **self._binding('rollback')}
+        if context.get('serving', {}).get('mode') == 'embedded':
+            require(state['phase'] in ('switching', 'switched') and candidate_id == state['candidate']['id'],
+                    'EMBEDDED_ROLLBACK_NOT_PENDING')
+            plan['retained_lock'] = self._embedded_lock(state, context)
+            self.verify_assets(target)
+        return plan
 
     def rollback_request(self, candidate_id):
         state, _ = self.store.json('candidates/' + candidate_id + '.json')
         require(state and state['phase'] in ('switching', 'switched', 'complete'), 'ROLLBACK_NOT_READY')
         self.admit_state(state)
-        return digest(encoded(self._rollback_plan(candidate_id, state, self.context())))
+        return digest(encoded(self._rollback_plan(candidate_id, state, self.context(rollback=True))))
 
     def rollback(self, candidate_id, approval, verify):
         key = 'candidates/' + candidate_id + '.json'
         state, tag = self.store.json(key)
         require(state and state['phase'] in ('switching', 'switched', 'complete'), 'ROLLBACK_APPROVAL_MISMATCH')
         self.admit_state(state)
-        plan = self._rollback_plan(candidate_id, state, self.context())
+        plan = self._rollback_plan(candidate_id, state, self.context(rollback=True))
         require(digest(encoded(plan)) == approval, 'ROLLBACK_APPROVAL_MISMATCH')
         retained = state['phase'] != 'complete'
         owner = state['lock'] if retained else digest(('rollback:' + approval).encode())[:40]
@@ -416,7 +470,7 @@ class Delivery:
         else:
             self.store.acquire(owner)
         try:
-            context = self.context()
+            context = self.context(rollback=True)
             require(context == plan['context'], 'ROLLBACK_STALE')
         except Exception:
             if not retained:
@@ -446,26 +500,61 @@ class Delivery:
         if state['phase'] == 'restored':
             owner = state['rollback']['lock']
             acquisition = state.get('lock_identity') if owner == state.get('lock') else None
+            if 'retained_lock' in state['rollback']['plan']:
+                current, _ = self.store.json('active.json')
+                if current is None:
+                    return state
+                context = self.context(rollback=True)
+                self._verify_embedded_restore(state, context)
+                require(context['pointer_tag'] == state['restored_pointer_tag'], 'ROLLBACK_STALE')
             self.store.release_if_owned(owner, expected_tag=acquisition['etag'] if acquisition else None)
             return state
-        return self._finish_rollback(key, state, tag, self.context(), verify)
+        return self._finish_rollback(key, state, tag, self.context(rollback=True), verify)
+
+    def _verify_embedded_restore(self, state, context):
+        intent = state['rollback']
+        plan = intent['plan']
+        self._check_backend(state, context)
+        self._check_promotion(state, state['approval'], match_controller=False)
+        require(plan['candidate'] == state['candidate']['id'] and plan['promotion'] == state['approval']
+                and plan['target'] == state['context']['pointer'] and intent['lock'] == state['lock']
+                and context['backend'] == plan['context']['backend']
+                and context['backend_tag'] == plan['context']['backend_tag']
+                and plan['retained_lock'] == self._embedded_lock(state, plan['context'])
+                and context['serving'] == plan['context']['serving']
+                and context['pointer'] == plan['target'], 'ROLLBACK_STALE')
+        self.verify_assets(plan['target'])
 
     def _finish_rollback(self, key, state, tag, context, verify):
         intent = state['rollback']
         plan, owner = intent['plan'], intent['lock']
-        require(digest(encoded(plan)) == intent['approval'], 'ROLLBACK_INTENT_INVALID')
+        require(digest(encoded(plan)) == intent['approval'] and plan['candidate'] == state['candidate']['id']
+                and plan['promotion'] == state['approval'] and plan['target'] == state['context']['pointer']
+                and key == 'candidates/' + plan['candidate'] + '.json', 'ROLLBACK_INTENT_INVALID')
         self._check_backend(state, context)
         lock, lock_tag = self.store.require_owner(owner)
         if owner == state.get('lock') and state.get('lock_identity'):
             require(state['lock_identity'] == {'object': lock, 'etag': lock_tag}, 'PROMOTION_LOCK_REPLACED')
         target = plan['target']
         if context == plan['context']:
+            if self.mode_reader:
+                self.verify_assets(target)
+            self.check_serving(plan['context'])
+            if 'retained_lock' in plan:
+                self._check_promotion(state, state['approval'], match_controller=False)
+                require(plan['retained_lock'] == self._embedded_lock(state, context)
+                        and owner == state['lock'], 'PROMOTION_LOCK_REPLACED')
             pointer_tag = self.store.put('pointer.json', encoded(target), tag=context['pointer_tag'])
         else:
             require(context['pointer'] == target, 'ROLLBACK_STALE')
             pointer_tag = context['pointer_tag']
-        verify(target)
+        if 'retained_lock' in plan:
+            self._verify_embedded_restore(state, self.context(rollback=True))
+        else:
+            verify(target)
+        require(self.store.require_owner(owner) == (lock, lock_tag), 'ROLLBACK_LOCK_CHANGED')
         require(self.store.json('pointer.json') == (target, pointer_tag), 'ROLLBACK_STALE')
+        self.check_serving(plan['context'])
         state.update(phase='restored', restored_pointer_tag=pointer_tag)
         self.store.put(key, encoded(state), tag=tag)
         self.store.release_if_owned(owner, expected_tag=lock_tag)

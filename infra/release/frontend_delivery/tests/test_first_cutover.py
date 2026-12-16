@@ -339,14 +339,14 @@ class FirstCutoverTest(unittest.TestCase):
         self.assertIn('mode_control preflight', steps[-1]['run'])
         queue = apply['concurrency']
         self.assertIs(queue['cancel-in-progress'], False)
-        self.assertEqual('job-agent-frontend-mode-${{ needs.describe.outputs.mode }}', queue['group'])
+        self.assertEqual('job-agent-production', queue['group'])
         groups = set()
         for value in ('embedded', 'remote'):
             with self.subTest(mode=value):
                 self.assertIn(f"needs.describe.outputs.mode == '{value}'", apply['if'])
                 self.assertEqual('production', apply['environment'])
                 groups.add(queue['group'].replace('${{ needs.describe.outputs.mode }}', value))
-        self.assertEqual({'job-agent-frontend-mode-embedded', 'job-agent-frontend-mode-remote'}, groups)
+        self.assertEqual({'job-agent-production'}, groups)
         self.assertEqual('${{ needs.describe.outputs.mode }}', apply['env']['VALIDATED_MODE'])
 
     def test_description_exports_only_a_mode_bound_to_the_approved_request(self):

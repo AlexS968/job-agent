@@ -69,5 +69,107 @@
         }
       }
     ]
+  },
+  "mode": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"
+        },
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": [
+              "repository_id:1414298987:environment:production:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/frontend-serving-mode.yml@refs/heads/main:event_name:workflow_dispatch"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "compatibility_read": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"
+        },
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": [
+              "repository_id:1414298987:ref:refs/heads/main:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/frontend-compatibility.yml@refs/heads/main:event_name:workflow_dispatch"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "bootstrap": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"
+        },
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": [
+              "repository_id:1414298987:environment:production:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/frontend-bootstrap.yml@refs/heads/main:event_name:workflow_dispatch"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "backend_prepare": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"
+        },
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": [
+              "repository_id:1414298987:ref:refs/heads/main:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/production-release.yml@refs/heads/main:event_name:workflow_dispatch",
+              "repository_id:1414298987:ref:refs/heads/main:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/production-release.yml@refs/heads/main:event_name:workflow_run"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "backend_deploy": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"
+        },
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": [
+              "repository_id:1414298987:environment:production:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/production-release.yml@refs/heads/main:event_name:workflow_dispatch",
+              "repository_id:1414298987:environment:production:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/production-release.yml@refs/heads/main:event_name:workflow_run"
+            ]
+          }
+        }
+      }
+    ]
   }
 }

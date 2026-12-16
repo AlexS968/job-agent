@@ -118,7 +118,7 @@
       "runs-on": "ubuntu-latest",
       "timeout-minutes": 15,
       "concurrency": {
-        "group": "job-agent-frontend-mutation",
+        "group": "job-agent-production",
         "cancel-in-progress": false,
         "queue": "max"
       },

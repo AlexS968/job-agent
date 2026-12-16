@@ -1,0 +1,188 @@
+{
+  "name": "Protected frontend bootstrap",
+  "on": {
+    "workflow_dispatch": {
+      "inputs": {
+        "operation": {
+          "type": "choice",
+          "required": true,
+          "options": [
+            "initialize",
+            "sign",
+            "pointer"
+          ]
+        },
+        "pins": {
+          "type": "string",
+          "required": true,
+          "description": "Reviewed JSON pins for this operation"
+        }
+      }
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "env": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "RELEASE_BUCKET": "${{ vars.RELEASE_BUCKET }}",
+    "FRONTEND_COMPATIBILITY_PUBLIC_KEY": "${{ vars.FRONTEND_COMPATIBILITY_PUBLIC_KEY }}",
+    "FRONTEND_COMPATIBILITY_WORKFLOW_ID": "${{ vars.FRONTEND_COMPATIBILITY_WORKFLOW_ID }}",
+    "AWS_EC2_METADATA_DISABLED": "true"
+  },
+  "jobs": {
+    "initialize": {
+      "name": "Approve initialize",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "run": "python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock"
+        },
+        {
+          "uses": "aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a",
+          "with": {
+            "role-to-assume": "${{ vars.FRONTEND_INITIALIZE_ROLE_ARN }}",
+            "aws-region": "us-east-1",
+            "allowed-account-ids": "212857059160"
+          }
+        },
+        {
+          "run": "python3 -m infra.release.frontend_delivery.cutover initialize",
+          "env": {
+            "PINS": "${{ inputs.pins }}"
+          }
+        }
+      ],
+      "environment": "production",
+      "permissions": {
+        "contents": "read",
+        "id-token": "write"
+      },
+      "concurrency": {
+        "group": "job-agent-production",
+        "cancel-in-progress": false,
+        "queue": "max"
+      },
+      "if": "github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.FRONTEND_BOOTSTRAP_ENABLED == 'true' && inputs.operation == 'initialize'"
+    },
+    "sign": {
+      "name": "Approve sign",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "run": "python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock"
+        },
+        {
+          "uses": "aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a",
+          "with": {
+            "role-to-assume": "${{ vars.FRONTEND_SIGN_ROLE_ARN }}",
+            "aws-region": "us-east-1",
+            "allowed-account-ids": "212857059160"
+          }
+        },
+        {
+          "run": "python3 -m infra.release.frontend_delivery.publish_attestation",
+          "env": {
+            "GH_TOKEN": "${{ github.token }}",
+            "PINS": "${{ inputs.pins }}",
+            "FRONTEND_SIGNING_KEY": "${{ secrets.FRONTEND_SIGNING_KEY }}",
+            "FRONTEND_COMPATIBILITY_SIGNING_PROBE_SHAS": "${{ vars.FRONTEND_COMPATIBILITY_SIGNING_PROBE_SHAS }}"
+          }
+        }
+      ],
+      "environment": "production",
+      "permissions": {
+        "contents": "read",
+        "id-token": "write",
+        "actions": "read"
+      },
+      "concurrency": {
+        "group": "job-agent-production",
+        "cancel-in-progress": false,
+        "queue": "max"
+      },
+      "if": "github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.FRONTEND_BOOTSTRAP_ENABLED == 'true' && inputs.operation == 'sign'"
+    },
+    "pointer": {
+      "name": "Approve pointer",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "run": "python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock"
+        },
+        {
+          "uses": "aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a",
+          "with": {
+            "role-to-assume": "${{ vars.FRONTEND_POINTER_ROLE_ARN }}",
+            "aws-region": "us-east-1",
+            "allowed-account-ids": "212857059160"
+          }
+        },
+        {
+          "run": "python3 -m infra.release.frontend_delivery.cutover pointer",
+          "env": {
+            "GH_TOKEN": "${{ secrets.FRONTEND_ARTIFACT_READ_TOKEN }}",
+            "PINS": "${{ inputs.pins }}"
+          }
+        }
+      ],
+      "environment": "production",
+      "permissions": {
+        "contents": "read",
+        "id-token": "write"
+      },
+      "concurrency": {
+        "group": "job-agent-production",
+        "cancel-in-progress": false,
+        "queue": "max"
+      },
+      "if": "github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.FRONTEND_BOOTSTRAP_ENABLED == 'true' && inputs.operation == 'pointer'"
+    }
+  },
+  "run-name": "Frontend bootstrap / ${{ inputs.operation }} / ${{ github.sha }}"
+}

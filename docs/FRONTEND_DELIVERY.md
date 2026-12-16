@@ -161,9 +161,9 @@ Use a frontend-repository read-only Actions/contents credential if the intended
 backend Actions identity cannot download sibling artifacts. Do not assume its
 GITHUB_TOKEN has that access. Configure a disabled-by-default scheduled workflow,
 with discovery/preparation separate from a protected production approval job; bind
-approval to backend controller SHA, candidate, context and action. Use a
-dedicated GitHub queue for protected frontend jobs and share the durable S3 lock
-with the backend only during execution.
+approval to backend controller SHA, candidate, context and action. The historical
+dedicated frontend queue is superseded by the shared job-agent-production
+queue and the durable S3 release lock.
 Verify actual production required-reviewer protection before enabling it.
 See [cross-run/repository downloads](https://github.com/actions/download-artifact).
 
@@ -745,9 +745,8 @@ The protected job checks the supplied approval against current state before
 taking the mutation lock. For an interrupted protected job, rerun with the
 original workflow SHA and operation. The original intent and lock owner remain
 authoritative; A1–A4 conditional writes and readback decide completion. The
-protected job uses the dedicated `job-agent-frontend-mutation` GitHub queue.
-Backend jobs keep `job-agent-production`, so a pending frontend approval does
-not occupy the backend queue. Actual mutations still use the same durable S3
+historical dedicated `job-agent-frontend-mutation` queue is superseded.
+All protected mutations use `job-agent-production` and the durable S3
 lock at `release/active.json`. The protected job acquires it during mutation or
 checks the existing owner during recovery. Post-switch checking uses bounded HTTPS reads from the configured
 backend-owned site origin, with no redirects, and compares version headers and
@@ -781,7 +780,7 @@ data. They neither check out frontend source nor execute archived scripts.
   independently, including isolation from existing backend role grants.
   The subject customization is repository-wide. Review its impact on every
   other OIDC consumer and coordinate their trust migration before installation.
-- In GitHub verify that `production` requires the designated reviewers, forbids
+- In GitHub verify that `production` requires one owner reviewer, allows
   self-review, admits only the protected main branch, and prevents administrators
   from bypassing the protection rules. Review who can edit workflow files,
   branch rules, environment settings, variables and role configuration. Verify
@@ -895,7 +894,7 @@ authorization stay at the same origin. A7 adds no automatic fallback.
   `workflow_dispatch` and the `production` context, with audience
   `sts.amazonaws.com`. This is a new exact workflow subject, not a wildcard on
   the A6 role. Confirm actual claim shapes and installed role restrictions.
-  Verify main-only deployment, required reviewers, prevention of self-review,
+  Verify main-only deployment, one required owner reviewer, self-review allowed,
   administrator bypass disabled, and role denial before approval. Reserve
   startup configuration and bootstrap pointer writes for their approved paths.
 
@@ -932,13 +931,10 @@ response, may belong to a prior attempt. A failed configuration read in that
 case preserves the lock for readback-based recovery. The existing conditional
 Lambda update and lost-update-response recovery remain in use.
 
-The description job validates the requested mode and operation digest before
-emitting the mode for queue selection. The protected job uses the
-`job-agent-frontend-mode-embedded` or `job-agent-frontend-mode-remote` queue
-accordingly. Both use the `production` environment and retain
-`cancel-in-progress: false`. Apply also checks the operation against the validated
-queue mode before accessing AWS. A pending remote approval no longer queues
-ahead of an embedded approval within this workflow.
+The earlier separate embedded and remote queues are superseded.
+The description job validates mode and digest. The protected job checks
+that mode again before AWS access and shares `job-agent-production`
+with backend apply and frontend mutation. Cancellation in progress is disabled.
 
 The Terraform archive has an asset precondition for the same manifest contract
 as the release ZIP. A local `terraform console` probe evaluated that exact
@@ -1191,3 +1187,230 @@ tests. A9 F2 and A7 F1, F2 and F6 remain separate.
 Follow-up 2 diff, logs, commands and exact hashes are in
 `/private/tmp/frontend-delivery-a9-followup2/`. Earlier receipts and logs are
 preserved in their own evidence directories.
+
+## Coordinated React cutover proposal — 2026-12-16
+
+This section supersedes earlier bootstrap instructions for the first React release.
+No production action is authorized by this document. Keep the embedded package,
+the existing origin, cookies, CSRF, API paths and legacy JS/CSS. No dictionary
+lineage release (B1), application rebuild, Java image, database or API change.
+
+### Read-only findings and stop conditions
+
+* Owner-reported frontend main `4d081c09af07d145e8c3e1a852a71036b772f228`,
+  CI 49822663115 successful, Sonar Quality Gate passed with security,
+  reliability and maintainability A. No live checks were repeated here.
+  The earlier rejected artifact 16998036792 is retired. Never reuse it.
+  The new ZIP still needs original-byte verification, provenance, applicable
+  acceptance and signed A9 admission. The historical 49/49 run is not
+  an attestation for the new archive. Keep production_pairs empty.
+
+* Backend main dbeee47e7ca0d13724c55c132c6943fd27683a95 includes deployed
+  6c89251038cbd31297f3228f1a64d8b5b419ea11. No page, Terraform or src delta
+  between them. The last deployment, approved manifest (CI 49508786615),
+  completed journal, ACL result and both active Lambda package hashes matched
+  the bootstrap observation. Embedded, no release lock, empty frontend prefix,
+  no A5 operation, publication flag off. Do not rerun an old deploy.
+* The protected production environment requires one owner reviewer,
+  allows self-review, admits main only and disables administrator bypass.
+  The same person can dispatch and approve an incorrect operation. There is
+  no independent human veto. Review exact action, hashes, role, current state
+  and recovery target before each approval. Retain separate roles, scoped
+  trust and default-off flags. Earlier inspection found default repository
+  OIDC subjects and no FRONTEND_* variables. No settings were changed here.
+* Identity-policy simulation denied page GetObject and release deploy PutObject
+  on the sampled frontend keys. No dedicated frontend roles identified.
+  Simulation does not test bucket policy, session boundaries or actual OIDC.
+  Perform the isolated N1/N2 AWS tests above. A 403 always fails closed.
+  Use exact-prefix listing for optional keys and conditional creation with
+  byte readback for immutable objects.
+
+### Execution order for separate owner approval
+
+1. Review this backend PR, including the privileged workflows. Merge through
+   the owner workflow only. Record main SHA P. Confirm the release result
+   NO_RUNTIME_CHANGES. Verify that main and the deployed revision still have
+   identical page and session code. Resolve the frontend gate before AWS work.
+   Recheck GitHub Sonar, Frontend CI jobs, repository/workflow IDs, artifact
+   lineage, expiry, original ZIP and all file digests with github_intake.
+   Supply the verified run_id, artifact_id, revision and archive_sha256 as
+   JSON pins. Do not select an archive by name alone.
+
+2. Quiesce release writers, verify no pending approvals or live lock, preserve
+   the existing trust and bucket policies, configuration ETag and embedded
+   package identity. Render aws-permissions.json for the actual bucket/account.
+   Install only after a reviewed policy diff. Give static_reader to the page
+   execution role alone. Attach backend_receipt_publisher to backend deploy.
+   Set publish_frontend_backend_receipt=true in the private release configuration
+   by If-Match, preserving all other settings. No existing plan may survive
+   this change. Future deploys bind the page RevisionId, mode and package
+   before planning and recheck before pause and apply. A changed identity
+   requires new preparation. All mutation jobs queue behind job-agent-production
+   without cancellation. If blocked by a pending backend release, reject an
+   unstarted approval, reconcile its journal, or wait for the actual apply to
+   finish. Never cancel an active apply to force a switch. Verify that no
+   orphaned mutation remains before emergency recovery.
+3. Before changing the repository-wide OIDC template, add the exact new
+   backend_prepare/backend_deploy subjects to the current backend trust, keeping
+   previous subjects for rollback only during migration. Inventory every other
+   OIDC consumer. Verify audience, actual encoded subjects, main ref, workflow,
+   numeric repository, event and environment. After testing remove old subjects.
+   Stop on mismatch. The subject_template in oidc-trust.json affects the whole
+   repository. Grant only the named roles, no wildcard fallback.
+   Configure RELEASE_BUCKET, FRONTEND_SITE_ORIGIN (HTTPS origin only),
+   FRONTEND_ARTIFACT_READ_TOKEN (frontend Actions, Checks and Contents read),
+   FRONTEND_COMPATIBILITY_WORKFLOW_ID (numeric ID of frontend-compatibility.yml),
+   FRONTEND_COMPATIBILITY_PROBE_SHA=P, FRONTEND_COMPATIBILITY_SIGNING_PROBE_SHAS
+   (JSON list containing P) and FRONTEND_COMPATIBILITY_PUBLIC_KEY (base64 raw
+   Ed25519 public key). The owner controls the reviewed list, variables and
+   protected production secret FRONTEND_SIGNING_KEY (PEM). Rotate or revoke
+   by disabling mutations and removing the affected pair before changing trust.
+   Hold new controller revisions for separate review.
+
+   | FRONTEND_*_ROLE_ARN | IAM matrix | OIDC trust |
+   |---|---|---|
+   | INITIALIZE | initialize | bootstrap |
+   | COMPATIBILITY_READ | compatibility_read | compatibility_read |
+   | SIGN | sign | bootstrap |
+   | POINTER | pointer | bootstrap |
+   | MODE_PREFLIGHT | mode_preflight | mode_preflight |
+   | MODE | mode | mode |
+   | PREPARE | preparation | preparation |
+   | MUTATION | promotion | mutation |
+
+   The three bootstrap jobs share the protected workflow subject. Enable
+   their roles only for the corresponding operation, retiring initializer
+   and pointer authority permanently after use. Limit GetFunctionConfiguration
+   to the specified functions. It can expose environment values. Do not log
+   responses. UpdateFunctionConfiguration cannot be restricted to individual
+   variables by IAM. Verify denial of code updates, unrelated functions,
+   unauthorized branch/event, and unapproved invocation. Verify effective
+   permissions with isolated roles and the real resource policy before proceeding.
+4. Enable FRONTEND_BOOTSTRAP_ENABLED only for protected manual operations.
+   Dispatch frontend-bootstrap.yml on main with operation initialize and
+   pins `{"revision":"6c89251038cbd31297f3228f1a64d8b5b419ea11"}`.
+   Inspect inputs before approval. The operation reads the live package hashes,
+   last.json, manifest and completed journal under the shared lock. It appends
+   only the verification intent and completion by journal ETag, preserves the
+   original journal digest and keeps phase complete. backend.json is create-only.
+   Confirm its ETag against the done operation, frozen deployment and released
+   lock. For an interrupted intent inspect the exact owner and object versions
+   first. Only the same reviewed run can resume unchanged initialization.
+   Never fabricate a receipt, replace a different receipt or erase an unknown lock.
+5. Enable FRONTEND_COMPATIBILITY_ENABLED. Dispatch frontend-compatibility.yml
+   at P with the eligible candidate pins. Freeze uses read-only GitHub and A5
+   inputs. The browser job has no AWS role, signing key or persisted checkout
+   token. Linux unshare creates a separate network namespace with only loopback,
+   then drops privileges before starting the probe with a clean environment.
+   Verify runner support, native Chrome sandbox, main SHA, job boundaries,
+   artifact digest and exact single marker in the publication job log.
+   Any skipped or failed probe blocks signing. The real React journey selects
+   Skills list, edits one synthetic assessment, selects zero, loses the first
+   response and replays the original request. PostgreSQL, live Cognito and
+   real writes are outside this probe.
+6. Only after the successful run has completed dispatch frontend-bootstrap.yml
+   operation sign, pins `{"probe_sha":"P","run_id":R,"attempt":T,"artifact_id":A,"archive_sha256":"H"}`.
+   Substitute actual values. R/T/A identify the backend probe run, attempt and
+   connected-probe report artifact. H is the frontend ZIP digest. The signer
+   independently checks GitHub lineage, deployment, journal and public key
+   before create-only publication. Inspect the emitted exact pair. Verify
+   attempt-specific logs and artifact identity on any explicit rerun.
+   Disable bootstrap and probe flags. Add that single reviewed record to
+   production-policy.json in the admission PR. A second PR is necessary because
+   the probe SHA is the merged controller identity. Confirm no runtime changes.
+7. With the page still embedded, temporarily enable the protected pointer job
+   **before** installing the steady-state bucket guardrails. Restrict initial
+   create authority to that job. Verify the approved pair again at the new
+   main SHA, dispatch operation pointer with the original eligible candidate
+   pins and review before approval. It rechecks A5 and the signature, creates
+   three immutable objects and the initial pointer under the release lock,
+   then rereads all bytes and pointer ETag. An existing pointer permits only the
+   protected rerun procedure below. Never overwrite or blindly unlock.
+   Remove bootstrap privileges, disable the flag, install
+   steady-state bucket_guardrails and verify unauthorized writes fail.
+   Verify versioned JS/CSS return 404 in embedded mode. In remote mode the
+   handler serves known version paths independent of the pointer, so A6
+   stages only under candidates/assets/ (not readable by the page).
+   Only approved promotion can create versions/ objects. Check a private
+   staged version is unreadable from the public origin before approval.
+8. Set FRONTEND_MODE_CONTROL_ENABLED only after all preceding evidence passes.
+   At the reviewed clean main SHA with trusted read-only planning credentials,
+   run `python3 -m infra.release.frontend_delivery.mode_control plan --mode remote`.
+   Send operation JSON and approval digest unchanged to frontend-serving-mode.yml.
+   Review the exact before revision, package, mode, evidence and recovery target.
+   Approve once. Check same-origin root CSP, no-store, exact X-Frontend-Version
+   and JS/CSS hashes. Check anonymous access denial, login, refresh, logout,
+   all four hashes, Back/Forward, direct links, reports and retained-write
+   compatibility with owner supervision. Do not replay owner data for testing.
+   Check focus, accessibility, real clipboard/download and spreadsheet handling.
+   On failure stop and request protected embedded recovery immediately.
+9. Replan with `--mode embedded` at the current revision, approve, verify
+   embedded root, browser-session, read-recovery, JS, CSS, icon and API access
+   even with remote storage unavailable. This action needs no S3 calls.
+   Separately replan remote, revalidate all evidence, approve and verify again.
+   A changed page revision invalidates pending publication. A switched but
+   unverified pointer remains journaled and locked. Reconcile under protected
+   review against the original pointer and lock ETags before returning remote.
+   Do not mark a hidden promotion complete. Keep embedded available.
+10. Keep discovery and mutation disabled. Manual recovery is a protected
+    workflow_dispatch operation and needs separate authorization to enable
+    the relevant flag. Leave FRONTEND_PREPARATION_ENABLED off even when
+    allowing a manual rollback. Leave FRONTEND_EXPLICIT_RETRY empty.
+    Costs are existing Actions jobs, small S3 reads/writes/storage, Lambda and
+    logs. No new service, image build, migration or Terraform apply is planned.
+    IAM and configuration installation require separate approval.
+
+### Review evidence and limits
+
+Focused local evidence is in /private/tmp/frontend-cutover/review/. It includes
+synthetic journal recovery, exact ETag checks, immutable staging, corruption
+and stale-mode rejection, shared queue controls, saved-plan rejection, signed
+first pointer, active rediscovery, CSP and existing controller regressions.
+The original intake failure and the intermediate failed duplicate-suppression
+test run are retained. The corrected suppression is confined to discovery.
+Live role assumption, signed hosted execution, AWS changes, real-origin checks
+and the recovery rehearsal remain unexecuted. No production pair is admitted.
+
+### Final corrections F1–F4 — manual emergency runbook
+
+1. Reject pending approvals that have not started. The shared
+   `job-agent-production` queue also covers manual mode changes.
+2. Wait for any active Terraform apply to finish. Never cancel it.
+   Confirm no competing writer can still execute.
+3. Plan `--mode embedded` at the trusted checkout. Dispatch and approve
+   that exact protected mode operation. Confirm the page package, explicit
+   embedded setting, configuration revision, mode receipt and legacy site.
+   This mode switch remains independent of S3.
+
+**Unresolved publication.** When S3 is accessible, keep embedded serving.
+Use `python3 -m infra.release.frontend_delivery.workflow_entry describe-rollback
+--candidate <candidate-id>` with trusted read access. Review the exact JSON,
+then dispatch the rollback operation through frontend-delivery.yml and
+approve it. Only a proven switched candidate with the original acquisition
+and previous pointer qualifies. The approval binds the new serving identity
+and retained lock, original operation, backend and pointer ETags. The
+executor restores by If-Match, checks the previous stored assets and pointer
+and records restored before conditional unlock. Embedded recovery does not
+probe a hidden version at the public origin. Remote verification remains
+mandatory for remote rollback and promotion. For an interrupted rollback
+rerun the exact original approved operation. Do not replan over an uncertain
+write. A changed context, evidence or lock requires separate investigation.
+Replan any future return to remote with current approved evidence.
+
+**First pointer.** Re-run only the original protected pointer job with the
+same workflow run ID, checkout and pins after reviewing its retained lock.
+A create-only bootstrap/<owner>.json record binds the unique acquisition,
+lock ETag, serving identity, archive, policy, A5 receipt ETag, signed journal
+and intended pointer. If the pointer exists, recovery never acquires a lock
+or writes a pointer or asset. It checks the original intent, current signed
+pair, complete journal, stored hashes, pointer and ETag before releasing
+that acquisition. Missing or replaced ownership fails closed. Keep the
+fixed deployment pin only for A5 initialization. First-pointer admission
+uses the authoritative current deployment and exact signed pair.
+
+**Private staging.** Preparation can create candidates/assets/* only with
+If-None-Match: *. Explicit role and bucket denies prevent broader journal
+permissions from granting replacement, including overlapping JSON keys.
+Journal creation uses the same create condition. Updates use an observed
+ETag. No flag, policy, pair or live approval was installed in this pass.
+Local evidence is under /private/tmp/frontend-cutover-f1-f4/.

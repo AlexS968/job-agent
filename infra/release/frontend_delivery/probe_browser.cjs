@@ -102,10 +102,10 @@ async function browserChecks() {
     throw new Error(diagnostic);
   }
   const visible = text => 'document.body?.innerText.includes(' + JSON.stringify(text) + ')';
-  const selector = 'Array.from(document.querySelectorAll("select")).find(node => Array.from(node.options).some(option => option.value === "EXCLUDED"))';
+  const selector = 'Array.from(document.querySelectorAll("select")).find(node => Array.from(node.options).some(option => option.value === "EXCLUDED" && option.textContent === "Excluded by Skills"))';
   function click(text) {
     const control = 'Array.from(document.querySelectorAll("button,a")).find(node => node.offsetWidth && node.textContent.trim() === ' + JSON.stringify(text) + ')';
-    return waitFor('(() => {const node = ' + control + '; if (!node) return false; node.click(); return true;})()', 'PROBE_CONTROL_MISSING: ' + text);
+    return waitFor('(() => {const node = ' + control + '; if (!node || node.disabled) return false; node.click(); return true;})()', 'PROBE_CONTROL_MISSING: ' + text);
   }
 
   begin('vacancies-normal-excluded');
@@ -118,9 +118,22 @@ async function browserChecks() {
   await waitFor(visible(skill), 'PROBE_SKILLS_INVENTORY');
   pass();
   begin('protected-write-idempotent-retry');
-  await click('Save assessment');
+  await waitFor(`(() => {
+    const edit = [...document.querySelectorAll('button')].find(b => b.ariaLabel === 'Edit ' + ${JSON.stringify(skill)});
+    if (!edit || edit.disabled) return false;
+    edit.click();
+    return true;
+  })()`, 'PROBE_EDIT');
+  await waitFor(`(() => {
+    const level = document.querySelector('.skill-editor-row label:nth-of-type(2) select');
+    if (!level || level.disabled || ![...level.options].some(o => o.value === '0')) return false;
+    level.value = '0';
+    level.dispatchEvent(new Event('change', {bubbles:true}));
+    return true;
+  })()`, 'PROBE_ZERO');
+  await click('Save');
   await click('Retry saved request');
-  await waitFor(visible('Assessment saved'), 'PROBE_WRITE_CONFIRMATION');
+  await waitFor(visible('confirmed the earlier save'), 'PROBE_WRITE_CONFIRMATION');
   pass();
 }
 

@@ -40,6 +40,142 @@ class ProductionApprovalTest(unittest.TestCase):
     def prepare(self):
         return prepare_archive(self.delivery, self.raw, self.proof)
 
+    def test_prepared_assets_remain_private_and_corruption_blocks_publication(self):
+        request = self.prepare()
+        prefix = self.candidate + '/app.js'
+        self.assertEqual(self.store.get('versions/' + prefix), (None, None))
+        key = 'candidates/assets/' + prefix
+        data, tag = self.store.get(key)
+        self.assertTrue(data)
+        self.store.put(key, b'other', tag=tag)
+        before = self.store.get('pointer.json')
+        with self.assertRaisesRegex(DeliveryError, 'STAGED_ASSET_MISMATCH'):
+            execute(self.delivery, request, self.verify)
+        self.assertEqual(before, self.store.get('pointer.json'))
+        self.verify.assert_not_called()
+
+    def test_hidden_switch_cannot_be_recorded_as_live(self):
+        self.delivery.mode_reader = Mock(return_value={'revision': 'one', 'mode': 'remote'})
+        request = self.prepare()
+
+        def emergency(_):
+            self.delivery.mode_reader.return_value = {'revision': 'changed'}
+
+        with self.assertRaisesRegex(DeliveryError, 'SERVING_MODE_CHANGED'):
+            execute(self.delivery, request, emergency)
+        state, _ = self.store.json('candidates/' + self.candidate + '.json')
+        self.assertEqual('switched', state['phase'])
+        self.assertTrue(self.store.get('active.json')[0])
+
+    def test_fence_changes_between_authorization_and_pointer_cas(self):
+        self.delivery.mode_reader = Mock(return_value={'revision': 'one', 'mode': 'remote'})
+        request = self.prepare()
+        before = self.store.get('pointer.json')
+        original = self.delivery.publish_assets
+
+        def emergency(pointer):
+            original(pointer)
+            self.delivery.mode_reader.return_value = {'revision': 'two'}
+
+        self.delivery.publish_assets = emergency
+        with self.assertRaisesRegex(DeliveryError, 'SERVING_MODE_CHANGED'):
+            execute(self.delivery, request, self.verify)
+        self.assertEqual(before, self.store.get('pointer.json'))
+        self.verify.assert_not_called()
+
+    def test_embedded_during_preparation_fails_before_any_publication(self):
+        self.delivery.mode_reader = Mock(side_effect=DeliveryError('REMOTE_MODE_REQUIRED'))
+        with self.assertRaisesRegex(DeliveryError, 'REMOTE_MODE_REQUIRED'):
+            self.prepare()
+        self.assertEqual(self.store.get('candidates/' + self.candidate + '.json'), (None, None))
+        self.assertEqual(self.store.get('versions/' + self.candidate + '/app.js'), (None, None))
+
+    def emergency(self):
+        from .test_first_cutover import FixtureLambda
+        from ..workflow_entry import serving_identity
+        from ..mode_control import MODE, BUCKET, RECEIPT, plan, apply
+        from ..core import digest
+
+        page = FixtureLambda('same-package')
+        page.variables.update({MODE: 'remote', BUCKET: 'release', RECEIPT: 'c'*64})
+        self.delivery.mode_reader = lambda: serving_identity(page, 'release')
+        request = self.prepare()
+        with self.assertRaises(TimeoutError):
+            execute(self.delivery, request, Mock(side_effect=TimeoutError))
+        operation = plan(page, CONTROLLER, 'embedded')
+        apply(page, CONTROLLER, operation, digest(encoded(operation)))
+        with self.assertRaisesRegex(DeliveryError, 'REMOTE_MODE_REQUIRED'):
+            execute(self.delivery, request, self.verify)
+        self.assertEqual('switched', self.store.json('candidates/' + self.candidate + '.json')[0]['phase'])
+        return page, rollback_description(self.delivery, self.candidate)
+
+    def test_hidden_switch_restores_by_cas_then_reconciles_lost_response(self):
+        _, request = self.emergency()
+        before = self.store.json('pointer.json')[1]
+        put = self.store.put
+
+        def lose(key, value, **condition):
+            tag = put(key, value, **condition)
+            if key == 'pointer.json':
+                self.assertEqual({'tag': before}, condition)
+                raise WriteUnknown('lost')
+            return tag
+
+        with patch.object(self.store, 'put', side_effect=lose), self.assertRaises(WriteUnknown):
+            execute(self.delivery, request, self.verify)
+        pointer = self.store.json('pointer.json')
+        self.assertEqual(request.target, pointer[0]['version'])
+        self.assertEqual('restored', execute(self.delivery, request, self.verify)['phase'])
+        self.assertEqual(pointer, self.store.json('pointer.json'))
+        self.verify.assert_not_called()
+        self.assertTrue(self.store.acquire('b'*40))
+
+    def test_embedded_restore_requires_unchanged_approval_backend_and_pointer(self):
+        _, request = self.emergency()
+        pointer = self.store.get('pointer.json')
+        with self.assertRaises(DeliveryError):
+            execute(self.delivery, replace(request, approval='0'*64), self.verify)
+        original = self.store.json
+        for key in ('pointer.json', 'backend.json'):
+            def change_tag(name):
+                value, tag = original(name)
+                return value, 'different' if name == key else tag
+
+            with patch.object(self.store, 'json', side_effect=change_tag), self.assertRaises(DeliveryError):
+                execute(self.delivery, request, self.verify)
+        self.assertEqual(pointer, self.store.get('pointer.json'))
+        self.assertEqual('restored', execute(self.delivery, request, self.verify)['phase'])
+        self.verify.assert_not_called()
+        self.assertTrue(self.store.acquire('b'*40))
+
+    def test_embedded_restore_rejects_replaced_lock_and_changed_mode(self):
+        page, request = self.emergency()
+        before = self.store.get('pointer.json')
+        page.generation += 1
+        with self.assertRaises(DeliveryError):
+            execute(self.delivery, request, self.verify)
+        page.generation -= 1
+        lock, tag = self.store.json('active.json')
+        self.store.put('active.json', encoded(lock), tag=tag)
+        with self.assertRaisesRegex(DeliveryError, 'PROMOTION_LOCK_REPLACED'):
+            execute(self.delivery, request, self.verify)
+        self.assertEqual(before, self.store.get('pointer.json'))
+        self.assertEqual(lock, self.store.json('active.json')[0])
+
+    def test_embedded_restore_rechecks_asset_bytes_after_interrupted_release(self):
+        _, request = self.emergency()
+        with patch.object(self.store, 'release_if_owned', side_effect=TimeoutError), self.assertRaises(TimeoutError):
+            execute(self.delivery, request, self.verify)
+        key = 'versions/' + request.target + '/app.js'
+        data, tag = self.store.get(key)
+        changed = self.store.put(key, b'wrong', tag=tag)
+        with self.assertRaisesRegex(DeliveryError, 'PUBLISHED_ASSET_MISMATCH'):
+            execute(self.delivery, request, self.verify)
+        self.store.put(key, data, tag=changed)
+        self.assertEqual('restored', execute(self.delivery, request, self.verify)['phase'])
+        self.verify.assert_not_called()
+        self.assertTrue(self.store.acquire('b'*40))
+
     def test_schedule_emits_one_approval_and_never_takes_shared_lock(self):
         client = Mock()
         responses = iter([{'workflow_runs': [self.run]}, {'artifacts': [self.artifact]}] * 2)
@@ -166,10 +302,10 @@ class WorkflowTrustTest(unittest.TestCase):
         self.assertEqual('production', workflow['jobs']['mutate']['environment'])
         mutation_queue = workflow['jobs']['mutate']['concurrency']
         backend = json.loads((root/'.github/workflows/production-release.yml').read_text())
-        self.assertEqual('job-agent-frontend-mutation', mutation_queue['group'])
+        self.assertEqual('job-agent-production', mutation_queue['group'])
         self.assertIs(mutation_queue['cancel-in-progress'], False)
         self.assertEqual('job-agent-production', backend['concurrency']['group'])
-        self.assertNotEqual(mutation_queue['group'], backend['concurrency']['group'])
+        self.assertEqual(mutation_queue, backend['concurrency'])
         self.assertNotIn('id-token', workflow['jobs']['describe_rollback'].get('permissions', {}))
         for job, role in [('prepare', 'PREPARE'), ('mutate', 'MUTATION')]:
             data = workflow['jobs'][job]
@@ -187,5 +323,5 @@ class WorkflowTrustTest(unittest.TestCase):
                          if statement.get('Effect') == 'Allow' and 's3:PutObject' in statement['Action']
                          for resource in ([statement['Resource']] if isinstance(statement['Resource'], str)
                                           else statement['Resource'])]
-        self.assertTrue(write_targets)
-        self.assertTrue(all('candidates/*' in item or 'versions/*' in item for item in write_targets))
+        root = 'arn:aws:s3:::${BUCKET}/release/frontend/candidates/'
+        self.assertEqual({root + '*.json', root + 'assets/*'}, set(write_targets))

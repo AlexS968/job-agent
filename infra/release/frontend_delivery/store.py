@@ -1,5 +1,6 @@
 """Conditional object stores. SQLite is local rehearsal only, not application storage."""
 import json
+import re
 import sqlite3
 from uuid import uuid4
 from .core import MAX_EXPANDED, WriteRejected, WriteUnknown, encoded, require
@@ -10,14 +11,15 @@ class Objects:
         data, tag = self.get(key)
         return (json.loads(data) if data is not None else None), tag
 
+    def pointer_exists(self):
+        return self.get('pointer.json')[0] is not None
+
     def immutable(self, key, value):
-        old, _ = self.get(key)
-        if old is None:
-            try:
-                self.put(key, value, create=True)
-            except Exception:
-                observed, _ = self.get(key)
-                require(observed == value, 'IMMUTABLE_WRITE_UNRESOLVED')
+        try:
+            self.put(key, value, create=True)
+        except (WriteRejected, WriteUnknown):
+            # A duplicate or a lost response must still prove the exact stored bytes.
+            pass
         observed, _ = self.get(key)
         require(observed == value, 'IMMUTABLE_CONTENT_MISMATCH')
 
@@ -88,15 +90,24 @@ class LocalStore(Objects):
 
 
 class S3Store(Objects):
-    """Prepared adapter, not installed or exercised against AWS in this increment."""
+    """Conditional release storage with exact-prefix checks for optional keys."""
     def __init__(self, client, bucket):
         self.client, self.bucket = client, bucket
+
+    def pointer_exists(self):
+        result = self.client.list_objects_v2(Bucket=self.bucket, Prefix=self.key('pointer.json'), MaxKeys=1)
+        return not (result.get('KeyCount') == 0 and result.get('IsTruncated') is False)
 
     @staticmethod
     def key(name):
         return 'release/active.json' if name == 'active.json' else 'release/frontend/' + name
 
     def get(self, key):
+        if key == 'active.json' or re.fullmatch(r'candidates/[a-f0-9]{64}\.json', key):
+            path = self.key(key)
+            result = self.client.list_objects_v2(Bucket=self.bucket, Prefix=path, MaxKeys=1)
+            if result.get('KeyCount') == 0 and result.get('IsTruncated') is False:
+                return None, None
         try:
             response = self.client.get_object(Bucket=self.bucket, Key=self.key(key))
         except Exception as error:

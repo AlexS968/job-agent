@@ -48,7 +48,19 @@ class SkillsFixture:
         self.module = module
         self.inventory = self.capture('test_dense_lists_are_projected_and_history_paginates_without_losing_full_rows')[0]
         self.write = self.capture('test_v2_receipt_requires_complete_original_request')[0]
-        self.inventory['items'] = [{**self.inventory['items'][0], 'skillId': module.SKILL, 'name': SKILL_NAME}]
+        self.inventory.update(v2Revision=module.ZERO, v2Active=False)
+        self.inventory['items'] = [{**self.inventory['items'][0], 'skillId': module.SKILL,
+                                    'name': SKILL_NAME, 'active': True, 'classification': None, 'v2': None}]
+
+    def assessment_response(self, args):
+        require(args == {'skillId': self.module.SKILL, 'offset': 0, 'limit': 20}, 'PROBE_EDITOR_IDENTITY')
+        row, = self.inventory['items']
+        return self.module.result({
+            'skill': {key: row[key] for key in ('skillId', 'kind', 'name', 'active')},
+            'assessment': row['assessment'], 'v2': None, 'classification': None,
+            'v2Revision': self.inventory['v2Revision'], 'inventoryRevision': self.inventory['inventoryRevision'],
+            'dictionaryVersion': self.inventory['dictionaryVersion'], 'remapFrom': [],
+            'previousAssessments': [], 'nextOffset': None}).records
 
     def capture(self, test):
         values = []
@@ -124,7 +136,11 @@ class DataApi:
         sql = args['sql']
         if sql == self.handler.SKILLS_READ_SQL:
             require(values['issuer'] == ISSUER and values['subject'] == OWNER
-                    and values['scope'] == 'alex-de' and values['action'] == 'inventory', 'PROBE_PROVIDER_MISMATCH')
+                    and values['scope'] == 'alex-de' and args['secretArn'] == 'synthetic-reader',
+                    'PROBE_PROVIDER_MISMATCH')
+            if values['action'] == 'assessment':
+                return {'records': self.skills.assessment_response(strict_json(values['args']))}
+            require(values['action'] == 'inventory', 'PROBE_PROVIDER_MISMATCH')
             self.inventory_reads += 1
             return {'records': self.skills.inventory_response()}
         if sql == self.handler.SKILLS_V2_WRITE_SQL:
@@ -195,7 +211,7 @@ def bridge(handler, session, provider):
                         return self.reply(handler.response(403, {'error': 'synthetic gateway denied'}))
                     event['requestContext']['authorizer'] = {'lambda': auth['context']}
                 result = handler.handler(event, None)
-                if url.path == '/vacancies' and event['queryStringParameters'].get('view') == 'skills' and result['statusCode'] == 200:
+                if url.path == '/vacancies' and event['queryStringParameters'].get('view') == 'skills' and event['queryStringParameters'].get('action', 'inventory') == 'inventory' and result['statusCode'] == 200:
                     try:
                         check_inventory(strict_json(result['body']), provider.skills)
                     except (ValueError, KeyError, TypeError, DeliveryError):

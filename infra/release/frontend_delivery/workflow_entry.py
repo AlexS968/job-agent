@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from urllib.request import HTTPRedirectHandler, build_opener
 
-from .core import MAX_EXPANDED, REPOSITORY, Delivery, DeliveryError, digest, require, validate_archive
+from .core import MAX_EXPANDED, REPOSITORY, Delivery, DeliveryError, digest, require, served_assets, validate_archive
 from .github_intake import GitHub, WORKFLOW_ID, snapshot
 from .store import S3Store
 
@@ -94,8 +94,23 @@ def automatic_prepare(client, delivery, directory, retry=None):
         artifact = detail['artifact']
         raw = client.download(artifact['id'], directory / 'original.zip')
         require(len(raw) == artifact['size_in_bytes'], 'ARTIFACT_SIZE_MISMATCH')
-        return prepare_archive(delivery, raw, detail['proof'], retry)
+        return prepare_discovered(delivery, raw, detail['proof'], retry)
     return None
+
+
+def prepare_discovered(delivery, raw, proof, retry=None):
+    # The first pointer predates A6 journals. Verify the live pair without asking to promote it to itself.
+    files = validate_archive(raw, proof)
+    candidate = files[0]
+    context = delivery.context()
+    if context['pointer']['version'] == candidate['id']:
+        hashes = {name: digest(value) for name, value in served_assets(*files).items()}
+        delivery.allowed(candidate, context, proof['archive_sha256'])
+        delivery.verify_evidence(candidate, context, proof['archive_sha256'], hashes)
+        require(hashes == context['pointer']['hashes'], 'LIVE_ASSETS_CHANGED')
+        delivery.verify_assets(context['pointer'])
+        return None
+    return prepare_archive(delivery, raw, proof, retry)
 
 
 def matching_artifacts(client, prefix, run):
@@ -142,6 +157,10 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+       "img-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
+
+
 def site_verifier(origin):
     require(origin and re.fullmatch(r'https://[a-zA-Z0-9][a-zA-Z0-9.-]*', origin), 'SITE_ORIGIN_REQUIRED')
     opener = build_opener(NoRedirect())
@@ -155,6 +174,8 @@ def site_verifier(origin):
                 body = response.read(MAX_EXPANDED + 1)
                 require(response.status == 200 and len(body) <= MAX_EXPANDED
                         and response.headers.get('X-Frontend-Version') == version
+                        and (path != '/' or (response.headers.get('Cache-Control') == 'no-store'
+                             and response.headers.get('Content-Security-Policy') == CSP))
                         and digest(body) == pointer['hashes'][name], 'SERVED_VERSION_UNVERIFIED')
 
     return verify
@@ -165,6 +186,21 @@ def summarize(request, path):
         out.write('### Frontend production approval\n\n')
         for key, value in asdict(request).items():
             out.write(f'- **{key}** `{value if value != "" else "none"}`\n')
+
+
+def serving_identity(page, bucket):
+    from .mode_control import BUCKET, MODE, RECEIPT, configuration, config_identity, env
+
+    current = configuration(page)
+    identity = config_identity(current)
+    variables = env(current)
+    if variables.get(MODE) == 'embedded':
+        require(BUCKET not in variables and re.fullmatch('[a-f0-9]{64}', variables.get(RECEIPT, '')),
+                'EMBEDDED_RECOVERY_UNCONFIRMED')
+        return dict(identity, receipt=variables[RECEIPT])
+    require(identity['mode'] == 'remote' and variables.get(BUCKET) == bucket
+            and variables.get(RECEIPT), 'REMOTE_MODE_REQUIRED')
+    return identity
 
 
 def configured_delivery(controller_sha):
@@ -180,7 +216,8 @@ def configured_delivery(controller_sha):
 
     store = S3Store(client, os.environ['RELEASE_BUCKET'])
     verifier = CompatibilityVerifier(store, os.environ.get('FRONTEND_COMPATIBILITY_PUBLIC_KEY'), policy, settings(os.environ)[1])
-    return Delivery(store, policy, verifier, controller_sha)
+    page = boto3.client('lambda', region_name='us-east-1')
+    return Delivery(store, policy, verifier, controller_sha, mode_reader=lambda: serving_identity(page, store.bucket))
 
 
 def main():
