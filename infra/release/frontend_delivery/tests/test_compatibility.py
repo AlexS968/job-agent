@@ -566,8 +566,9 @@ class CompatibilityTest(unittest.TestCase):
                 data[2] = {'total_count': 2, 'jobs': [probe_job, {**job, 'started_at': probe_job['started_at']}]}
             client = Mock()
             client.get.side_effect = data
-            log = MARKER.encode() + encoded(log_marker)
-            client.read_bytes.side_effect = [log + b'\n' + log if mutate == 'marker ambiguity' else log, blob]
+            log = MARKER + encoded(log_marker).decode()
+            client.publication_log.return_value = log + '\n' + log if mutate == 'marker ambiguity' else log
+            client.read_bytes.return_value = blob
             store = Mock()
             store.json.side_effect = [(self.backend, self.tag), (self.journal, 'journal'), (self.backend, self.tag)]
             if mutate == 'deployment':
@@ -576,7 +577,10 @@ class CompatibilityTest(unittest.TestCase):
                 store.json.side_effect = [(self.backend, self.tag),
                                           ({**self.journal, 'unrelated_changed': True}, 'journal'),
                                           (self.backend, self.tag)]
-            return seal_verified(client, store, self.private, CONTROLLER, WORKFLOW_ID, RUN_ID, attempt, ARTIFACT_ID)
+            result = seal_verified(client, store, self.private, CONTROLLER, WORKFLOW_ID, RUN_ID, attempt, ARTIFACT_ID)
+            client.publication_log.assert_called_once_with(JOB_ID)
+            client.read_bytes.assert_called_once_with(f'repos/AlexS968/job-agent/actions/artifacts/{ARTIFACT_ID}/zip', 32768)
+            return result
         self.assert_accepted(signed())
         for fault in ('attempt', 'job', 'bytes', 'deployment', 'journal digest', 'workflow path', 'workflow id',
                       'controller sha', 'run failure', 'lineage', 'artifact name', 'timestamps', 'marker ambiguity'):

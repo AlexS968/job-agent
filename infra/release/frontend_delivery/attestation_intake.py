@@ -1,14 +1,19 @@
 """Read-only intake for the isolated backend probe and its publication report."""
+from http.client import HTTPException, HTTPSConnection
 from io import BytesIO
+import os
 import re
 import subprocess
+from time import monotonic
+from urllib.parse import urljoin, urlsplit
 from zipfile import ZipFile
 
 from .compatibility import INVALID, WORKFLOW_PATH, WORKFLOW_REF, backend_identity, reduced_deployment, timestamp, verify_deployment, verify_report
-from .core import digest, encoded, require, strict_json
+from .core import DeliveryError, digest, encoded, require, strict_json
 from .github_intake import GitHub, collection
 from .workflow_entry import BACKEND_ID, BACKEND_REPOSITORY
 
+LOG_LIMIT = 1_000_000
 REPORT_LIMIT = 8192
 JOURNAL_LIMIT = 2_000_000
 ARTIFACT_LIMIT = 32768
@@ -35,12 +40,68 @@ class DeploymentReader:
         return strict_json(raw), result['ETag']
 
 
+def _read_log(response):
+    require(response.status == 200 and not response.headers.get('Content-Range'), INVALID)
+    require(response.getheader('Transfer-Encoding') is None or response.chunked, INVALID)
+    length = response.getheader('Content-Length')
+    if length is not None:
+        require(not response.chunked and re.fullmatch(r'[0-9]+', length)
+                and 0 < int(length) <= LOG_LIMIT, INVALID)
+    raw = response.read(LOG_LIMIT)
+    if length is not None:
+        require(len(raw) == int(length), INVALID)
+    elif len(raw) == LOG_LIMIT and response.chunked:
+        # Parse the final chunk header without consuming more payload. peek() hides IncompleteRead.
+        response.read(0)
+        require(response.isclosed(), INVALID)
+    elif len(raw) == LOG_LIMIT:
+        require(not response.peek(1), INVALID)
+    require(raw, INVALID)
+    return raw.decode('utf-8')
+
+
 class BackendGitHub(GitHub):
     @staticmethod
     def command(endpoint):
         require(endpoint.startswith('repos/' + BACKEND_REPOSITORY + '/')
                 and re.fullmatch(r'[A-Za-z0-9_/.?=&-]+', endpoint) and '..' not in endpoint, INVALID)
         return ['gh', 'api', '--hostname', 'github.com', '--method', 'GET', endpoint]
+
+    @staticmethod
+    def publication_log(job_id):
+        token = os.environ.get('GH_TOKEN')
+        require(positive(job_id) and token, INVALID)
+        url = f'https://api.github.com/repos/{BACKEND_REPOSITORY}/actions/jobs/{job_id}/logs'
+        deadline = monotonic() + 30
+        try:
+            for hop in range(5):
+                target = urlsplit(url)
+                require(target.scheme == 'https' and target.hostname and target.username is None
+                        and target.port in (None, 443) and not target.fragment, INVALID)
+                headers = {'User-Agent': 'job-agent-attestation'}
+                if hop == 0:
+                    headers['Authorization'] = 'Bearer ' + token
+                remaining = deadline - monotonic()
+                require(remaining > 0, INVALID)
+                connection = HTTPSConnection(target.hostname, timeout=remaining)
+                try:
+                    path = target.path or '/'
+                    connection.request('GET', path + ('?' + target.query if target.query else ''), headers=headers)
+                    response = connection.getresponse()
+                    if response.status in (301, 302, 303, 307, 308):
+                        locations = response.headers.get_all('Location', [])
+                        require(len(locations) == 1 and locations[0].strip(), INVALID)
+                        url = urljoin(url, locations[0])
+                        continue
+                    log = _read_log(response)
+                    require(monotonic() <= deadline, INVALID)
+                    return log
+                finally:
+                    connection.close()
+        except (HTTPException, OSError, ValueError):
+            # Neither signed redirect URLs nor response bytes belong in a traceback.
+            raise DeliveryError(INVALID) from None
+        raise DeliveryError(INVALID)
 
     def read_bytes(self, endpoint, limit):
         result = subprocess.run(self.command(endpoint), capture_output=True, timeout=30, check=False)
@@ -75,7 +136,7 @@ def receipt_report(client, revision, workflow_id, run_id, attempt, artifact_id):
     probe_job, job = successful(PROBE_JOB), successful(JOB_NAME)
     # GitHub's artifact lineage has no attempt number. The pinned publication job emits
     # this marker from its upload result, after the isolated browser job and with no candidate execution.
-    logs = client.read_bytes(prefix + f'jobs/{job["id"]}/logs', 1_000_000).decode()
+    logs = client.publication_log(job['id'])
     markers = [line[line.index(MARKER) + len(MARKER):] for line in logs.splitlines() if MARKER in line]
     require(len(markers) == 1, INVALID)
     marker = strict_json(markers[0])
