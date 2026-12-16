@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 import zipfile
+from urllib.error import URLError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from .core import MAX_ARCHIVE, REPOSITORY, REPOSITORY_ID, WORKFLOW, Delivery, DeliveryError, digest, require, validate_archive
 from .discovery import evidence, poll
 from .store import LocalStore
@@ -15,8 +17,36 @@ WORKFLOW_ID = 453649146
 MAX_JSON = 2_000_000
 
 
+class NoChecksRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def public_checks(endpoint):
+    require(re.fullmatch(r'repos/' + re.escape(REPOSITORY)
+                         + r'/commits/[a-f0-9]{40}/check-runs\?filter=latest&per_page=100', endpoint),
+            'GITHUB_ENDPOINT_INVALID')
+    request = Request('https://api.github.com/' + endpoint, method='GET', headers={
+        'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'job-agent-public-checks',
+    })
+    # A fresh opener excludes ambient auth handlers and credential-bearing proxies.
+    opener = build_opener(ProxyHandler({}), NoChecksRedirect())
+    try:
+        with opener.open(request, timeout=30) as response:
+            require(response.status == 200, 'GITHUB_GET_FAILED')
+            raw = response.read(MAX_JSON + 1)
+    except (OSError, URLError):
+        raise DeliveryError('GITHUB_TRANSPORT_UNAVAILABLE') from None
+    require(len(raw) <= MAX_JSON, 'GITHUB_JSON_LIMIT')
+    try:
+        return json.loads(raw)
+    except (ValueError, UnicodeError):
+        raise DeliveryError('GITHUB_JSON_INVALID') from None
+
+
 class GitHub:
-    """Use existing gh credentials; this class only permits GET to the fixed repository."""
+    """Fixed-repository GETs with anonymous public checks and authenticated Actions."""
     @staticmethod
     def command(endpoint):
         require(endpoint.startswith('repos/' + REPOSITORY + '/') and '..' not in endpoint
@@ -24,6 +54,8 @@ class GitHub:
         return ['gh', 'api', '--hostname', 'github.com', '--method', 'GET', endpoint]
 
     def get(self, endpoint):
+        if '/check-runs' in endpoint:
+            return public_checks(endpoint)
         try:
             result = subprocess.run(self.command(endpoint), capture_output=True, timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired):
