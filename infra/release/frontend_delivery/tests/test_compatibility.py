@@ -57,8 +57,22 @@ root.querySelector('button').onclick = async () => {
   if (data.action !== 'inventory' || !data.dictionaryVersion || !data.inventoryRevision) throw Error('Skills contract');
   main.textContent = data.items[0].name;
   const save = document.createElement('button');
-  save.textContent = 'Save assessment';
-  main.append(save);
+  const edit = document.createElement('button');
+  edit.ariaLabel = 'Edit ' + data.items[0].name;
+  edit.textContent = 'Edit';
+  main.append(edit);
+  edit.onclick = async () => {
+    const response = await get('/vacancies?view=skills&action=assessment&skillId=' + data.items[0].skillId);
+    if (response.skill.skillId !== data.items[0].skillId) throw Error('assessment identity');
+    const form = document.createElement('section');
+    form.className = 'skill-editor-row';
+    form.innerHTML = '<label>Class</label><label>Level<select><option></option><option>0</option></select></label>';
+    save.textContent = 'Save';
+    save.disabled = true;
+    form.querySelector('select').onchange = e => { save.disabled = e.target.value !== '0'; };
+    form.append(save);
+    main.append(form);
+  };
   const request = JSON.stringify({action:'skills_v2_assess', profile:'alex-de', requestId:crypto.randomUUID(),
     expectedRevision:data.inventoryRevision, skillId:data.items[0].skillId, payload:{scale:"v2.0",level:0,fact:null,classification:null,source:"self",from:[],dictionaryVersion:data.dictionaryVersion}});
   save.onclick = async () => {
@@ -71,7 +85,7 @@ root.querySelector('button').onclick = async () => {
       const confirmed = await response.json();
       if (response.status !== 200 || !confirmed.replayed ||
           confirmed.request.requestId !== JSON.parse(request).requestId) throw Error('retry contract');
-      save.textContent = 'Assessment saved';
+      save.textContent = 'Server confirmed the earlier save';
     }
   };
 };
@@ -248,6 +262,12 @@ class CompatibilityTest(unittest.TestCase):
         from infra.page import test_skills_handler
         from infra.page.test_handler import event
         fixture = SkillsFixture(test_skills_handler)
+        args = {'skillId': test_skills_handler.SKILL, 'limit': 20, 'offset': 0}
+        editor = strict_json(fixture.assessment_response(args)[0][0]['stringValue'])
+        self.assertEqual(editor['skill']['skillId'], fixture.inventory['items'][0]['skillId'])
+        self.assertEqual(editor['v2Revision'], fixture.write['request']['expectedRevision'])
+        with self.assertRaisesRegex(DeliveryError, 'PROBE_EDITOR_IDENTITY'):
+            fixture.assessment_response(dict(args, skillId=None))
         # Call through the class fixture environment, matching the deployed contract.
         case = test_skills_handler.SkillsHandlerTest()
         case.setUp()
@@ -575,6 +595,98 @@ class CompatibilityTest(unittest.TestCase):
         self.assertEqual('pass', negative['checks']['vacancies-normal-excluded'])
         self.assertEqual('fail', negative['checks']['skills-inventory'])
         self.assertEqual('not_run', negative['checks']['protected-write-idempotent-retry'])
+
+    def first(self, owner='1'*40):
+        from ..cutover import bootstrap_pointer
+        files = validate_archive(self.raw, self.proof)
+        bootstrap_pointer(self.store, self.lambda_client, self.policy, self.verifier, self.pair['candidate'],
+                          served_assets(*files), digest(self.raw), owner,
+                          lambda: (self.backend, self.tag, self.journal))
+
+    def interrupt_first(self, lose=True):
+        self.publish(self.signed())
+        self.store.delete('pointer.json', self.store.get('pointer.json')[1])
+        put = self.store.put
+
+        def lost(key, value, **options):
+            tag = put(key, value, **options)
+            if key == 'pointer.json':
+                self.assertEqual({'create': True}, options)
+                raise WriteUnknown('lost')
+            return tag
+
+        interrupt = (patch.object(self.store, 'put', side_effect=lost) if lose else
+                     patch.object(self.store, 'release_if_owned', side_effect=WriteUnknown('stopped')))
+        with interrupt, self.assertRaises(WriteUnknown):
+            self.first()
+        return self.store.get('pointer.json')
+
+    def test_first_pointer_recovers_lost_response_without_any_rewrite(self):
+        before = self.interrupt_first()
+        with patch.object(self.store, 'put', side_effect=AssertionError('unexpected write')):
+            self.first()
+        self.assertEqual(before, self.store.get('pointer.json'))
+        self.assertTrue(self.store.acquire('b'*40))
+
+    def test_first_pointer_stop_before_unlock_requires_original_run_and_exact_assets(self):
+        before = self.interrupt_first(False)
+        with self.assertRaises(DeliveryError):
+            self.first('2'*40)
+        path = 'versions/' + self.pair['candidate'] + '/style.css'
+        raw, tag = self.store.get(path)
+        changed = self.store.put(path, b'wrong', tag=tag)
+        with self.assertRaises(DeliveryError):
+            self.first()
+        self.store.put(path, raw, tag=changed)
+        self.first()
+        self.assertEqual(before, self.store.get('pointer.json'))
+        self.assertTrue(self.store.acquire('b'*40))
+
+    def test_first_pointer_rejects_foreign_and_replaced_lock(self):
+        before = self.interrupt_first()
+        lock, tag = self.store.get('active.json')
+        tag = self.store.put('active.json', encoded({'release': 'b'*40}), tag=tag)
+        with self.assertRaises(DeliveryError):
+            self.first()
+        replacement = self.store.put('active.json', lock, tag=tag)
+        with self.assertRaisesRegex(DeliveryError, 'BOOTSTRAP_INTENT_CHANGED'):
+            self.first()
+        self.assertEqual((lock, replacement), self.store.get('active.json'))
+        self.assertEqual(before, self.store.get('pointer.json'))
+
+    def test_first_pointer_refuses_changed_journal_signature_or_pointer(self):
+        _, tag = self.interrupt_first()
+        self.journal['changed'] = True
+        with self.assertRaisesRegex(DeliveryError, 'BOOTSTRAP_JOURNAL_CHANGED'):
+            self.first()
+        del self.journal['changed']
+        original = self.signed()
+        self.publish(self.signed(False))
+        with self.assertRaisesRegex(DeliveryError, INVALID):
+            self.first()
+        self.publish(original)
+        self.store.put('pointer.json', encoded({'version': 'wrong'}), tag=tag)
+        with self.assertRaises(DeliveryError):
+            self.first()
+        self.assertTrue(self.store.get('active.json')[0])
+
+    def test_signed_first_pointer_is_create_only_and_preserves_embedded_mode(self):
+        from ..cutover import DEPLOYED
+        self.assertNotEqual(DEPLOYED, self.backend['revision'])
+        self.publish(self.signed())
+        self.store.delete('pointer.json', self.store.get('pointer.json')[1])
+        self.first()
+        pointer = self.store.get('pointer.json')
+        with self.assertRaises(DeliveryError):
+            self.first()
+        self.assertIsNone(self.store.get('active.json')[0])
+        self.assertEqual(pointer, self.store.get('pointer.json'))
+        self.assertFalse(self.lambda_client.updates)
+        from ..workflow_entry import prepare_discovered
+        self.assertIsNone(prepare_discovered(self.delivery, self.raw, self.proof))
+        self.publish(self.signed(False))
+        with self.assertRaisesRegex(DeliveryError, INVALID):
+            prepare_discovered(self.delivery, self.raw, self.proof)
 
     def test_signed_fixture_pair_is_accepted_by_both_consumers(self):
         self.assert_accepted(self.signed())

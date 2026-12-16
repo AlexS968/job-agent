@@ -408,6 +408,15 @@ class Controller:
         self.state['phase']='restored'; self.checkpoint(); self.store.finish(self.revision)
         self.summary({'revision':self.revision,'status':'RESTORED_WITHOUT_DEPLOYMENT','migration_rollback':False})
 
+    def frontend_fence(self):
+        from .frontend_delivery.mode_control import configuration, config_identity
+        return config_identity(configuration(self.client('lambda')))
+
+    def verify_frontend_fence(self):
+        if self.config.get('publish_frontend_backend_receipt') is True:
+            require(self.manifest.get('frontend_fence') == self.frontend_fence(),
+                    'FRONTEND_MODE_CHANGED_REAPPROVAL_REQUIRED')
+
     def prepare(self):
         self.verify_github()
         self.verify_environment()
@@ -463,6 +472,7 @@ class Controller:
         for name, value in latest['migrations'].items():
             require(migrations.get(name) == value, 'APPLIED_MIGRATION_CHANGED')
         pending = sorted(set(migrations)-set(latest['migrations']), key=lambda n: int(n.split('__')[0][1:]))
+        frontend_fence = self.frontend_fence() if self.config.get('publish_frontend_backend_receipt') is True else None
         original = self.original()
         # Shared-image replacement retains currently recorded flags and private inputs.
         inputs = copy.deepcopy(self.config['inputs']); inputs['image_digest'] = image
@@ -486,6 +496,8 @@ class Controller:
             self.tf(['plan', '-input=false', '-var-file='+str(self.root/'inputs.json'), '-out='+str(self.root/'release.tfplan')], 'plan.log')
             self.tf(['show', '-json', str(self.root/'release.tfplan')], 'plan.json')
             return {'sha256': digest((self.root/'release.tfplan').read_bytes())}
+        if frontend_fence:
+            manifest['frontend_fence'] = frontend_fence
         self.operation('plan', plan, repeatable=True)  # Read-only; a fresh hash always requires approval.
         manifest['plan_json_sha256']=digest((self.root/'plan.json').read_bytes())
         plan_json=json.loads((self.root/'plan.json').read_text())
@@ -836,6 +848,7 @@ class Controller:
             with zipfile.ZipFile(self.root/'release.tfplan') as z: saved = json.loads(z.read('tfstate'))
             live = json.loads((self.root/'state-before.json').read_text())
             require((saved['serial'], saved['lineage']) == (live['serial'], live['lineage']), 'STALE_PLAN_REAPPROVAL_REQUIRED')
+            self.verify_frontend_fence()
             self.verify_operational_state(original)
         if self.state['phase'] == 'verified':
             self.verify_live(original)
@@ -872,11 +885,15 @@ class Controller:
             def apply():
                 (self.root/'apply-before.json').write_bytes((self.root/'state-before.json').read_bytes()); self.upload('apply-before.json')
                 try:
+                    self.verify_frontend_fence()
                     self.tf(['apply', '-input=false', str(self.root/'release.tfplan')], 'apply.log')
                 except ReleaseError as error:
                     if str(error)=='COMMAND_FAILED':
                         self.state['apply_failed_exit']=True; self.checkpoint()
                     raise
+                if self.manifest.get('frontend_fence'):
+                    require(self.frontend_fence()['mode'] == self.manifest['frontend_fence']['mode'],
+                            'FRONTEND_MODE_CHANGED_DURING_APPLY')
                 return {'exit_code': 0}
             (self.root/'apply-before-live.json').write_bytes(encoded(self.refreshed_values('apply-before-refresh'))); self.upload('apply-before-live.json')
             self.operation('apply', apply, reconcile_apply)  # Never reissue an uncertain apply.

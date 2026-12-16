@@ -196,6 +196,9 @@ def main():
         print(json.dumps({'operation': result, 'approval': digest(encoded(result))}))
     else:
         apply(client, controller, request, approval, store, policy, compatibility)
+        if mode == 'remote':
+            from .workflow_entry import site_verifier
+            site_verifier(os.environ.get('FRONTEND_SITE_ORIGIN'))(request['remote']['pointer'])
         print('Frontend serving mode confirmed')
 
 

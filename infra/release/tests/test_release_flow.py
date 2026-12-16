@@ -77,7 +77,9 @@ class FlowTest(unittest.TestCase):
         l.get_function_concurrency.side_effect=lambda **k:({'ReservedConcurrentExecutions':runtime['concurrency']} if runtime['concurrency'] is not None else {})
         def configuration(**k):
             key=next(key for key,v in LAMBDAS.items() if v[1]==k['FunctionName'] or (key=='page' and k['FunctionName'].endswith('vacancy-feedback')))
-            return {'State':'Active','LastUpdateStatus':'Successful','CodeSha256':base64.b64encode(bytes.fromhex(c.manifest['artifacts'][key]['sha256'])).decode()}
+            source = c.manifest if hasattr(c, 'manifest') else baseline
+            return {'FunctionName':k['FunctionName'], 'RevisionId':'page-revision',
+                    'State':'Active','LastUpdateStatus':'Successful','CodeSha256':base64.b64encode(bytes.fromhex(source['artifacts'][key]['sha256'])).decode()}
         l.get_function_configuration.side_effect=configuration
         def sql(statement):
             self.assertTrue(statement.startswith('SELECT '),'Unexpected mutation: '+statement)
@@ -264,6 +266,13 @@ class FlowTest(unittest.TestCase):
                     self.assertEqual(pointer_before_resume, controller.store.get('frontend/backend.json'))
                 self.assertEqual(1, controller.apply_count)
                 self.assertIsNone(controller.store.json('active.json')[0])
+
+    def test_changed_page_configuration_prevents_saved_apply(self):
+        with self.receipt_flow() as (controller, approval):
+            with patch.object(controller, 'frontend_fence', return_value={'revision': 'different'}):
+                with self.assertRaisesRegex(ReleaseError, 'FRONTEND_MODE_CHANGED_REAPPROVAL_REQUIRED'):
+                    controller.deploy(approval)
+            self.assertEqual(controller.apply_count, 0)
 
     def test_outstanding_receipt_blocks_frontend_then_invalidates_its_approval(self):
         from infra.release.frontend_delivery.core import Delivery, DeliveryError, WriteRejected

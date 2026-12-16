@@ -94,7 +94,7 @@
         "id-token": "write"
       },
       "concurrency": {
-        "group": "job-agent-frontend-mode-${{ needs.describe.outputs.mode }}",
+        "group": "job-agent-production",
         "cancel-in-progress": false,
         "queue": "max"
       },
@@ -128,7 +128,8 @@
           "env": {
             "RELEASE_BUCKET": "${{ vars.RELEASE_BUCKET }}",
             "FRONTEND_COMPATIBILITY_PUBLIC_KEY": "${{ vars.FRONTEND_COMPATIBILITY_PUBLIC_KEY }}",
-            "FRONTEND_COMPATIBILITY_WORKFLOW_ID": "${{ vars.FRONTEND_COMPATIBILITY_WORKFLOW_ID }}"
+            "FRONTEND_COMPATIBILITY_WORKFLOW_ID": "${{ vars.FRONTEND_COMPATIBILITY_WORKFLOW_ID }}",
+            "FRONTEND_SITE_ORIGIN": "${{ vars.FRONTEND_SITE_ORIGIN }}"
           }
         }
       ]

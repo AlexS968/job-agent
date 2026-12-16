@@ -123,12 +123,12 @@ class PermissionTest(unittest.TestCase):
 
     def test_versions_allow_only_create_only_put(self):
         key = ROOT + 'versions/a/app.js'
-        self.assertEqual(decision('preparation', 's3:PutObject', key, {'s3:if-none-match': '*'}), 'allowed')
+        self.assertEqual(decision('promotion', 's3:PutObject', key, {'s3:if-none-match': '*'}), 'allowed')
         for context in [{}, {'s3:if-match': 'etag'}, {'s3:if-none-match': ''}, {'s3:if-none-match': 'etag'}]:
-            self.assertEqual(decision('preparation', 's3:PutObject', key, context, BROAD_PUT), 'explicitDeny')
+            self.assertEqual(decision('promotion', 's3:PutObject', key, context, BROAD_PUT), 'explicitDeny')
 
     def test_other_roles_cannot_create_or_replace_versions_even_with_broader_allow(self):
-        for role in ['promotion', 'static_reader', 'backend_receipt_publisher']:
+        for role in ['preparation', 'static_reader', 'backend_receipt_publisher']:
             self.assertEqual(decision(role, 's3:PutObject', ROOT + 'versions/a/app.js',
                                       {'s3:if-none-match': '*'}, BROAD_PUT), 'explicitDeny')
 
@@ -147,14 +147,34 @@ class PermissionTest(unittest.TestCase):
         for role in ['static_reader', 'preparation', 'backend_receipt_publisher']:
             self.assertEqual(decision(role, 's3:PutObject', key, {'s3:if-match': 'etag'}, BROAD_PUT), 'explicitDeny')
 
-    def test_guardrails_are_limited_to_version_and_pointer_resources(self):
+    def test_staged_assets_require_create_only_even_with_broader_journal_grants(self):
+        role_only = policies()
+        role_only['bucket_guardrails']['Statement'] = []
+        for suffix in ('app.js', 'index.html', 'style.css', 'overlap.json'):
+            path = ROOT + 'candidates/assets/' + 'a'*64 + '/' + suffix
+            create = {'s3:if-none-match': '*'}
+            self.assertEqual(decision('preparation', 's3:PutObject', path, create), 'allowed')
+            for context in ({}, {'s3:if-match': 'tag'}, {'s3:if-none-match': 'wrong'}):
+                for matrix in (None, role_only):
+                    self.assertEqual(decision('preparation', 's3:PutObject', path, context, BROAD_PUT, matrix),
+                                     'explicitDeny')
+            self.assertEqual(decision('promotion', 's3:PutObject', path, create, BROAD_PUT), 'explicitDeny')
+        journal = ROOT + 'candidates/' + 'a'*64 + '.json'
+        self.assertEqual(decision('preparation', 's3:PutObject', journal, create), 'allowed')
+        for role in ('preparation', 'promotion'):
+            self.assertEqual(decision(role, 's3:PutObject', journal, {'s3:if-match': 'tag'}), 'allowed')
+            self.assertEqual(decision(role, 's3:PutObject', journal), 'implicitDeny')
+
+    def test_guardrails_are_limited_to_staged_version_and_pointer_resources(self):
         for statement in policies()['bucket_guardrails']['Statement']:
             self.assertEqual(statement['Effect'], 'Deny')
             self.assertEqual(statement['Principal'], '*')
-            self.assertTrue(set(values(statement['Resource'])) <= {ROOT + 'versions/*', ROOT + 'pointer.json'})
-        for action in ['s3:PutObject', 's3:GetObject']:
-            self.assertEqual(decision('preparation', action, ROOT + 'candidates/a.json'), 'allowed')
-        self.assertEqual(decision('promotion', 's3:PutObject', BUCKET + '/release/active.json'), 'allowed')
+            self.assertTrue(set(values(statement['Resource'])) <= {
+                ROOT + 'versions/*', ROOT + 'pointer.json', ROOT + 'candidates/assets/*'})
+        self.assertEqual(decision('preparation', 's3:GetObject', ROOT + 'candidates/a.json'), 'allowed')
+        self.assertEqual(decision('promotion', 's3:PutObject', BUCKET + '/release/active.json'), 'implicitDeny')
+        self.assertEqual(decision('promotion', 's3:PutObject', BUCKET + '/release/active.json',
+                                  {'s3:if-none-match': '*'}), 'allowed')
 
     def test_original_unconditional_write_regression_is_detected(self):
         before = ({'Effect': 'Allow', 'Action': 's3:PutObject', 'Resource': ROOT + 'versions/*'},)
