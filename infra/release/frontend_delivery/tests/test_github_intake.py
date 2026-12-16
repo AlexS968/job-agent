@@ -1,13 +1,15 @@
 """Synthetic transport tests; real pinned ZIP evidence is kept outside Git."""
 import copy
 import json
+from io import BytesIO
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from ..core import DeliveryError
-from ..github_intake import GitHub, WORKFLOW_ID, collection, snapshot, verify
+from ..github_intake import GitHub, WORKFLOW_ID, NoChecksRedirect, collection, snapshot, verify
 from .support import archive
 
 
@@ -171,3 +173,82 @@ class GitHubIntakeTest(unittest.TestCase):
             with patch('infra.release.frontend_delivery.github_intake.MAX_JSON', 2):
                 with self.assertRaisesRegex(DeliveryError, 'GITHUB_JSON_LIMIT'):
                     GitHub().get('repos/AlexS968/job-agent-frontend/actions/runs/42')
+
+
+class PublicChecksTest(unittest.TestCase):
+    setUp = GitHubIntakeTest.setUp
+    snapshot = GitHubIntakeTest.snapshot
+
+    def anonymous(self, payload):
+        class Response(BytesIO):
+            status = 200
+        return patch('infra.release.frontend_delivery.github_intake.build_opener',
+                     return_value=Mock(open=Mock(return_value=Response(payload))))
+
+    def checks_endpoint(self):
+        return f'repos/AlexS968/job-agent-frontend/commits/{self.revision}/check-runs?filter=latest&per_page=100'
+
+    def test_public_checks_uses_no_credentials_or_proxy_and_preserves_sonar_validation(self):
+        original = self.client.get
+        def get(endpoint):
+            return GitHub().get(endpoint) if '/check-runs?' in endpoint else original(endpoint)
+        body = json.dumps(original(self.checks_endpoint())).encode()
+        with (
+            patch.dict(os.environ, {'GH_TOKEN': 'synthetic-secret', 'GITHUB_TOKEN': 'synthetic-secret',
+                                    'HTTPS_PROXY': 'https://user:synthetic-secret@proxy.test'}),
+            self.anonymous(body) as factory,
+            patch('subprocess.run') as authenticated,
+        ):
+            self.client.get = get
+            self.assertEqual('success', self.snapshot()['proof']['sonar'])
+            authenticated.assert_not_called()
+            proxy, redirects = factory.call_args.args
+            self.assertEqual({}, proxy.proxies)
+            self.assertIsNone(redirects.redirect_request(None, None, 302, 'redirect', {}, 'https://other.test'))
+            request = factory.return_value.open.call_args.args[0]
+            self.assertEqual('https://api.github.com/' + self.checks_endpoint(), request.full_url)
+            self.assertEqual('GET', request.get_method())
+            self.assertEqual({'accept', 'x-github-api-version', 'user-agent'},
+                             {key.lower() for key in request.headers})
+            self.assertNotIn('synthetic-secret', repr(request.headers))
+
+    def test_public_checks_fails_closed_for_transport_json_limit_and_endpoint(self):
+        from urllib.error import HTTPError, URLError
+        for error in (TimeoutError(), URLError('synthetic-secret'),
+                      HTTPError('https://api.github.com', 403, 'denied', {}, None)):
+            with patch('infra.release.frontend_delivery.github_intake.build_opener') as factory:
+                factory.return_value.open.side_effect = error
+                with self.assertRaisesRegex(DeliveryError, '^GITHUB_TRANSPORT_UNAVAILABLE$'):
+                    GitHub().get(self.checks_endpoint())
+        with self.anonymous(b'invalid'):
+            with self.assertRaisesRegex(DeliveryError, 'GITHUB_JSON_INVALID'):
+                GitHub().get(self.checks_endpoint())
+        with self.anonymous(b'1234'), patch('infra.release.frontend_delivery.github_intake.MAX_JSON', 3):
+            with self.assertRaisesRegex(DeliveryError, 'GITHUB_JSON_LIMIT'):
+                GitHub().get(self.checks_endpoint())
+        for endpoint in (self.checks_endpoint().replace('job-agent-frontend', 'other'),
+                         self.checks_endpoint() + '&token=private',
+                         self.checks_endpoint().replace(self.revision, 'main')):
+            with self.assertRaisesRegex(DeliveryError, 'GITHUB_ENDPOINT_INVALID'):
+                GitHub().get(endpoint)
+
+    def test_anonymous_sonar_missing_failed_ambiguous_or_incomplete_is_rejected(self):
+        original = self.client.get
+        sonar = original(self.checks_endpoint())['check_runs'][0]
+        cases = [
+            ({'total_count': 0, 'check_runs': []}, 'SONAR_NOT_SUCCESSFUL'),
+            ({'total_count': 1, 'check_runs': [{**sonar, 'conclusion': 'failure'}]}, 'SONAR_NOT_SUCCESSFUL'),
+            ({'total_count': 1, 'check_runs': [{**sonar, 'status': 'in_progress'}]}, 'SONAR_NOT_SUCCESSFUL'),
+            ({'total_count': 1, 'check_runs': [{**sonar, 'head_sha': 'f' * 40}]}, 'SONAR_NOT_SUCCESSFUL'),
+            ({'total_count': 1, 'check_runs': [{**sonar, 'app': {'slug': 'other'}}]}, 'SONAR_NOT_SUCCESSFUL'),
+            ({'total_count': 2, 'check_runs': [sonar, sonar]}, 'SONAR_NOT_SUCCESSFUL'),
+            ({'total_count': 2, 'check_runs': [sonar]}, 'GITHUB_COLLECTION_INCOMPLETE'),
+            ({'check_runs': 'wrong'}, 'GITHUB_COLLECTION_INVALID'),
+        ]
+        def get(endpoint):
+            return GitHub().get(endpoint) if '/check-runs?' in endpoint else original(endpoint)
+        self.client.get = get
+        for payload, reason in cases:
+            with self.subTest(payload=payload), self.anonymous(json.dumps(payload).encode()):
+                with self.assertRaisesRegex(DeliveryError, reason):
+                    self.snapshot()
