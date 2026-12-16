@@ -58,7 +58,9 @@ class FlowTest(unittest.TestCase):
         c.apply_count=0;c.lose_completion=False
         def tf(args,log):
             if args[0]=='plan':
-                with zipfile.ZipFile(c.root/'release.tfplan','w') as z:z.writestr('tfstate',json.dumps(state))
+                output, = (arg.removeprefix('-out=') for arg in args if arg.startswith('-out='))
+                with zipfile.ZipFile(output, 'w') as z:
+                    z.writestr('tfstate', json.dumps(state))
             elif args[:2]==['show','-json']:(c.root/log).write_bytes(encoded({'planned_values':{'root_module':{'resources':copy.deepcopy(state['resources'])},'runtime':copy.deepcopy(runtime)}} if 'refresh' in log else plan))
             elif args[:2]==['state','pull']:(c.root/log).write_bytes(encoded(state))
             elif args[0]=='apply':
@@ -149,6 +151,17 @@ class FlowTest(unittest.TestCase):
             self.assertEqual('false', controller.outputs.call_args.args[0]['deploy'])
             self.assertEqual((baseline, tag), controller.store.get('frontend/backend.json'))
             self.assertEqual((None, None), controller.store.get('active.json'))
+
+    def test_refresh_only_preserves_approved_plan(self):
+        with patch('zipfile.time.localtime', return_value=(2026, 1, 1, 0, 0, 0)) as clock, \
+                self.receipt_flow() as (controller, approval):
+            plan = controller.root / 'release.tfplan'
+            approved = plan.read_bytes()
+            clock.return_value = (2026, 1, 1, 0, 0, 2)
+            controller.refreshed_values('apply-before-refresh')
+            self.assertEqual(approved, plan.read_bytes())
+            self.assertEqual(approval['plan_sha256'], digest(plan.read_bytes()))
+            self.assertNotEqual(approved, (controller.root / 'apply-before-refresh.tfplan').read_bytes())
 
     def test_backend_receipt_is_disabled_by_default(self):
         with self.receipt_flow(enabled=False) as (controller, approval):

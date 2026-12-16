@@ -1,4 +1,11 @@
 {
   "environment": "production",
-  "production_pairs": []
+  "production_pairs": [
+    {
+      "candidate": "d1edf763058b1640f09af4dc90916f3c5aca121d92c9a774e774e7462ba70ef5",
+      "backend": "6c89251038cbd31297f3228f1a64d8b5b419ea11",
+      "archive_sha256": "1d930aac3a0280cc33603e3de337522079c4bd3b23257eeffd8a901e5ad8d09a",
+      "probe_sha": "426cb5a81e9c4ff2d9ae02df0777c2f599d6a83e"
+    }
+  ]
 }
