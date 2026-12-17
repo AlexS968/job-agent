@@ -103,7 +103,7 @@ class S3Store(Objects):
         return 'release/active.json' if name == 'active.json' else 'release/frontend/' + name
 
     def get(self, key):
-        if key == 'active.json' or re.fullmatch(r'candidates/[a-f0-9]{64}\.json', key):
+        if key in ('active.json', 'admission/registry.json', 'admission/initialization.json') or re.fullmatch(r'admission/operations/[a-f0-9]{64}\.json', key) or re.fullmatch(r'candidates/[a-f0-9]{64}\.json', key):
             path = self.key(key)
             result = self.client.list_objects_v2(Bucket=self.bucket, Prefix=path, MaxKeys=1)
             if result.get('KeyCount') == 0 and result.get('IsTruncated') is False:

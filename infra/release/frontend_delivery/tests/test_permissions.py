@@ -8,14 +8,14 @@ from ..store import S3Store
 
 BUCKET = 'arn:aws:s3:::policy-test-bucket'
 ROOT = BUCKET + '/release/frontend/'
-ROLES = ('static_reader', 'preparation', 'promotion', 'backend_receipt_publisher', 'mode_preflight')
+ROLES = ('static_reader', 'preparation', 'promotion', 'backend_receipt_publisher', 'mode_preflight', 'admission')
 ARNS = {role: 'arn:aws:iam::123456789012:role/test-' + role for role in ROLES}
 
 
 def policies():
     text = (Path(__file__).resolve().parents[1] / 'aws-permissions.json').read_text()
     for key, value in {'BUCKET': 'policy-test-bucket', 'PREPARATION_ROLE_ARN': ARNS['preparation'],
-                       'PROMOTION_ROLE_ARN': ARNS['promotion']}.items():
+                       'PROMOTION_ROLE_ARN': ARNS['promotion'], 'ADMISSION_ROLE_ARN': ARNS['admission']}.items():
         text = text.replace('${' + key + '}', value)
     return json.loads(text)
 
@@ -170,7 +170,8 @@ class PermissionTest(unittest.TestCase):
             self.assertEqual(statement['Effect'], 'Deny')
             self.assertEqual(statement['Principal'], '*')
             self.assertTrue(set(values(statement['Resource'])) <= {
-                ROOT + 'versions/*', ROOT + 'pointer.json', ROOT + 'candidates/assets/*'})
+                ROOT + 'versions/*', ROOT + 'pointer.json', ROOT + 'candidates/assets/*',
+                ROOT + 'admission/registry.json', ROOT + 'admission/initialization.json', ROOT + 'admission/operations/*.json'})
         self.assertEqual(decision('preparation', 's3:GetObject', ROOT + 'candidates/a.json'), 'allowed')
         self.assertEqual(decision('promotion', 's3:PutObject', BUCKET + '/release/active.json'), 'implicitDeny')
         self.assertEqual(decision('promotion', 's3:PutObject', BUCKET + '/release/active.json',
@@ -202,3 +203,12 @@ class PermissionTest(unittest.TestCase):
             self.assertIs(caught.exception, client.error)
         for code in ['NoSuchKey', '404']:
             self.assertEqual(S3Store(Client(code), 'policy-test-bucket').get('pointer.json'), (None, None))
+
+    def test_registry_cannot_be_deleted_or_written_by_an_unrelated_role(self):
+        key = ROOT + 'admission/registry.json'
+        self.assertEqual('allowed', decision('admission', 's3:PutObject', key, {'s3:if-match': 'actual'}))
+        self.assertEqual('explicitDeny', decision('promotion', 's3:PutObject', key,
+                                                 {'s3:if-match': 'actual'}, BROAD_PUT))
+        delete = ({'Effect': 'Allow', 'Action': 's3:DeleteObject*', 'Resource': '*'},)
+        for action in ('s3:DeleteObject', 's3:DeleteObjectVersion'):
+            self.assertEqual('explicitDeny', decision('admission', action, key, extra=delete))

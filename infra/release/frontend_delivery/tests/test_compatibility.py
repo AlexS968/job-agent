@@ -175,6 +175,130 @@ class CompatibilityTest(unittest.TestCase):
         return mode.plan(self.lambda_client, CONTROLLER, 'remote', self.store, policy,
                          CompatibilityVerifier(self.store, self.verifier.public_key, policy, WORKFLOW_ID))
 
+    def _registry_pair(self, version, archive_digest, hashes, first=False):
+        from ..admission_registry import apply, plan
+        from ..compatibility import EXTENDED_CHECKS
+        pair = subject(version, archive_digest, self.backend, self.tag, hashes, digest(encoded(self.journal)))
+        seed = self.report(pair=pair)
+        receipt = record(pair, seed['execution'], seed['fixtures'],
+                         dict.fromkeys(EXTENDED_CHECKS, 'pass'), schema=4)
+        envelope = {**self.signed(pair=pair), 'receipt': receipt}
+        unsigned = {key: value for key, value in envelope.items() if key != 'signature'}
+        envelope['signature'] = base64.b64encode(self.private.sign(DOMAIN + encoded(unsigned))).decode()
+        slot = receipt_key(pair, CONTROLLER, WORKFLOW_ID, self.private.public_key().public_bytes_raw())
+        self.store.immutable(slot, encoded(envelope))
+        entry, = self.admission(pair)['production_pairs']
+        def prove(_):
+            policy = self.admission(pair)
+            proof = CompatibilityVerifier(self.store, self.public, policy, WORKFLOW_ID)(
+                version, archive_digest, self.backend, self.tag, hashes)
+            return dict(a5_etag=self.tag, proof=digest(encoded(proof)), hashes=hashes, schema=4)
+        operation = plan(self.store, 'initialize' if first else 'admit', entry, CONTROLLER, prove)
+        apply(self.store, operation, digest(encoded(operation)), CONTROLLER, prove)
+        return entry
+
+    def _registry_controller(self):
+        from ..admission_registry import production_policy
+        def read():
+            return production_policy(self.store)
+        policy = read()
+        return Delivery(self.store, policy, CompatibilityVerifier(self.store, self.public, policy, WORKFLOW_ID),
+                        CONTROLLER, current_policy=read,
+                        mode_reader=lambda: {'mode': 'remote', 'revision': 'one', 'package': 'fixed'})
+
+    def test_registry_lifecycle_after_backend_change_and_revocation(self):
+        from ..admission_registry import apply, plan
+        from ..workflow_entry import rollback_description
+        for changes_backend in (False, True):
+            with self.subTest(changes_backend=changes_backend):
+                if changes_backend:
+                    self.setUp()
+                original, _ = self.store.json('pointer.json')
+                a = self._registry_pair(original['version'], '7' * 64, original['hashes'], first=True)
+                b = self._registry_pair(self.pair['candidate'], self.pair['archive_sha256'], self.pair['served_hashes'])
+                delivery = self._registry_controller()
+                prepared = prepare_archive(delivery, self.raw, self.proof)
+                execute(delivery, prepared, lambda _: None)
+                promoted, promoted_tag = self.store.json('pointer.json')
+                assets = {name: self.store.get(f"versions/{promoted['version']}/{name}")
+                          for name in promoted['hashes']}
+                if changes_backend:
+                    self.assertTrue(self.store.acquire('e' * 40))
+                    self.backend, operation = self.deployment('e' * 40)
+                    self.tag = self.store.put('backend.json', encoded(self.backend), tag=self.tag)
+                    operation['result'] = {'etag': self.tag}
+                    self.journal = {'phase': 'complete', 'operations': {'frontend_backend_receipt': operation}}
+                    self.store.release('e' * 40)
+                    with self.assertRaises(DeliveryError):
+                        rollback_description(self._registry_controller(), b['candidate'])
+                    self.assertIsNone(self.store.json('active.json')[0])
+                    a = self._registry_pair(a['candidate'], a['archive_sha256'], original['hashes'])
+                    b = self._registry_pair(b['candidate'], b['archive_sha256'], promoted['hashes'])
+                delivery = self._registry_controller()
+                old_plan = rollback_description(delivery, b['candidate'])
+                for entry in (a, b):
+                    revoke = plan(self.store, 'revoke', entry, CONTROLLER, None)
+                    apply(self.store, revoke, digest(encoded(revoke)), CONTROLLER, None)
+                with self.assertRaises(DeliveryError):
+                    execute(delivery, old_plan, lambda _: None)
+                self.assertEqual((promoted, promoted_tag), self.store.json('pointer.json'))
+                self.assertIsNone(self.store.json('active.json')[0])
+                self._registry_pair(a['candidate'], a['archive_sha256'], original['hashes'])
+                delivery = self._registry_controller()
+                execute(delivery, rollback_description(delivery, b['candidate']), lambda _: None)
+                self.assertEqual(original, self.store.json('pointer.json')[0])
+                self._registry_pair(b['candidate'], b['archive_sha256'], promoted['hashes'])
+                delivery = self._registry_controller()
+                again = prepare_archive(delivery, self.raw, self.proof,
+                    {'candidate': b['candidate'], 'attempt': prepared.attempt})
+                self.assertNotEqual(prepared.approval, again.approval)
+                execute(delivery, again, lambda _: None)
+                self.assertEqual(promoted, self.store.json('pointer.json')[0])
+                self.assertEqual(assets, {name: self.store.get(f"versions/{promoted['version']}/{name}")
+                                          for name in promoted['hashes']})
+                self.assertTrue(self.store.acquire('6' * 40))
+
+    def test_registry_reprepares_a_completed_nonlive_artifact(self):
+        original, _ = self.store.json('pointer.json')
+        self._registry_pair(original['version'], '7' * 64, original['hashes'], first=True)
+        a = self._registry_pair(self.pair['candidate'], self.pair['archive_sha256'], self.pair['served_hashes'])
+        first = prepare_archive(self._registry_controller(), self.raw, self.proof)
+        execute(self._registry_controller(), first, lambda _: None)
+        raw, proof, pair = self.bundle(b'console.log("another synthetic client")')
+        self._registry_pair(pair['candidate'], pair['archive_sha256'], pair['served_hashes'])
+        second = prepare_archive(self._registry_controller(), raw, proof)
+        execute(self._registry_controller(), second, lambda _: None)
+        self.assertEqual('complete', self.store.json(f"candidates/{a['candidate']}.json")[0]['phase'])
+        request = prepare_archive(self._registry_controller(), self.raw, self.proof,
+                                  {'candidate': a['candidate'], 'attempt': first.attempt})
+        self.assertNotEqual(request.approval, first.approval)
+        execute(self._registry_controller(), request, lambda _: None)
+        self.assertEqual(a['candidate'], self.store.json('pointer.json')[0]['version'])
+
+    def test_registry_rollback_rechecks_target_under_original_lock(self):
+        from ..admission_registry import production_policy
+        from ..workflow_entry import rollback_description
+        original, _ = self.store.json('pointer.json')
+        a = self._registry_pair(original['version'], '7' * 64, original['hashes'], first=True)
+        self._registry_pair(self.pair['candidate'], self.pair['archive_sha256'], self.pair['served_hashes'])
+        delivery = self._registry_controller()
+        execute(delivery, prepare_archive(delivery, self.raw, self.proof), lambda _: None)
+        approved = rollback_description(delivery, self.pair['candidate'])
+        before = self.store.json('pointer.json')
+        read = delivery.current_policy
+        def drift():
+            policy = production_policy(self.store)
+            if self.store.json('active.json')[0]:
+                policy['production_pairs'].remove(a)
+            return policy
+        delivery.current_policy = drift
+        with self.assertRaises(DeliveryError):
+            execute(delivery, approved, lambda _: None)
+        delivery.current_policy = read
+        self.assertIsNone(self.store.json('active.json')[0])
+        self.assertEqual(before, self.store.json('pointer.json'))
+        self.assertEqual('complete', self.store.json(f"candidates/{self.pair['candidate']}.json")[0]['phase'])
+
     def test_receipt_rejection_before_a6_approval_and_a7_planning(self):
         tampered = self.signed()
         tampered['receipt']['execution']['run_id'] = 999

@@ -4,7 +4,6 @@ import hashlib
 from importlib import import_module
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import time
@@ -84,7 +83,8 @@ def confirmed(client, request, token, desired=None, wait=time.sleep):
     raise DeliveryError('MODE_UPDATE_UNCONFIRMED')
 
 
-def apply(client, controller, request, approval, store=None, policy=None, compatibility=None, wait=time.sleep):
+def apply(client, controller, request, approval, store=None, policy=None, compatibility=None, wait=time.sleep,
+          refresh_admission=None):
     require(isinstance(request, dict) and request.get('mode') in ('embedded', 'remote')
             and request.get('controller_sha') == controller and request.get('function') == FUNCTION
             and approval == digest(encoded(request)), 'MODE_APPROVAL_MISMATCH')
@@ -101,6 +101,11 @@ def apply(client, controller, request, approval, store=None, policy=None, compat
         raise
     release = False
     try:
+        if refresh_admission and mode == 'remote':
+            release = fresh_tag is not None
+            policy = refresh_admission()
+            compatibility.policy = policy
+            release = False
         observed = config_identity(current)
         variables = env(current)
         if variables.get(RECEIPT) == approval:
@@ -182,7 +187,9 @@ def main():
     store = policy = compatibility = None
     if mode == 'remote':
         store = S3Store(boto3.client('s3', region_name='us-east-1', config=config), os.environ['RELEASE_BUCKET'])
-        policy = json.loads(Path(__file__).with_name('production-policy.json').read_text())
+        from .admission_registry import production_policy
+
+        policy = production_policy(store)
 
         compatibility = CompatibilityVerifier(store, os.environ.get('FRONTEND_COMPATIBILITY_PUBLIC_KEY'), policy, settings(os.environ)[1])
 
@@ -195,7 +202,8 @@ def main():
         result = plan(client, controller, mode, store, policy, compatibility)
         print(json.dumps({'operation': result, 'approval': digest(encoded(result))}))
     else:
-        apply(client, controller, request, approval, store, policy, compatibility)
+        apply(client, controller, request, approval, store, policy, compatibility,
+              refresh_admission=(lambda: production_policy(store)) if mode == 'remote' else None)
         if mode == 'remote':
             from .workflow_entry import site_verifier
             site_verifier(os.environ.get('FRONTEND_SITE_ORIGIN'))(request['remote']['pointer'])

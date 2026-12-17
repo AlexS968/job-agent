@@ -5,7 +5,27 @@ const {spawn} = require('node:child_process');
 const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
 
-const [chrome, home, origin, cookie, normal, excluded, skill] = process.argv.slice(2);
+function selectInterestedDecision(documentRoot, ChangeEvent) {
+  for (const heading of documentRoot.querySelectorAll('h3')) {
+    if (heading.textContent.trim() !== 'Your decision') continue;
+    const editor = heading.closest('section');
+    if (!editor) continue;
+    const field = [...editor.querySelectorAll('select')].find(node =>
+      node.offsetWidth && !node.disabled && [...node.options].some(option => option.value === 'INTERESTED'));
+    if (!field) continue;
+    field.value = 'INTERESTED';
+    field.dispatchEvent(new ChangeEvent('change', {bubbles: true}));
+    return true;
+  }
+  return false;
+}
+
+if (require.main !== module) {
+  module.exports = {selectInterestedDecision};
+  return;
+}
+
+const [chrome, home, origin, cookie, normal, excluded, skill, mode] = process.argv.slice(2);
 const probe = new URL(origin);
 const checks = Object.fromEntries(['owner-read-boundary', 'vacancies-normal-excluded', 'skills-inventory',
   'protected-write-idempotent-retry'].map(name => [name, 'not_run']));
@@ -104,10 +124,35 @@ async function browserChecks() {
   const visible = text => 'document.body?.innerText.includes(' + JSON.stringify(text) + ')';
   const selector = 'Array.from(document.querySelectorAll("select")).find(node => Array.from(node.options).some(option => option.value === "EXCLUDED" && option.textContent === "Excluded by Skills"))';
   function click(text) {
-    const control = 'Array.from(document.querySelectorAll("button,a")).find(node => node.offsetWidth && node.textContent.trim() === ' + JSON.stringify(text) + ')';
+    const control = 'Array.from(document.querySelectorAll("button,a,summary")).find(node => node.offsetWidth && node.textContent.trim() === ' + JSON.stringify(text) + ')';
     return waitFor('(() => {const node = ' + control + '; if (!node || node.disabled) return false; node.click(); return true;})()', 'PROBE_CONTROL_MISSING: ' + text);
   }
 
+  function select(selector, value) {
+    return waitFor(`(() => {
+      const field = [...document.querySelectorAll(${JSON.stringify(selector)})].find(node =>
+        node.offsetWidth && [...node.options].some(option => option.value === ${JSON.stringify(value)}));
+      if (!field) return false;
+      field.value = ${JSON.stringify(value)};
+      field.dispatchEvent(new Event('change', {bubbles:true}));
+      return true;
+    })()`, 'PROBE_SELECT_MISSING');
+  }
+  async function decision() {
+    if (mode !== 'embedded' || !(await evaluate(visible('Save decision')))) await click('Decide');
+    await waitFor(`(${selectInterestedDecision.toString()})(document, Event)`, 'PROBE_DECISION_EDITOR_MISSING');
+    await click('Save decision');
+    await click('Retry saved request');
+    await waitFor(visible('Decision saved.'), 'PROBE_DECISION_RECEIPT');
+  }
+
+  if (mode === 'embedded') {
+    begin('embedded-authenticated');
+    await waitFor(visible(normal), 'PROBE_EMBEDDED_OWNER_READ');
+    await decision();
+    pass();
+    return;
+  }
   begin('vacancies-normal-excluded');
   await waitFor(visible(normal), 'PROBE_VACANCIES_NORMAL');
   await waitFor('(() => {const node = ' + selector + '; if (!node) return false; node.value = "EXCLUDED"; node.dispatchEvent(new Event("change", {bubbles:true})); return true;})()', 'PROBE_VACANCIES_SELECTOR');
@@ -135,6 +180,59 @@ async function browserChecks() {
   await click('Retry saved request');
   await waitFor(visible('confirmed the earlier save'), 'PROBE_WRITE_CONFIRMATION');
   pass();
+  if (mode === 'extended') {
+    await click('Vacancies');
+    await waitFor('Boolean(' + selector + ')', 'PROBE_VACANCIES_SELECTOR');
+    await select('select', 'NORMAL');
+    await waitFor(visible(normal), 'PROBE_DECISION_CARD');
+    begin('vacancy-decision-replay');
+    await decision();
+    pass();
+    begin('skills-override-replay');
+    await click('Details');
+    await click('Correct this requirement');
+    await select('details[open] select', '4');
+    await click('Save correction');
+    await waitFor(visible('Correction not confirmed'), 'PROBE_OVERRIDE_NOT_RETAINED');
+    await click('Skills');
+    await click('Retry saved request');
+    await waitFor(visible('confirmed the earlier save'), 'PROBE_OVERRIDE_RECEIPT');
+    pass();
+    begin('source-report');
+    await click('Source Report');
+    await waitFor(`Boolean(document.querySelector('[aria-label="Source report table"]'))`,
+      'PROBE_SOURCE_REPORT');
+    await waitFor(`[...document.querySelectorAll('[aria-label="Source report table"] td')].some(cell => cell.textContent === '7')`, 'PROBE_SOURCE_REPORT_ROWS');
+    pass();
+    begin('market-analysis');
+    await click('Market Analysis');
+    await waitFor(`Boolean(document.querySelector('[aria-label="Market analysis table"]'))`,
+      'PROBE_MARKET_ANALYSIS');
+    await waitFor(`[...document.querySelectorAll('[aria-label="Market analysis table"] td')].some(cell => cell.textContent === '7')`, 'PROBE_MARKET_ANALYSIS_ROWS');
+    pass();
+
+    begin('session-lifecycle');
+    const header = {Cookie: '__Host-job-agent-session=' + cookie};
+    const sessionState = async (headers) => (await fetch(origin + '/session',
+      {headers, signal: AbortSignal.timeout(3000)})).json();
+    assert.equal((await sessionState(header)).state, 'ACTIVE', 'owner session refreshed');
+    const activeWithoutCsrf = await fetch(origin + '/feedback', {method:'POST',
+      headers:{...header, Origin:origin}, body:'{}', signal:AbortSignal.timeout(3000)});
+    assert.equal(activeWithoutCsrf.status, 403, 'missing CSRF on an active session');
+    assert.equal((await sessionState({Cookie: '__Host-job-agent-session=' + 'b'.repeat(42) + 'Q'})).state,
+      'ENDED', 'expired owner session');
+    const wrong = await fetch(origin + '/feedback', {method:'POST',
+      headers:{...header, Origin:origin, 'X-CSRF-Token':'obsolete'}, body:'{}', signal:AbortSignal.timeout(3000)});
+    assert.equal(wrong.status, 403, 'obsolete CSRF rejected');
+    await click('Sign out');
+    await waitFor(visible('Sign in'), 'PROBE_SIGNED_OUT');
+    assert.equal((await sessionState(header)).state, 'ENDED', 'previous session revoked by logout');
+    const after = await fetch(origin + '/feedback', {method:'POST',
+      headers:{...header, Origin:origin, 'X-CSRF-Token':'synthetic-csrf'}, body:'{}', signal:AbortSignal.timeout(3000)});
+    assert.equal(after.status, 403, 'logged-out CSRF rejected');
+    pass();
+  }
+
 }
 
 browserChecks().catch(error => {

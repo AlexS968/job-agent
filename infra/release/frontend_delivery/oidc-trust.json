@@ -22,7 +22,8 @@
           "StringEquals": {
             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
             "token.actions.githubusercontent.com:sub": [
-              "repository_id:1414298987:ref:refs/heads/main:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main:event_name:schedule"
+              "repository_id:1414298987:ref:refs/heads/main:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main:event_name:schedule",
+              "repository_id:1414298987:ref:refs/heads/main:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main:event_name:workflow_dispatch"
             ]
           }
         }
@@ -166,6 +167,46 @@
             "token.actions.githubusercontent.com:sub": [
               "repository_id:1414298987:environment:production:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/production-release.yml@refs/heads/main:event_name:workflow_dispatch",
               "repository_id:1414298987:environment:production:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/production-release.yml@refs/heads/main:event_name:workflow_run"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "admission": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"
+        },
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": [
+              "repository_id:1414298987:environment:production:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/frontend-admission.yml@refs/heads/main:event_name:workflow_dispatch"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "prospective_package_read": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "Federated": "arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"
+        },
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Condition": {
+          "StringEquals": {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": [
+              "repository_id:1414298987:ref:refs/heads/main:ref:refs/heads/main:workflow_ref:AlexS968/job-agent/.github/workflows/production-release.yml@refs/heads/main:event_name:workflow_run"
             ]
           }
         }

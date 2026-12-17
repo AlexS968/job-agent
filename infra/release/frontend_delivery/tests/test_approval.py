@@ -10,7 +10,7 @@ from ..discovery import evidence
 from ..store import LocalStore
 from ..workflow_entry import (BACKEND_ID, BACKEND_REPOSITORY, REF, WORKFLOW_REF,
                               automatic_prepare, execute, parse_request, prepare_archive,
-                              rollback_description, trusted_job)
+                              request_for, rollback_description, trusted_job)
 from .support import archive, seed
 
 
@@ -176,6 +176,137 @@ class ProductionApprovalTest(unittest.TestCase):
         self.verify.assert_not_called()
         self.assertTrue(self.store.acquire('b'*40))
 
+    def _mode_switch(self):
+        reader = Mock(return_value={'mode': 'remote', 'revision': 'one', 'package': 'same'})
+        self.delivery.mode_reader = reader
+        return lambda: setattr(reader, 'return_value',
+                               dict(mode='embedded', revision='two', package='same', receipt='e' * 64))
+
+    def _embedded_request(self):
+        state, _ = self.store.json('candidates/' + self.candidate + '.json')
+        return request_for(self.delivery, 'recover-embedded', state,
+                           self.delivery.embedded_recovery_request(self.candidate))
+
+    def test_r1_rejects_proven_prewrite_intent_and_releases_original_acquisition(self):
+        switch = self._mode_switch()
+        request = self.prepare()
+        before = self.store.get('pointer.json')
+        with patch.object(self.delivery, 'publish_assets', side_effect=TimeoutError), self.assertRaises(TimeoutError):
+            execute(self.delivery, request, self.verify)
+        switch()
+        recovery = self._embedded_request()
+        lock, tag = self.store.json('active.json')
+        self.store.put('active.json', encoded(lock), tag=tag)
+        with self.assertRaises(DeliveryError):
+            execute(self.delivery, recovery, self.verify)
+        self.assertEqual(before, self.store.get('pointer.json'))
+
+    def test_r1_prewrite_rejection_refuses_uncertain_write_and_allows_backend_after_recovery(self):
+        switch = self._mode_switch()
+        request = self.prepare()
+        before = self.store.get('pointer.json')
+        with patch.object(self.delivery, 'publish_assets', side_effect=TimeoutError), self.assertRaises(TimeoutError):
+            execute(self.delivery, request, self.verify)
+        switch()
+        recovery = self._embedded_request()
+        key = 'candidates/' + self.candidate + '.json'
+        state, tag = self.store.json(key)
+        uncertain = self.store.put(key, encoded({**state, 'pointer_write_started': True}), tag=tag)
+        with self.assertRaisesRegex(DeliveryError, 'SWITCH_OUTCOME_REQUIRES_REVIEW'):
+            execute(self.delivery, recovery, self.verify)
+        self.store.put(key, encoded(state), tag=uncertain)
+        self.assertEqual('switch_rejected', execute(self.delivery, recovery, self.verify)['phase'])
+        self.assertEqual(before, self.store.get('pointer.json'))
+        self.assertTrue(self.store.acquire('b' * 40))
+
+    def test_r1_completes_interrupted_remote_rollback_after_switching_to_embedded(self):
+        for committed in (False, True):
+            with self.subTest(committed=committed):
+                if committed:
+                    self.setUp()
+                switch = self._mode_switch()
+                target, _ = self.store.json('pointer.json')
+                execute(self.delivery, self.prepare(), self.verify)
+                rollback = rollback_description(self.delivery, self.candidate)
+                put = self.store.put
+
+                def interrupted(key, value, **condition):
+                    if key == 'pointer.json':
+                        if committed:
+                            put(key, value, **condition)
+                        raise WriteUnknown('lost')
+                    return put(key, value, **condition)
+
+                with patch.object(self.store, 'put', side_effect=interrupted), self.assertRaises(WriteUnknown):
+                    execute(self.delivery, rollback, self.verify)
+                switch()
+                recovery = self._embedded_request()
+                self.assertEqual('restored', execute(self.delivery, recovery, self.verify)['phase'])
+                self.assertEqual(target, self.store.json('pointer.json')[0])
+                self.assertTrue(self.store.acquire('b' * 40))
+
+    def test_immutable_artifacts_allow_a_to_b_to_a_to_b_with_fresh_approvals(self):
+        from ..core import digest
+        baseline, _ = self.store.json('pointer.json')
+        first = self.prepare()
+        execute(self.delivery, first, self.verify)
+        promoted, _ = self.store.json('pointer.json')
+        rollback = rollback_description(self.delivery, self.candidate)
+        execute(self.delivery, rollback, self.verify)
+        self.assertEqual(baseline, self.store.json('pointer.json')[0])
+        assets = {}
+        for name, sha in promoted['hashes'].items():
+            key = f'versions/{self.candidate}/{name}'
+            content, tag = self.store.get(key)
+            self.assertEqual(sha, digest(content))
+            assets[key] = (content, tag)
+        next_request = prepare_archive(self.delivery, self.raw, self.proof,
+                                       retry={'candidate': self.candidate, 'attempt': first.attempt})
+        self.assertNotEqual(first.approval, next_request.approval)
+        execute(self.delivery, next_request, self.verify)
+        self.assertEqual(promoted, self.store.json('pointer.json')[0])
+        self.assertEqual(assets, {key: self.store.get(key) for key in assets})
+        self.assertTrue(self.store.acquire('b' * 40))
+
+    def test_claimed_but_unsent_promotion_waits_for_terminal_writer_and_recovers(self):
+        switch = self._mode_switch()
+        request = self.prepare()
+        before = self.store.get('pointer.json')
+        key = 'candidates/' + self.candidate + '.json'
+        original = self.delivery.check_serving
+        self.delivery.writer = dict(run=1, attempt=1, controller=CONTROLLER)
+        self.delivery.terminated_writer = Mock(return_value=False)
+
+        def stop_after_claim(context):
+            state, _ = self.store.json(key)
+            if state.get('pointer_write_started'):
+                switch()
+            original(context)
+
+        with patch.object(self.delivery, 'check_serving', side_effect=stop_after_claim), \
+                self.assertRaisesRegex(DeliveryError, 'SERVING_MODE_CHANGED'):
+            execute(self.delivery, request, self.verify)
+        self.assertTrue(self.store.json(key)[0]['pointer_write_not_issued'])
+        with self.assertRaisesRegex(DeliveryError, 'POINTER_WRITER_TERMINATION_UNCONFIRMED'):
+            self._embedded_request()
+        self.assertEqual(before, self.store.get('pointer.json'))
+        self.assertIsNotNone(self.store.json('active.json')[0])
+        self.delivery.terminated_writer.return_value = True
+        recovery = self._embedded_request()
+        with patch.object(self.store, 'release_if_owned', side_effect=TimeoutError), self.assertRaises(TimeoutError):
+            execute(self.delivery, recovery, self.verify)
+        self.delivery.mode_reader.return_value = {
+            'mode': 'embedded', 'revision': 'three', 'package': 'same', 'receipt': 'f' * 64}
+        replanned = self._embedded_request()
+        self.assertNotEqual(recovery.approval, replanned.approval)
+        with self.assertRaisesRegex(DeliveryError, 'EMBEDDED_RECOVERY_STALE'):
+            execute(self.delivery, recovery, self.verify)
+        state = execute(self.delivery, replanned, self.verify)
+        self.assertEqual('switch_rejected', state['phase'])
+        self.assertEqual('done', state['embedded_recovery']['prior']['status'])
+        self.assertEqual(before, self.store.get('pointer.json'))
+        self.assertTrue(self.store.acquire('b' * 40))
+
     def test_schedule_emits_one_approval_and_never_takes_shared_lock(self):
         client = Mock()
         responses = iter([{'workflow_runs': [self.run]}, {'artifacts': [self.artifact]}] * 2)
@@ -316,7 +447,8 @@ class WorkflowTrustTest(unittest.TestCase):
             self.assertIn('FRONTEND_'+role+'_ROLE_ARN', uses[0]['with']['role-to-assume'])
         conditions = [policies[role]['Statement'][0]['Condition']['StringEquals'] for role in ('preparation', 'mutation')]
         prep, mutation = [item['token.actions.githubusercontent.com:sub'] for item in conditions]
-        self.assertEqual([f'repository_id:{BACKEND_ID}:ref:{REF}:ref:{REF}:workflow_ref:{WORKFLOW_REF}:event_name:schedule'], prep)
+        self.assertEqual([f'repository_id:{BACKEND_ID}:ref:{REF}:ref:{REF}:workflow_ref:{WORKFLOW_REF}:event_name:{event}'
+                          for event in ('schedule', 'workflow_dispatch')], prep)
         self.assertEqual([f'repository_id:{BACKEND_ID}:environment:production:ref:{REF}:workflow_ref:{WORKFLOW_REF}:event_name:{event}'
                           for event in ('schedule','workflow_dispatch')], mutation)
         write_targets = [resource for statement in permissions['preparation']['Statement']
