@@ -81,7 +81,7 @@ class ContractTest(unittest.TestCase):
             'page': [
                 'python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock',
                 'bash infra/page/session/test-session.sh',
-                'node --test infra/page/tests/browser-session.test.js infra/page/tests/session-app.test.js infra/page/tests/presentation.test.js',
+                'node --test infra/page/tests/browser-session.test.js infra/page/tests/session-app.test.js infra/page/tests/presentation.test.js infra/release/frontend_delivery/tests/probe_browser.test.cjs',
                 'python3 -m unittest infra.batch.tests.test_reassess_stored',
                 "python3 -m unittest discover -s infra/page -p 'test_*.py' -v",
                 'python3 -m unittest discover -s infra/release/tests -v'],
