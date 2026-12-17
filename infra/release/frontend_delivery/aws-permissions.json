@@ -123,6 +123,23 @@
             "s3:if-none-match": "*"
           }
         }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/admission/registry.json"
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:ListBucket",
+        "Resource": "arn:aws:s3:::${BUCKET}",
+        "Condition": {
+          "StringLike": {
+            "s3:prefix": [
+              "release/frontend/admission/registry.json"
+            ]
+          }
+        }
       }
     ]
   },
@@ -224,6 +241,23 @@
         "Condition": {
           "StringEquals": {
             "s3:if-none-match": "*"
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/admission/registry.json"
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:ListBucket",
+        "Resource": "arn:aws:s3:::${BUCKET}",
+        "Condition": {
+          "StringLike": {
+            "s3:prefix": [
+              "release/frontend/admission/registry.json"
+            ]
           }
         }
       }
@@ -404,6 +438,51 @@
           "s3:DeleteObjectVersion"
         ],
         "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/candidates/assets/*"
+      },
+      {
+        "Sid": "DenyAdmissionDeletion",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": [
+          "s3:DeleteObject",
+          "s3:DeleteObjectVersion"
+        ],
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/registry.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/initialization.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/operations/*.json"
+        ]
+      },
+      {
+        "Sid": "DenyAdmissionWritesOutsideRole",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:PutObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/registry.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/initialization.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/operations/*.json"
+        ],
+        "Condition": {
+          "ArnNotEquals": {
+            "aws:PrincipalArn": "${ADMISSION_ROLE_ARN}"
+          }
+        }
+      },
+      {
+        "Sid": "DenyAdmissionHistoryOverwrite",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:PutObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/initialization.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/operations/*.json"
+        ],
+        "Condition": {
+          "StringNotEquals": {
+            "s3:if-none-match": "*"
+          }
+        }
       }
     ]
   },
@@ -432,6 +511,23 @@
               "release/frontend/versions/*",
               "release/frontend/backend.json",
               "release/frontend/compatibility/*"
+            ]
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/admission/registry.json"
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:ListBucket",
+        "Resource": "arn:aws:s3:::${BUCKET}",
+        "Condition": {
+          "StringLike": {
+            "s3:prefix": [
+              "release/frontend/admission/registry.json"
             ]
           }
         }
@@ -502,6 +598,23 @@
         "Condition": {
           "StringEquals": {
             "s3:if-none-match": "*"
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/admission/registry.json"
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:ListBucket",
+        "Resource": "arn:aws:s3:::${BUCKET}",
+        "Condition": {
+          "StringLike": {
+            "s3:prefix": [
+              "release/frontend/admission/registry.json"
+            ]
           }
         }
       }
@@ -747,6 +860,99 @@
         "Effect": "Allow",
         "Action": "s3:GetObject",
         "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/bootstrap/*.json"
+      }
+    ]
+  },
+  "admission": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/registry.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/operations/*.json",
+          "arn:aws:s3:::${BUCKET}/release/active.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/backend.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/compatibility/*",
+          "arn:aws:s3:::${BUCKET}/release/runs/*/journal.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/initialization.json"
+        ]
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:ListBucket",
+        "Resource": "arn:aws:s3:::${BUCKET}",
+        "Condition": {
+          "StringLike": {
+            "s3:prefix": [
+              "release/frontend/admission/registry.json",
+              "release/frontend/admission/operations/*.json",
+              "release/active.json",
+              "release/frontend/admission/initialization.json"
+            ]
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:PutObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/registry.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/operations/*.json",
+          "arn:aws:s3:::${BUCKET}/release/active.json",
+          "arn:aws:s3:::${BUCKET}/release/frontend/admission/initialization.json"
+        ],
+        "Condition": {
+          "StringEquals": {
+            "s3:if-none-match": "*"
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/frontend/admission/registry.json",
+        "Condition": {
+          "Null": {
+            "s3:if-match": "false"
+          },
+          "StringNotEquals": {
+            "s3:if-match": [
+              "",
+              "*"
+            ]
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "s3:DeleteObject",
+        "Resource": "arn:aws:s3:::${BUCKET}/release/active.json",
+        "Condition": {
+          "Null": {
+            "s3:if-match": "false"
+          },
+          "StringNotEquals": {
+            "s3:if-match": [
+              "",
+              "*"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "prospective_package_read": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": [
+          "arn:aws:s3:::${BUCKET}/release/runs/*/page.zip",
+          "arn:aws:s3:::${BUCKET}/release/runs/*/session.zip"
+        ]
       }
     ]
   }

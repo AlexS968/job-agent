@@ -9,9 +9,13 @@
     "workflow_dispatch": {
       "inputs": {
         "operation": {
-          "description": "Exact rollback request JSON from the trusted read-only planner",
-          "required": true,
+          "description": "Exact rollback/recovery request JSON, or empty for pinned preparation",
+          "required": false,
           "type": "string"
+        },
+        "pins": {
+          "type": "string",
+          "description": "Exact frontend run, artifact, revision and digest for manual preparation"
         }
       }
     }
@@ -27,7 +31,7 @@
   },
   "jobs": {
     "prepare": {
-      "if": "github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.workflow_ref == 'AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main' && github.event_name == 'schedule' && vars.FRONTEND_PREPARATION_ENABLED == 'true'",
+      "if": "github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.workflow_ref == 'AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main' && ((github.event_name == 'schedule' && vars.FRONTEND_PREPARATION_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && vars.FRONTEND_MANUAL_PREPARATION_ENABLED == 'true' && inputs.pins != '' && inputs.operation == ''))",
       "runs-on": "ubuntu-latest",
       "timeout-minutes": 15,
       "concurrency": {
@@ -78,13 +82,14 @@
           "run": "python3 -m infra.release.frontend_delivery.workflow_entry prepare",
           "env": {
             "GH_TOKEN": "${{ secrets.FRONTEND_ARTIFACT_READ_TOKEN }}",
-            "FRONTEND_EXPLICIT_RETRY": "${{ vars.FRONTEND_EXPLICIT_RETRY }}"
+            "FRONTEND_EXPLICIT_RETRY": "${{ vars.FRONTEND_EXPLICIT_RETRY }}",
+            "FRONTEND_MANUAL_PINS": "${{ inputs.pins }}"
           }
         }
       ]
     },
     "describe_rollback": {
-      "if": "github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.workflow_ref == 'AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.FRONTEND_MUTATION_ENABLED == 'true'",
+      "if": "github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.workflow_ref == 'AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main' && github.event_name == 'workflow_dispatch' && vars.FRONTEND_MUTATION_ENABLED == 'true' && inputs.operation != '' && inputs.pins == ''",
       "runs-on": "ubuntu-latest",
       "timeout-minutes": 5,
       "outputs": {
@@ -112,7 +117,7 @@
         "prepare",
         "describe_rollback"
       ],
-      "if": "!cancelled() && github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.workflow_ref == 'AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main' && vars.FRONTEND_MUTATION_ENABLED == 'true' && ((github.event_name == 'schedule' && needs.prepare.result == 'success' && needs.prepare.outputs.operation != '') || (github.event_name == 'workflow_dispatch' && needs.describe_rollback.result == 'success' && needs.describe_rollback.outputs.operation != ''))",
+      "if": "!cancelled() && github.repository == 'AlexS968/job-agent' && github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.workflow_ref == 'AlexS968/job-agent/.github/workflows/frontend-delivery.yml@refs/heads/main' && vars.FRONTEND_MUTATION_ENABLED == 'true' && ((needs.prepare.result == 'success' && needs.prepare.outputs.operation != '') || (github.event_name == 'workflow_dispatch' && needs.describe_rollback.result == 'success' && needs.describe_rollback.outputs.operation != ''))",
       "name": "Approve ${{ fromJSON(needs.prepare.outputs.operation || needs.describe_rollback.outputs.operation || '{}').action }} / candidate ${{ fromJSON(needs.prepare.outputs.operation || needs.describe_rollback.outputs.operation || '{}').candidate }} / controller ${{ fromJSON(needs.prepare.outputs.operation || needs.describe_rollback.outputs.operation || '{}').controller_sha }} / ${{ fromJSON(needs.prepare.outputs.operation || needs.describe_rollback.outputs.operation || '{}').approval }}",
       "environment": "production",
       "runs-on": "ubuntu-latest",
@@ -124,7 +129,8 @@
       },
       "permissions": {
         "contents": "read",
-        "id-token": "write"
+        "id-token": "write",
+        "actions": "read"
       },
       "steps": [
         {
@@ -162,7 +168,9 @@
           "run": "python3 -m infra.release.frontend_delivery.workflow_entry execute",
           "env": {
             "OPERATION": "${{ needs.prepare.outputs.operation || needs.describe_rollback.outputs.operation }}",
-            "FRONTEND_SITE_ORIGIN": "${{ vars.FRONTEND_SITE_ORIGIN }}"
+            "FRONTEND_SITE_ORIGIN": "${{ vars.FRONTEND_SITE_ORIGIN }}",
+            "PREPARED_OPERATION": "${{ needs.prepare.result == 'success' }}",
+            "GH_TOKEN": "${{ github.token }}"
           }
         }
       ]

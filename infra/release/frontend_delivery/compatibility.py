@@ -9,6 +9,9 @@ from .core import CompatibilityRejected, DeliveryError, digest, encoded, require
 PROBE = 'job-agent-page-connected-v2'
 CHECKS = ('owner-read-boundary', 'vacancies-normal-excluded', 'skills-inventory',
           'protected-write-idempotent-retry')
+REPORT_CHECKS = (*CHECKS, 'source-report', 'market-analysis', 'embedded-assets')
+EXTENDED_CHECKS = (*REPORT_CHECKS, 'vacancy-decision-replay', 'skills-override-replay',
+                   'session-lifecycle', 'embedded-authenticated')
 MISSING = 'PRODUCTION_COMPATIBILITY_MISSING'
 INVALID = 'PRODUCTION_COMPATIBILITY_INVALID'
 DOMAIN = b'job-agent/frontend-compatibility/v2\0'
@@ -115,7 +118,7 @@ def timestamp(value):
     return datetime.fromisoformat(value.removesuffix('Z')).replace(tzinfo=timezone.utc)
 
 
-def record(pair, execution, fixtures, checks, runner_completed=True):
+def record(pair, execution, fixtures, checks, runner_completed=True, schema=2):
     require(isinstance(execution, dict)
             and set(execution) == {'mode', 'controller_sha', 'workflow_ref', 'workflow_id', 'run_id',
                                    'attempt', 'browser_version', 'created_at'}
@@ -132,10 +135,12 @@ def record(pair, execution, fixtures, checks, runner_completed=True):
         require(all(execution[key] is None for key in ('workflow_ref', 'workflow_id', 'run_id', 'attempt')), INVALID)
     require(isinstance(fixtures, dict) and set(fixtures) == set(FIXTURE_PATHS)
             and all(hex_digest(value) for value in fixtures.values()), INVALID)
-    require(isinstance(checks, dict) and set(checks) == set(CHECKS)
+    require(type(schema) is int and schema in (2, 3, 4), INVALID)
+    expected_checks = {2: CHECKS, 3: REPORT_CHECKS, 4: EXTENDED_CHECKS}[schema]
+    require(isinstance(checks, dict) and set(checks) == set(expected_checks)
             and all(value in ('pass', 'fail', 'not_run') for value in checks.values()), INVALID)
     require(type(runner_completed) is bool, INVALID)
-    return {'schema': 2, 'scope': 'connected-api', 'probe': PROBE, 'execution': execution,
+    return {'schema': schema, 'scope': 'connected-api', 'probe': PROBE, 'execution': execution,
             'pair': pair, 'fixtures': fixtures, 'checks': checks,
             'runner_completed': runner_completed,
             'passed': runner_completed and all(value == 'pass' for value in checks.values())}
@@ -151,7 +156,7 @@ def verify_report(report, pair, expected_revision, workflow_id):
     bound = report.get('pair')
     require(isinstance(pair, dict) and isinstance(bound, dict) and hex_digest(bound.get('journal_sha256')), INVALID)
     expected = dict(pair, journal_sha256=pair.get('journal_sha256') or bound['journal_sha256'])
-    require(encoded(report) == encoded(record(expected, execution, report.get('fixtures'), report.get('checks'))), INVALID)
+    require(encoded(report) == encoded(record(expected, execution, report.get('fixtures'), report.get('checks'), schema=report.get('schema'))), INVALID)
     return report
 
 
@@ -191,4 +196,9 @@ class CompatibilityVerifier:
                             for name in ('artifact_id', 'job_id', 'probe_job_id')), INVALID)
         except (ValueError, KeyError, TypeError, binascii.Error, InvalidSignature, DeliveryError):
             raise CompatibilityRejected(INVALID) from None
-        return {**receipt, 'publication': publication}
+        proof = {**receipt, 'publication': publication}
+        if 'registry_evidence' in self.policy:
+            approved = self.policy['registry_evidence'].get(version + ':' + backend['revision'], {})
+            require_compatibility(approved.get('a5_etag') == etag and approved.get('proof') == digest(encoded(proof)),
+                                  'ADMISSION_EVIDENCE_CHANGED')
+        return proof

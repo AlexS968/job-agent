@@ -23,6 +23,8 @@ from .core import MAX_ARCHIVE, DeliveryError, digest, encoded, require, served_a
 ISSUER = 'https://synthetic-issuer.test'
 OWNER = 'synthetic-owner'
 COOKIE = 'a' * 42 + 'A'
+EXPIRED_COOKIE = 'b' * 42 + 'Q'
+CSRF = 'synthetic-csrf'
 NORMAL = 'Synthetic A9 platform engineer'
 EXCLUDED = 'Synthetic A9 excluded engineer'
 SKILL_NAME = 'Synthetic A9 Java'
@@ -100,6 +102,27 @@ def check_inventory(body, fixture):
             and isinstance(item.get('assessment'), dict), 'PROBE_SKILLS_RESPONSE_SHAPE')
 
 
+def check_report(route, value):
+    """Match the exercised nonempty consumer rows without accepting coerced counts."""
+    def count(value):
+        return type(value) is int and value >= 0
+
+    require(isinstance(value, dict), 'PROBE_REPORT_SHAPE')
+    if route == '/source-report':
+        require(count(value.get('total')) and value['total'] == 7
+                and isinstance(value.get('asOf'), str) and isinstance(value.get('channels'), list)
+                and any(isinstance(row, dict) and row.get('channel') == 'LINKEDIN' and count(row.get('vacancies'))
+                        and row['vacancies'] == 7 for row in value['channels']), 'PROBE_SOURCE_REPORT_SHAPE')
+    else:
+        months = value.get('months')
+        require(value.get('coverage') == 'UNKNOWN' and isinstance(months, list) and len(months) == 2
+                and all(isinstance(row, dict) and count(row.get('total')) and isinstance(row.get('sources'), list) for row in months)
+                and [row['total'] for row in months] == [3, 7]
+                and all(any(isinstance(source, dict) and source.get('channel') == 'LINKEDIN' and count(source.get('vacancies'))
+                            and source['vacancies'] == row['total'] for source in row['sources'])
+                        for row in months), 'PROBE_MARKET_ANALYSIS_SHAPE')
+
+
 def execution_identity(local, browser_version, environ):
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     if local:
@@ -130,16 +153,72 @@ class DataApi:
         self.inventory_contract_failed = False
         self.partitions = set()
         self.writes = 0
+        self.saved_decisions = {}
+        self.saved_skills = {}
+        self.replays = {}
+
+    def evidence(self):
+        return dict(state='CURRENT', identity='123', sourceId=10, sourceRevision='probe-source-revision',
+                    inventoryRevision=self.skills.inventory['inventoryRevision'],
+                    dictionaryVersion=self.skills.inventory['dictionaryVersion'], formulaVersion='v2.0',
+                    writeRevision=self.skills.module.ZERO,
+                    items=[dict(id='synthetic-requirement', importance='PREFERRED',
+                                alternatives=[dict(id=self.skills.module.SKILL, name=SKILL_NAME,
+                                                   kind='TECHNOLOGY', target=2, mandatoryAllowed=True)],
+                                assessed={})], nextOffset=None)
+
+    def verify_decision(self, args):
+        matched = self.saved_decisions.get(args['request'])
+        require(matched and args['owner'] == OWNER, 'PROBE_PROVIDER_MISMATCH')
+        fields = [7, matched['vacancy'], matched['profile'], matched['context_hash'], matched['decision'],
+                  matched['reason'], None, matched.get('selected_reasons', '[]')]
+        return {'records': [[{'isNull': True} if value is None else
+                 {'longValue': value} if type(value) is int else {'stringValue': value} for value in fields]]}
+
 
     def execute_statement(self, **args):
         values = {item['name']: self.handler.cell_value(item['value']) for item in args['parameters']}
         sql = args['sql']
+        if sql in (self.handler.INSERT_FEEDBACK_SQL, self.handler.INSERT_FEEDBACK_SET_SQL):
+            require(args['secretArn'] == 'synthetic-writer' and values['owner'] == OWNER
+                    and values['profile'] == 'alex-de' and values['vacancy'] == 10
+                    and values['context_hash'] == 'a' * 64 and values['decision'] == 'INTERESTED',
+                    'PROBE_DECISION_WRITE_SHAPE')
+            request = values['request']
+            if request in self.saved_decisions:
+                require(values == self.saved_decisions[request], 'PROBE_RETRY_CHANGED_REQUEST')
+                return {'numberOfRecordsUpdated': 0}
+            self.saved_decisions[request] = values
+            return {'numberOfRecordsUpdated': 1}
+        if sql == self.handler.READ_FEEDBACK_SQL:
+            return self.verify_decision(values)
+        if sql == self.handler.SOURCE_REPORT_SQL:
+            require(values['days'] in (7, 30) and args['secretArn'] == 'synthetic-reader',
+                    'PROBE_PROVIDER_MISMATCH')
+            report = dict(total=7, overlap=0, asOf='2026-10-31T12:00:00Z', channels=[dict(channel='LINKEDIN', vacancies=7, candidates=4)],
+                          employers=[], cohortExceeded=False,
+                          employersTruncated=False)
+            return {'records': [[{'stringValue': json.dumps(report)}]]}
+        if sql == 'SELECT status::text FROM public.linkedin_enrichment_owner_status':
+            return {'records': []}
+        if sql == self.handler.MARKET_ANALYSIS_SQL:
+            empty = dict(total=0, overlap=0, sources={}, geographies={}, boards=[], boardsTruncated=False)
+            report = dict(observationLimitExceeded=False,
+                          months=[dict(empty, month='2026-09', total=3, sources={'LINKEDIN': 3}),
+                                  dict(empty, month='2026-10', total=7, sources={'LINKEDIN': 7})])
+            return {'records': [[{'stringValue': json.dumps(report)}]]}
         if sql == self.handler.SKILLS_READ_SQL:
             require(values['issuer'] == ISSUER and values['subject'] == OWNER
                     and values['scope'] == 'alex-de' and args['secretArn'] == 'synthetic-reader',
                     'PROBE_PROVIDER_MISMATCH')
             if values['action'] == 'assessment':
                 return {'records': self.skills.assessment_response(strict_json(values['args']))}
+            if values['action'] == 'card':
+                params = strict_json(values['args'])
+                require(params['vacancyId'] == 10 and params['sourceId'] == 10
+                        and params.get('expectedCalculationId', '123') == '123', 'PROBE_CARD_IDENTITY')
+                return self.skills.module.result(dict(self.evidence(), reasonContext='UNCHANGED',
+                                                       expectedCalculationId='123')).records
             require(values['action'] == 'inventory', 'PROBE_PROVIDER_MISMATCH')
             self.inventory_reads += 1
             return {'records': self.skills.inventory_response()}
@@ -148,10 +227,20 @@ class DataApi:
             require(values['issuer'] == ISSUER and values['subject'] == OWNER
                     and args['secretArn'] == 'synthetic-writer',
                     'PROBE_PROVIDER_MISMATCH')
-            require(not self.accepted or data == self.accepted[0], 'PROBE_RETRY_CHANGED_REQUEST')
-            records = self.skills.write_response(data, bool(self.accepted))
-            self.accepted.append(data)
-            self.writes = 1
+            request = data['requestId']
+            previous = self.saved_skills.get(request)
+            require(previous is None or previous == data, 'PROBE_RETRY_CHANGED_REQUEST')
+            if data['action'] == 'skills_v2_override':
+                require(data['payload'] == dict(vacancyId=10, sourceId=10, identity='123',
+                    sourceRevision='probe-source-revision', alternative=self.skills.module.SKILL,
+                    target=4, importance=None), 'PROBE_OVERRIDE_WRITE_SHAPE')
+                records = self.skills.module.result({**self.skills.write, 'request': data,
+                                                      'replayed': previous is not None}).records
+            else:
+                records = self.skills.write_response(data, previous is not None)
+                self.accepted.append(data)
+                self.writes = 1
+            self.saved_skills[request] = data
             return {'records': records}
         require('AS skills_counts' in sql and values['profile'] == 'alex-de' and args['secretArn'] == 'synthetic-reader',
                 'PROBE_PROVIDER_MISMATCH')
@@ -165,20 +254,43 @@ class DataApi:
             'excluded': excluded, 'state': 'CURRENT', 'reason': 'REQUIRED_BLOCKER' if excluded else 'NO_REQUIRED_BLOCKER',
             'blockerCount': int(excluded), 'calculationId': '123',
         })}
+        records[0][38] = {'stringValue': 'a' * 64}
+        records[0][47] = {'longValue': 10}
         records[0][49] = {'stringValue': '{"normal":1,"excluded":1}'}
+        records[0][50] = {'stringValue': json.dumps({**self.evidence(), 'items': []})}
         return {'records': records}
 
 
-def session_service(module, origin):
+def session_service(module, origin, refresh_required=False):
     now = int(time.time())
-    item = {'status': 'ACTIVE', 'issuer': ISSUER, 'subject': OWNER, 'owner': True,
-            'expires': now + 600, 'accessExpires': now + 600, 'csrf': 'synthetic-csrf'}
+    def entry(cookie, remaining):
+        return dict(pk='session:' + module.digest(cookie), version=1, status='ACTIVE',
+                    issuer=ISSUER, subject=OWNER, owner=True, expires=now + remaining,
+                    accessExpires=now if refresh_required else now + remaining,
+                    csrf=CSRF, refresh='synthetic-refresh', refreshState='IDLE')
+
+    items = {item['pk']: item for item in (entry(COOKIE, 600), entry(EXPIRED_COOKIE, -1))}
 
     class Store:
         def get(self, key):
-            return item if key == 'session:' + module.digest(COOKIE) else None
+            return items.get(key)
 
-    return module.Sessions(Store(), None, origin)
+        def commit(self, *changes):
+            for old, new in changes:
+                require(items.get(new['pk']) == old, 'PROBE_SESSION_CONFLICT')
+                items[new['pk']] = {**new, 'version': (old or {}).get('version', 0) + 1}
+
+    class Provider:
+        def exchange(self, request):
+            require(request == {'grant_type': 'refresh_token', 'refresh_token': 'synthetic-refresh'},
+                    'PROBE_REFRESH_REQUEST_CHANGED')
+            return {'access_token': 'synthetic-access'}
+
+        def verify(self, token):
+            require(token == 'synthetic-access', 'PROBE_REFRESH_RESPONSE_CHANGED')
+            return {'iss': ISSUER, 'sub': OWNER, 'exp': now + 580}
+
+    return module.Sessions(Store(), Provider(), origin)
 
 
 def bridge(handler, session, provider):
@@ -202,10 +314,10 @@ def bridge(handler, session, provider):
                 if not 0 <= length <= 16000:
                     return self.send_error(413)
                 event['body'] = self.rfile.read(length).decode()
-            if url.path == '/session':
+            if url.path in ('/session', '/auth/refresh', '/logout'):
                 result = session.handle(event)
             else:
-                if url.path in ('/vacancies', '/feedback'):
+                if url.path in ('/vacancies', '/feedback', '/source-report', '/market-analysis'):
                     auth = session.handle({**event, 'type': 'REQUEST'})
                     if not auth['isAuthorized']:
                         return self.reply(handler.response(403, {'error': 'synthetic gateway denied'}))
@@ -217,9 +329,20 @@ def bridge(handler, session, provider):
                     except (ValueError, KeyError, TypeError, DeliveryError):
                         provider.inventory_contract_failed = True
                         result = handler.response(502, {'error': 'synthetic Skills contract mismatch'})
-                if url.path == '/feedback' and result['statusCode'] == 201 and provider.writes == 1:
-                    # Lose the first response after the synthetic provider committed it.
-                    result = handler.response(503, {'error': 'synthetic response lost'})
+                if url.path in ('/source-report', '/market-analysis') and result['statusCode'] == 200:
+                    try:
+                        check_report(url.path, strict_json(result['body']))
+                    except (ValueError, KeyError, TypeError, DeliveryError):
+                        result = handler.response(502, {'error': 'synthetic report contract mismatch'})
+                if url.path == '/feedback' and result['statusCode'] in (200, 201):
+                    payload = strict_json(event['body'])
+                    action = payload.get('action', 'decision')
+                    previous = provider.replays.setdefault(action, [])
+                    require(len(previous) < 2 and (not previous or previous[0] == event['body']),
+                            'PROBE_RETRY_CHANGED_REQUEST_BYTES')
+                    previous.append(event['body'])
+                    if result['statusCode'] == 201 and len(previous) == 1:
+                        result = handler.response(503, {'error': 'synthetic response lost'})
             self.reply(result)
 
         def reply(self, result):
@@ -235,13 +358,106 @@ def bridge(handler, session, provider):
     return Gateway
 
 
-def run_browser(directory, chrome, node, origin):
+def run_browser(directory, chrome, node, origin, *, extended=False, embedded=False):
     command = [node, str(Path(__file__).with_name('probe_browser.cjs')), chrome, str(directory), origin, COOKIE,
                NORMAL, EXCLUDED, SKILL_NAME]
+    if embedded or extended:
+        command.append('embedded' if embedded else 'extended')
     run = subprocess.run(command, env=child_environment(directory), capture_output=True, text=True, timeout=55)
     if run.stderr:
         print(run.stderr, file=sys.stderr, end='')
     return strict_json(run.stdout), run.returncode
+
+
+def exercise(directory, version, served, chrome, node, *, extended=False):
+    hashes = {name: digest(raw) for name, raw in served.items()}
+    fixture = directory / 'infra/page/test_handler.py'
+    sys.path.insert(0, str(fixture.parent / 'lambda'))
+    from importlib.util import module_from_spec, spec_from_file_location
+    for module, file in (('infra.page.test_handler', fixture),
+                         ('infra.page.test_skills_handler', fixture.with_name('test_skills_handler.py'))):
+        spec = spec_from_file_location(module, file)
+        loaded = module_from_spec(spec)
+        sys.modules[module] = loaded
+        spec.loader.exec_module(loaded)
+    fixtures = sys.modules['infra.page.test_handler']
+    skills = SkillsFixture(loaded)
+    sys.path.insert(0, str(fixture.parent / 'session'))
+    sessions = import_module('session_handler')
+    page = fixtures.page
+    provider = DataApi(page, fixtures, skills)
+    guard = {'FRONTEND_SERVING_MODE': 'remote', 'FRONTEND_RELEASE_BUCKET': 'synthetic-bucket',
+             'COGNITO_ISSUER': ISSUER, 'DB_CLUSTER_ARN': 'synthetic-cluster',
+             'DB_READER_SECRET_ARN': 'synthetic-reader', 'DB_FEEDBACK_SECRET_ARN': 'synthetic-writer',
+             'PAGE_FEEDBACK_ENABLED': 'true', 'ACCOUNT_FOUNDATION_ENABLED': 'false',
+             'LEGACY_FEEDBACK_OWNER_SUB': OWNER}
+    paths = {f"release/frontend/versions/{version}/{key}": value for key, value in served.items()}
+    paths['release/frontend/pointer.json'] = encoded({'version': version, 'hashes': hashes})
+
+    class Storage:
+        def get_object(self, *, Bucket, Key, **_):
+            from io import BytesIO
+            require(Bucket == 'synthetic-bucket' and Key in paths, 'PROBE_STORAGE_DENIED')
+            return {'Body': BytesIO(paths[Key]), 'ETag': '"synthetic"'}
+
+    storage = Storage()
+    clients = {'s3': storage, 'rds-data': provider}
+    with patch.dict(os.environ, {**child_environment(directory), **guard}, clear=True), \
+            patch.object(page.boto3, 'client', side_effect=lambda service, **_: clients[service]):
+        # Only the single synthetic gateway listens. Neither SDK substitute has a release write method.
+        with HTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler) as server:
+            origin = f'http://127.0.0.1:{server.server_port}'
+            server.RequestHandlerClass = bridge(page, session_service(sessions, origin, refresh_required=extended), provider)
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                browser, status = run_browser(directory, chrome, node, origin, extended=extended)
+            finally:
+                server.shutdown()
+                thread.join(timeout=3)
+    checks = browser['checks']
+    for field, passed in (('vacancies-normal-excluded', provider.partitions == {'NORMAL', 'EXCLUDED'}),
+                          ('skills-inventory', provider.inventory_reads and not provider.inventory_contract_failed),
+                          ('protected-write-idempotent-retry', len(provider.accepted) == 2 and provider.writes == 1)):
+        if checks.get(field) == 'pass' and not passed:
+            checks[field] = 'fail'
+    if extended:
+        for name, action, saved in (
+                ('vacancy-decision-replay', 'decision', provider.saved_decisions),
+                ('skills-override-replay', 'skills_v2_override',
+                 {key: value for key, value in provider.saved_skills.items()
+                  if value['action'] == 'skills_v2_override'})):
+            if len(provider.replays.get(action, [])) != 2 or len(saved) != 1:
+                checks[name] = 'fail'
+        package = directory / 'infra/page/lambda'
+        embedded_provider = DataApi(page, fixtures, skills)
+        with patch.dict(os.environ, {**child_environment(directory), **guard, 'FRONTEND_SERVING_MODE': 'embedded'}, clear=True), \
+                patch.object(page.boto3, 'client', return_value=embedded_provider):
+            for route, name in (('/', 'index.html'), ('/app.js', 'app.js'), ('/style.css', 'style.css'),
+                                ('/browser-session.js', 'browser-session.js'), ('/read-recovery.js', 'read-recovery.js')):
+                event = {'rawPath': route, 'requestContext': {'http': {'method': 'GET'}}}
+                result = page.handler(event, None)
+                require(result['statusCode'] == 200 and result['body'].encode() == (package / name).read_bytes(),
+                        'PROBE_EMBEDDED_ASSET_MISMATCH')
+            with HTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler) as server:
+                origin = f'http://127.0.0.1:{server.server_port}'
+                server.RequestHandlerClass = bridge(page, session_service(sessions, origin), embedded_provider)
+                thread = Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    (directory / 'embedded').mkdir()
+                    embedded_report, embedded_status = run_browser(directory / 'embedded', chrome, node, origin,
+                                                                    embedded=True)
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=3)
+        checks['embedded-assets'] = 'pass'
+        embedded_ok = (embedded_status == 0
+                       and embedded_report['checks'].get('embedded-authenticated') == 'pass'
+                       and len(embedded_provider.saved_decisions) == 1)
+        checks['embedded-authenticated'] = 'pass' if embedded_ok else 'fail'
+        status = status or embedded_status
+    return browser, status
 
 
 def main():
@@ -274,61 +490,15 @@ def main():
         with (directory / 'backend.tar').open('wb') as bundle:
             subprocess.run(['git', 'archive', deployment['revision'], *GIT_FILES], stdout=bundle, check=True, timeout=10)
         subprocess.run(['tar', '-xf', 'backend.tar'], cwd=directory, check=True, timeout=10)
-        fixture = directory / 'infra/page/test_handler.py'
-        sys.path.insert(0, str(fixture.parent / 'lambda'))
-        from importlib.util import module_from_spec, spec_from_file_location
-        for module, file in (('infra.page.test_handler', fixture),
-                             ('infra.page.test_skills_handler', fixture.with_name('test_skills_handler.py'))):
-            spec = spec_from_file_location(module, file)
-            loaded = module_from_spec(spec)
-            sys.modules[module] = loaded
-            spec.loader.exec_module(loaded)
-        fixtures = sys.modules['infra.page.test_handler']
-        skills = SkillsFixture(loaded)
-        sys.path.insert(0, str(fixture.parent / 'session'))
-        sessions = import_module('session_handler')
-        page = fixtures.page
-        provider = DataApi(page, fixtures, skills)
-        guard = {'FRONTEND_SERVING_MODE': 'remote', 'FRONTEND_RELEASE_BUCKET': 'synthetic-bucket',
-                 'COGNITO_ISSUER': ISSUER, 'DB_CLUSTER_ARN': 'synthetic-cluster',
-                 'DB_READER_SECRET_ARN': 'synthetic-reader', 'DB_FEEDBACK_SECRET_ARN': 'synthetic-writer',
-                 'PAGE_FEEDBACK_ENABLED': 'true', 'ACCOUNT_FOUNDATION_ENABLED': 'false',
-                 'LEGACY_FEEDBACK_OWNER_SUB': OWNER}
-        paths = {f"release/frontend/versions/{candidate['id']}/{key}": value for key, value in served.items()}
-        paths['release/frontend/pointer.json'] = encoded({'version': candidate['id'], 'hashes': hashes})
-
-        class Storage:
-            def get_object(self, *, Bucket, Key, **_):
-                from io import BytesIO
-                require(Bucket == 'synthetic-bucket' and Key in paths, 'PROBE_STORAGE_DENIED')
-                return {'Body': BytesIO(paths[Key]), 'ETag': '"synthetic"'}
-
-        storage = Storage()
-        clients = {'s3': storage, 'rds-data': provider}
-        with patch.dict(os.environ, {**child_environment(directory), **guard}, clear=True), \
-                patch.object(page.boto3, 'client', side_effect=lambda service, **_: clients[service]):
-            # Only the single synthetic gateway listens. Neither SDK substitute has a release write method.
-            with HTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler) as server:
-                origin = f'http://127.0.0.1:{server.server_port}'
-                server.RequestHandlerClass = bridge(page, session_service(sessions, origin), provider)
-                thread = Thread(target=server.serve_forever, daemon=True)
-                thread.start()
-                try:
-                    browser, status = run_browser(directory, options.chrome, options.node, origin)
-                finally:
-                    server.shutdown()
-                    thread.join(timeout=3)
+        browser, status = exercise(directory, candidate['id'], served, options.chrome, options.node,
+                                   extended=not options.local_synthetic)
         checks = browser['checks']
-        for field, passed in (('vacancies-normal-excluded', provider.partitions == {'NORMAL', 'EXCLUDED'}),
-                              ('skills-inventory', provider.inventory_reads and not provider.inventory_contract_failed),
-                              ('protected-write-idempotent-retry', len(provider.accepted) == 2 and provider.writes == 1)):
-            if checks.get(field) == 'pass' and not passed:
-                checks[field] = 'fail'
         execution['browser_version'] = browser['version']
         if execution['browser_version'] is None:
             print(encoded(checks).decode(), file=sys.stderr)
             raise SystemExit(1)
-        report = record(pair, execution, hashes_from_git, checks, runner_completed=status == 0)
+        report = record(pair, execution, hashes_from_git, checks, runner_completed=status == 0,
+                        schema=2 if options.local_synthetic else 4)
     with Path(options.report).open('xb') as output:
         output.write(encoded(report) + b'\n')
     if status or not report['passed']:

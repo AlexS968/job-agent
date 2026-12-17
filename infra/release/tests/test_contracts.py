@@ -77,11 +77,11 @@ class ContractTest(unittest.TestCase):
     def test_ci_mandatory_commands_have_one_independent_owner(self):
         ci = workflow('ci.yml')
         commands = {
-            'java': ['./mvnw -B clean verify'],
+            'java': ['bash infra/release/ci-maven.sh -B clean verify'],
             'page': [
                 'python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock',
                 'bash infra/page/session/test-session.sh',
-                'node --test infra/page/tests/browser-session.test.js infra/page/tests/session-app.test.js infra/page/tests/presentation.test.js',
+                'node --test infra/page/tests/browser-session.test.js infra/page/tests/session-app.test.js infra/page/tests/presentation.test.js infra/release/frontend_delivery/tests/probe_browser.test.cjs',
                 'python3 -m unittest infra.batch.tests.test_reassess_stored',
                 "python3 -m unittest discover -s infra/page -p 'test_*.py' -v",
                 'python3 -m unittest discover -s infra/release/tests -v'],
@@ -210,7 +210,7 @@ class ContractTest(unittest.TestCase):
             'if-no-files-found': 'error', 'retention-days': 1}, upload['with'])
         self.assertNotIn('if', upload)
         java_steps = ci['jobs']['java']['steps']
-        built = next(i for i, step in enumerate(java_steps) if step.get('run') == './mvnw -B clean verify')
+        built = next(i for i, step in enumerate(java_steps) if step.get('run') == 'bash infra/release/ci-maven.sh -B clean verify')
         verified = next(i for i, step in enumerate(java_steps) if step.get('name') == 'Verify analysis inputs')
         self.assertLess(built, verified)
         self.assertLess(verified, java_steps.index(upload))

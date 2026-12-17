@@ -417,6 +417,21 @@ class Controller:
             require(self.manifest.get('frontend_fence') == self.frontend_fence(),
                     'FRONTEND_MODE_CHANGED_REAPPROVAL_REQUIRED')
 
+    def frontend_compatibility(self, artifacts, report=None):
+        """Check evidence produced by the isolated job in this release workflow."""
+        from .frontend_delivery.attestation_intake import BackendGitHub
+        from .frontend_delivery.prospective_probe import verify_origin, verify_release_report
+
+        if report is None:
+            path = self.root / 'frontend-prospective.json'
+            raw = path.read_bytes() if path.is_file() else self.store.get(self.remote('frontend-prospective.json'))[0]
+            require(raw and len(raw) <= 8192, 'PROSPECTIVE_EVIDENCE_MISSING')
+            report = json.loads(raw)
+        pointer, tag = self.store.json('frontend/pointer.json')
+        verify_release_report(report, self.revision, artifacts, pointer, tag)
+        verify_origin(report, BackendGitHub())
+        return report
+
     def prepare(self):
         self.verify_github()
         self.verify_environment()
@@ -452,6 +467,14 @@ class Controller:
                 value, _ = self.store.get(self.remote(name)); require(value is not None, 'RECOVERY_ARTIFACT_MISSING')
                 (self.root/name).write_bytes(value)
         candidate = json.loads((self.root/'candidate.json').read_text()); self.verify_candidate(candidate)
+        compatibility = None
+        if self.config.get('require_frontend_compatibility') is True:
+            api_packages = {key: {'sha256': digest((self.root/(key+'.zip')).read_bytes())}
+                            if key in selected else latest['artifacts'][key]
+                            for key in ('page', 'session')}
+            compatibility = self.frontend_compatibility(api_packages)
+            (self.root/'frontend-prospective.json').write_bytes(encoded(compatibility))
+            self.upload('frontend-prospective.json')
         for name in ['candidate.json', *candidate['files'], 'session.zip']:
             if (self.root/name).exists(): self.upload(name)
         require(set(selected)-{'infrastructure', 'session'} <= set(candidate['components']), 'CI_ARTIFACT_SET_INCOMPLETE')
@@ -498,6 +521,8 @@ class Controller:
             return {'sha256': digest((self.root/'release.tfplan').read_bytes())}
         if frontend_fence:
             manifest['frontend_fence'] = frontend_fence
+        if compatibility is not None:
+            manifest['frontend_compatibility'] = self.frontend_compatibility(artifacts, compatibility)
         self.operation('plan', plan, repeatable=True)  # Read-only; a fresh hash always requires approval.
         manifest['plan_json_sha256']=digest((self.root/'plan.json').read_bytes())
         plan_json=json.loads((self.root/'plan.json').read_text())
@@ -841,6 +866,9 @@ class Controller:
         for file,field in (('original.json','original_sha256'),('inputs.json','inputs_sha256'),('plan.json','plan_json_sha256')):
             require(digest((self.root/file).read_bytes())==self.manifest[field], 'APPROVED_PRIVATE_EVIDENCE_CHANGED')
         original = json.loads((self.root/'original.json').read_text())
+        if 'apply' not in self.state['operations'] and self.config.get('require_frontend_compatibility') is True:
+            require(self.manifest.get('frontend_compatibility'), 'PROSPECTIVE_EVIDENCE_MISSING')
+            self.frontend_compatibility(self.manifest['artifacts'], self.manifest['frontend_compatibility'])
         self.stage_archives()
         self.initialize_tf()
         self.tf(['state', 'pull'], 'state-before.json')
@@ -1056,6 +1084,8 @@ class Controller:
         prior = self.state['baseline_before_finalization']
         baseline = {k: self.manifest[k] for k in ('revision', 'image_digest', 'image_id', 'artifacts', 'migrations', 'acl_contract')}
         baseline['database_invariants'] = self.manifest['database_after']
+        if self.manifest.get('frontend_compatibility'):
+            baseline['frontend_package_sources'] = self.manifest['frontend_compatibility']['identity']['sources']
         if latest['revision'] != self.revision:
             self.store.put('last.json', encoded(baseline), latest_etag)
         marker=self.deployment_marker(approval)

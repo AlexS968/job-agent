@@ -21,7 +21,9 @@ WORKFLOW_REF = f'{BACKEND_REPOSITORY}/{WORKFLOW_PATH}@{REF}'
 
 
 def trusted_job(environ, phase, checkout):
-    events = ('schedule',) if phase == 'prepare' else ('schedule', 'workflow_dispatch')
+    events = ('schedule', 'workflow_dispatch')
+    if phase == 'prepare' and not environ.get('FRONTEND_MANUAL_PINS'):
+        events = ('schedule',)
     require(environ.get('GITHUB_REPOSITORY') == BACKEND_REPOSITORY
             and environ.get('GITHUB_REPOSITORY_ID') == BACKEND_ID
             and environ.get('GITHUB_REF') == REF
@@ -48,7 +50,7 @@ class Request:
                 and all(isinstance(value, str) and re.fullmatch('[a-f0-9]{64}', value)
                         for value in (self.candidate, self.artifact_sha256, self.approval))
                 and type(self.attempt) is int and self.attempt > 0
-                and ((self.action == 'promote' and self.target == '')
+                and ((self.action in ('promote', 'recover-embedded') and self.target == '')
                      or (self.action == 'rollback' and isinstance(self.target, str)
                          and re.fullmatch('[a-f0-9]{64}', self.target))), 'APPROVAL_REQUEST_INVALID')
         return self
@@ -143,6 +145,8 @@ def execute(delivery, request, verify):
     target = state['context']['pointer']['version'] if request.action == 'rollback' else ''
     require(request == request_for(delivery, request.action, state, request.approval, target),
             'APPROVAL_REQUEST_MISMATCH')
+    if request.action == 'recover-embedded':
+        return delivery.recover_embedded(request.candidate, request.approval)
     if request.action == 'promote':
         if state['phase'] in ('switching', 'switched', 'complete', 'switch_rejected'):
             return delivery.reconcile(request.candidate, verify, approval=request.approval)
@@ -207,25 +211,51 @@ def configured_delivery(controller_sha):
     import boto3
     from botocore.config import Config
 
-    policy = json.loads(Path(__file__).with_name('production-policy.json').read_text())
-    require(policy['environment'] == 'production', 'POLICY_INVALID')
     client = boto3.client('s3', region_name='us-east-1', config=Config(
         retries={'total_max_attempts': 1}, connect_timeout=5, read_timeout=60))
 
     from .compatibility import CompatibilityVerifier, settings
 
+    from .admission_registry import production_policy
+
     store = S3Store(client, os.environ['RELEASE_BUCKET'])
+    policy = production_policy(store)
     verifier = CompatibilityVerifier(store, os.environ.get('FRONTEND_COMPATIBILITY_PUBLIC_KEY'), policy, settings(os.environ)[1])
     page = boto3.client('lambda', region_name='us-east-1')
-    return Delivery(store, policy, verifier, controller_sha, mode_reader=lambda: serving_identity(page, store.bucket))
+    from .attestation_intake import BackendGitHub
+
+    def terminated(writer):
+        api = BackendGitHub()
+        path = 'repos/AlexS968/job-agent/actions/'
+        run = api.get(path + f"runs/{writer['run']}/attempts/{writer['attempt']}")
+        return (run.get('id') == writer['run'] and run.get('run_attempt') == writer['attempt']
+                and run.get('status') == 'completed' and run.get('path') == WORKFLOW_PATH
+                and run.get('head_sha') == writer['controller'] and run.get('head_branch') == 'main'
+                and str(run.get('repository', {}).get('id')) == BACKEND_ID)
+
+    writer = None
+    if all(os.environ.get(key, '').isdecimal() for key in ('GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT')):
+        writer = dict(run=int(os.environ['GITHUB_RUN_ID']), attempt=int(os.environ['GITHUB_RUN_ATTEMPT']),
+                      controller=controller_sha)
+    return Delivery(store, policy, verifier, controller_sha, mode_reader=lambda: serving_identity(page, store.bucket),
+                    current_policy=lambda: production_policy(store), writer=writer, terminated_writer=terminated)
+
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('phase', choices=('prepare', 'execute', 'describe-rollback', 'summarize-rollback'))
+    parser.add_argument('phase', choices=('prepare', 'execute', 'describe-rollback', 'describe-embedded-recovery', 'summarize-rollback'))
     parser.add_argument('--candidate')
     args = parser.parse_args()
     checkout = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    if args.phase == 'describe-embedded-recovery':
+        delivery = configured_delivery(checkout)
+        candidate = args.candidate or ''
+        require(re.fullmatch('[a-f0-9]{64}', candidate), 'APPROVAL_REQUEST_INVALID')
+        state, _ = delivery.store.json(f'candidates/{candidate}.json')
+        approval = delivery.embedded_recovery_request(candidate)
+        print(json.dumps(asdict(request_for(delivery, 'recover-embedded', state, approval)), separators=(',', ':')))
+        return
     if args.phase == 'describe-rollback':
         request = rollback_description(configured_delivery(checkout), args.candidate or '')
         print(json.dumps(asdict(request), separators=(',', ':')))
@@ -234,7 +264,7 @@ def main():
     if args.phase == 'summarize-rollback':
         require(os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch', 'APPROVAL_ACTION_MISMATCH')
         request = parse_request(os.environ['OPERATION'])
-        require(request.action == 'rollback' and request.controller_sha == checkout, 'APPROVAL_REQUEST_MISMATCH')
+        require(request.action in ('rollback', 'recover-embedded') and request.controller_sha == checkout, 'APPROVAL_REQUEST_MISMATCH')
         summarize(request, os.environ['GITHUB_STEP_SUMMARY'])
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
             out.write('operation=' + json.dumps(asdict(request), separators=(',', ':')) + '\n')
@@ -242,8 +272,8 @@ def main():
     delivery = configured_delivery(checkout)
     if args.phase == 'execute':
         request = parse_request(os.environ['OPERATION'])
-        expected = 'promote' if os.environ['GITHUB_EVENT_NAME'] == 'schedule' else 'rollback'
-        require(request.action == expected, 'APPROVAL_ACTION_MISMATCH')
+        expected = ('promote',) if os.environ.get('PREPARED_OPERATION') == 'true' or os.environ['GITHUB_EVENT_NAME'] == 'schedule' else ('rollback', 'recover-embedded')
+        require(request.action in expected, 'APPROVAL_ACTION_MISMATCH')
         execute(delivery, request, site_verifier(os.environ.get('FRONTEND_SITE_ORIGIN')))
         return
     retry = json.loads(os.environ['FRONTEND_EXPLICIT_RETRY']) if os.environ.get('FRONTEND_EXPLICIT_RETRY') else None
@@ -255,7 +285,18 @@ def main():
                 and isinstance(retry['archive_sha256'], str) and re.fullmatch('[a-f0-9]{64}', retry['archive_sha256']),
                 'RETRY_REQUEST_INVALID')
     with tempfile.TemporaryDirectory() as directory:
-        request = automatic_prepare(GitHub(), delivery, Path(directory), retry)
+        if os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
+            pins = json.loads(os.environ['FRONTEND_MANUAL_PINS'])
+            require(set(pins) in ({'run_id', 'artifact_id', 'revision', 'archive_sha256'},
+                                  {'run_id', 'artifact_id', 'revision', 'archive_sha256', 'candidate', 'attempt'}),
+                    'MANUAL_PINS_INVALID')
+            github = GitHub()
+            detail = snapshot(github, pins['run_id'], pins['artifact_id'], pins['revision'], pins['archive_sha256'])
+            raw = github.download(pins['artifact_id'], Path(directory) / 'original.zip')
+            require(len(raw) == detail['artifact']['size_in_bytes'], 'ARTIFACT_SIZE_MISMATCH')
+            request = prepare_discovered(delivery, raw, detail['proof'], pins if 'attempt' in pins else None)
+        else:
+            request = automatic_prepare(GitHub(), delivery, Path(directory), retry)
     if request:
         summarize(request, os.environ['GITHUB_STEP_SUMMARY'])
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:

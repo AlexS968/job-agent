@@ -13,7 +13,7 @@
   },
   "jobs": {
     "prepare": {
-      "if": "vars.RELEASE_AUTOMATION_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' ||\n (github.event.workflow_run.conclusion == 'success' &&\n  github.event.workflow_run.event == 'push' &&\n  github.event.workflow_run.head_repository.id == 1414298987))",
+      "if": "!cancelled() && (needs.freeze_compatibility.result == 'success' || needs.freeze_compatibility.result == 'skipped') && (needs.check_compatibility.result == 'success' || needs.check_compatibility.result == 'skipped') && (inputs.action != 'verify-deploy-oidc' && (vars.RELEASE_AUTOMATION_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' ||\n (github.event.workflow_run.conclusion == 'success' &&\n  github.event.workflow_run.event == 'push' &&\n  github.event.workflow_run.head_repository.id == 1414298987))))",
       "runs-on": "ubuntu-latest",
       "permissions": {
         "contents": "read",
@@ -102,6 +102,13 @@
           }
         },
         {
+          "if": "needs.check_compatibility.result == 'success'",
+          "env": {
+            "REPORT": "${{ needs.check_compatibility.outputs.report }}"
+          },
+          "run": "test -n \"$REPORT\" && printf '%s' \"$REPORT\" > .release/frontend-prospective.json"
+        },
+        {
           "id": "prepare",
           "run": "python3 -m infra.release.controller \"$RELEASE_ACTION\" --revision \"$REVISION\" --ci-run \"$CI_RUN\""
         },
@@ -109,6 +116,10 @@
           "if": "failure() || cancelled()",
           "run": "python3 -m infra.release.controller inspect --revision \"$REVISION\" --ci-run \"$CI_RUN\""
         }
+      ],
+      "needs": [
+        "freeze_compatibility",
+        "check_compatibility"
       ]
     },
     "deploy": {
@@ -173,6 +184,191 @@
           "run": "python3 -m infra.release.controller inspect --revision \"$REVISION\" --ci-run \"$CI_RUN\""
         }
       ]
+    },
+    "verify_deploy_oidc": {
+      "name": "Verify backend deploy OIDC role",
+      "environment": "production",
+      "permissions": {
+        "contents": "read",
+        "id-token": "write"
+      },
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 5,
+      "if": "github.repository_id == '1414298987' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.action == 'verify-deploy-oidc' && vars.RELEASE_AUTOMATION_ENABLED == 'true'",
+      "steps": [
+        {
+          "uses": "aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a",
+          "with": {
+            "role-to-assume": "${{ vars.RELEASE_DEPLOY_ROLE_ARN }}",
+            "aws-region": "us-east-1",
+            "allowed-account-ids": "212857059160"
+          }
+        },
+        {
+          "name": "Verify release role and read access",
+          "run": "set -euo pipefail\narn=$(aws sts get-caller-identity --query Arn --output text)\ncase \"$arn\" in arn:aws:sts::212857059160:assumed-role/job-agent-release-deploy/*) ;; *) exit 1 ;; esac\naws s3api head-object --bucket \"$RELEASE_BUCKET\" --key release/last.json >/dev/null\naws s3api head-object --bucket \"$RELEASE_BUCKET\" --key release/configuration.json >/dev/null\naws lambda get-function-configuration --function-name job-agent-p5a-vacancies --query State --output text",
+          "env": {
+            "RELEASE_BUCKET": "${{ vars.RELEASE_BUCKET }}"
+          }
+        }
+      ]
+    },
+    "freeze_compatibility": {
+      "name": "Freeze deployed React and candidate backend packages",
+      "if": "github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.id == 1414298987 && vars.RELEASE_AUTOMATION_ENABLED == 'true' && vars.RELEASE_REACT_COMPATIBILITY_ENABLED == 'true'",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 7,
+      "permissions": {
+        "contents": "read",
+        "actions": "read",
+        "deployments": "read",
+        "id-token": "write"
+      },
+      "outputs": {
+        "identity": "${{ steps.freeze.outputs.identity }}",
+        "identity_sha256": "${{ steps.freeze.outputs.identity_sha256 }}",
+        "page_run": "${{ steps.freeze.outputs.page_run }}",
+        "page_revision": "${{ steps.freeze.outputs.page_revision }}",
+        "session_run": "${{ steps.freeze.outputs.session_run }}",
+        "session_revision": "${{ steps.freeze.outputs.session_revision }}"
+      },
+      "env": {
+        "REVISION": "${{ github.event.workflow_run.head_sha || inputs.revision }}",
+        "CI_RUN": "${{ github.event.workflow_run.id || inputs.ci_run }}",
+        "RELEASE_BUCKET": "${{ vars.RELEASE_BUCKET }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "PYTHONDONTWRITEBYTECODE": "1"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "fetch-depth": 0,
+            "persist-credentials": false
+          }
+        },
+        {
+          "run": "python3 -m infra.release.resolve --revision \"$REVISION\" --ci-run \"$CI_RUN\""
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "run": "python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock\n"
+        },
+        {
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "if": "github.event_name != 'workflow_dispatch'",
+          "with": {
+            "name": "release-candidate-${{ env.REVISION }}",
+            "run-id": "${{ env.CI_RUN }}",
+            "github-token": "${{ github.token }}",
+            "path": ".release"
+          }
+        },
+        {
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "if": "github.event_name != 'workflow_dispatch'",
+          "with": {
+            "name": "release-session-${{ env.REVISION }}",
+            "run-id": "${{ env.CI_RUN }}",
+            "github-token": "${{ github.token }}",
+            "path": ".release/session-ci"
+          }
+        },
+        {
+          "run": "mv .release/session-ci/.session.zip .release/session.zip"
+        },
+        {
+          "uses": "aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a",
+          "with": {
+            "role-to-assume": "${{ vars.RELEASE_PREPARE_ROLE_ARN }}",
+            "aws-region": "us-east-1",
+            "allowed-account-ids": "212857059160"
+          }
+        },
+        {
+          "id": "freeze",
+          "run": "python3 - <<'PYCODE'\nimport os\nfrom pathlib import Path\nimport boto3\nfrom infra.release.core import digest, encoded\nfrom infra.release.store import Store\nfrom infra.release.frontend_delivery.prospective_probe import freeze\nstore = Store(boto3.client('s3', region_name='us-east-1'), os.environ['RELEASE_BUCKET'])\nfrozen = freeze(store, Path('.release'), os.environ['REVISION'], int(os.environ['CI_RUN']))\nif frozen:\n    raw = encoded(frozen['identity'])\n    with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:\n        print('identity=' + raw.decode(), file=output)\n        print('identity_sha256=' + digest(raw), file=output)\n        for key, source in frozen['sources'].items():\n            for field, value in source.items():\n                print(key + '_' + field + '=' + str(value), file=output)\nPYCODE"
+        }
+      ]
+    },
+    "check_compatibility": {
+      "name": "Check prospective backend against live React",
+      "needs": "freeze_compatibility",
+      "if": "needs.freeze_compatibility.outputs.identity != ''",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 7,
+      "permissions": {
+        "contents": "read",
+        "actions": "read",
+        "id-token": "write"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "fetch-depth": 0,
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+          "with": {
+            "python-version": "3.12"
+          }
+        },
+        {
+          "run": "python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock\n"
+        },
+        {
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "with": {
+            "name": "release-candidate-${{ needs.freeze_compatibility.outputs.page_revision }}",
+            "path": "${{ runner.temp }}/prospective-page",
+            "run-id": "${{ needs.freeze_compatibility.outputs.page_run }}",
+            "github-token": "${{ github.token }}"
+          },
+          "if": "needs.freeze_compatibility.outputs.page_run != ''"
+        },
+        {
+          "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+          "with": {
+            "name": "release-session-${{ needs.freeze_compatibility.outputs.session_revision }}",
+            "path": "${{ runner.temp }}/prospective-session",
+            "run-id": "${{ needs.freeze_compatibility.outputs.session_run }}",
+            "github-token": "${{ github.token }}"
+          },
+          "if": "needs.freeze_compatibility.outputs.session_run != ''"
+        },
+        {
+          "env": {
+            "IDENTITY": "${{ needs.freeze_compatibility.outputs.identity }}",
+            "ORIGIN": "${{ vars.FRONTEND_SITE_ORIGIN }}",
+            "PACKAGE_READER_ARN": "${{ vars.RELEASE_PROSPECTIVE_PACKAGE_READ_ROLE_ARN }}",
+            "RELEASE_BUCKET": "${{ vars.RELEASE_BUCKET }}"
+          },
+          "run": "set -euo pipefail\nmkdir \"$RUNNER_TEMP/prospective\"\nif test -f \"$RUNNER_TEMP/prospective-page/page.zip\"; then mv \"$RUNNER_TEMP/prospective-page/page.zip\" \"$RUNNER_TEMP/prospective/page.zip\"; fi\nif test -f \"$RUNNER_TEMP/prospective-session/.session.zip\"; then mv \"$RUNNER_TEMP/prospective-session/.session.zip\" \"$RUNNER_TEMP/prospective/session.zip\"; fi\nprintf '%s' \"$IDENTITY\" > \"$RUNNER_TEMP/prospective/identity.json\"\npython3 - <<'PYCODE'\nimport json, os\nfrom pathlib import Path\nfrom urllib.request import build_opener\nfrom infra.release.frontend_delivery.prospective_package_read import fetch_unchanged\nfrom infra.release.frontend_delivery.core import digest, require\nfrom infra.release.frontend_delivery.workflow_entry import NoRedirect\nfrom infra.release.frontend_delivery.mode_control import static\nimport re\nroot = Path(os.environ['RUNNER_TEMP']) / 'prospective'\nidentity = json.loads(os.environ['IDENTITY'])\nfetch_unchanged(identity, root)\npointer = static.validate_pointer(identity['pointer'])\norigin = os.environ['ORIGIN']\nrequire(re.fullmatch(r'https://[a-zA-Z0-9][a-zA-Z0-9.-]*', origin), 'SITE_ORIGIN_REQUIRED')\nopener = build_opener(NoRedirect())\nfor name, sha in pointer['hashes'].items():\n    path = '/' if name == 'index.html' else '/' + name + '?v=' + pointer['version']\n    with opener.open(origin + path, timeout=15) as result:\n        raw = result.read(static.MAX_ASSET_BYTES + 1)\n        require(result.status == 200 and result.headers.get('X-Frontend-Version') == pointer['version']\n                and len(raw) <= static.MAX_ASSET_BYTES and digest(raw) == sha, 'PROSPECTIVE_PUBLIC_ASSET_CHANGED')\n        (root / name).write_bytes(raw)\nPYCODE"
+        },
+        {
+          "env": {
+            "IDENTITY": "${{ needs.freeze_compatibility.outputs.identity_sha256 }}"
+          },
+          "run": "set -euo pipefail\nsudo unshare --net --pid --fork --mount-proc -- bash -euc '\n  ip link set lo up\n  user=$1; group=$2; shift 2\n  exec setpriv --reuid=\"$user\" --regid=\"$group\" --clear-groups --no-new-privs --bounding-set=-all \"$@\"\n' isolated \"$(id -u)\" \"$(id -g)\" env -i PATH=\"$PATH\" HOME=\"$HOME\" PYTHONDONTWRITEBYTECODE=1 \\\n  python3 -m infra.release.frontend_delivery.prospective_probe \\\n  --inputs \"$RUNNER_TEMP/prospective\" --identity-sha256 \"$IDENTITY\" \\\n  --report \"$RUNNER_TEMP/frontend-prospective.json\" --chrome /opt/google/chrome/chrome"
+        },
+        {
+          "id": "report",
+          "run": "python3 - <<'PYCODE'\nimport json, os\nfrom pathlib import Path\nfrom infra.release.core import digest, encoded\np = Path(os.environ['RUNNER_TEMP']) / 'frontend-prospective.json'\nassert p.stat().st_size <= 8192\nreport = json.loads(p.read_bytes())\nreport['execution'] = dict(run=int(os.environ['GITHUB_RUN_ID']), attempt=int(os.environ['GITHUB_RUN_ATTEMPT']),\n                           controller=os.environ['GITHUB_WORKFLOW_SHA'])\nraw = encoded(report)\nwith open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:\n    print('report=' + raw.decode(), file=output)\nprint('JOB_AGENT_' + 'PROSPECTIVE_REPORT ' + digest(raw))\nPYCODE"
+        }
+      ],
+      "outputs": {
+        "report": "${{ steps.report.outputs.report }}"
+      }
     }
   },
   "on": {
@@ -197,7 +393,8 @@
             "renew",
             "abandon",
             "restore-request",
-            "stop-migration-request"
+            "stop-migration-request",
+            "verify-deploy-oidc"
           ],
           "default": "prepare",
           "required": true

@@ -27,8 +27,16 @@
           }
         },
         {
+          "name": "Cache verified Maven Wrapper distribution",
+          "uses": "actions/cache@5a3ec84eff668545956fd18022155c47e93e2684",
+          "with": {
+            "path": "~/.m2/wrapper/dists/verified-archives",
+            "key": "maven-wrapper-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties', 'infra/release/ci-maven.sh') }}"
+          }
+        },
+        {
           "name": "Build, PostgreSQL integration tests and coverage",
-          "run": "./mvnw -B clean verify"
+          "run": "bash infra/release/ci-maven.sh -B clean verify"
         },
         {
           "name": "Verify analysis inputs",
@@ -76,7 +84,7 @@
         },
         {
           "name": "Browser session and pending-decision recovery",
-          "run": "node --test infra/page/tests/browser-session.test.js infra/page/tests/session-app.test.js infra/page/tests/presentation.test.js"
+          "run": "node --test infra/page/tests/browser-session.test.js infra/page/tests/session-app.test.js infra/page/tests/presentation.test.js infra/release/frontend_delivery/tests/probe_browser.test.cjs"
         },
         {
           "name": "Stored reassessment operator regressions",
@@ -244,6 +252,14 @@
           }
         },
         {
+          "name": "Cache verified Maven Wrapper distribution",
+          "uses": "actions/cache@5a3ec84eff668545956fd18022155c47e93e2684",
+          "with": {
+            "path": "~/.m2/wrapper/dists/verified-archives",
+            "key": "maven-wrapper-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties', 'infra/release/ci-maven.sh') }}"
+          }
+        },
+        {
           "name": "Download tested classes and coverage",
           "uses": "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
           "with": {
@@ -269,7 +285,7 @@
             "PR_HEAD_REF": "${{ github.event.pull_request.head.ref }}",
             "PR_BASE_REF": "${{ github.event.pull_request.base.ref }}"
           },
-          "run": "if [[ -z \"$SONAR_HOST_URL\" || -z \"$SONAR_ORGANIZATION\" || -z \"$SONAR_PROJECT_KEY\" || -z \"$SONAR_TOKEN\" ]]; then\n  echo '::error::Sonar analysis NOT CONFIGURED; set SONAR_HOST_URL, SONAR_ORGANIZATION, SONAR_PROJECT_KEY and secret SONAR_TOKEN.'\n  exit 1\nfi\nscan_args=(\n  \"-Dsonar.host.url=$SONAR_HOST_URL\"\n  \"-Dsonar.organization=$SONAR_ORGANIZATION\"\n  \"-Dsonar.projectKey=$SONAR_PROJECT_KEY\"\n  \"-Dsonar.qualitygate.wait=true\"\n  \"-Dsonar.qualitygate.timeout=300\"\n)\nif [[ \"$GITHUB_EVENT_NAME\" == 'pull_request' ]]; then\n  scan_args+=(\n    \"-Dsonar.pullrequest.key=$PR_NUMBER\"\n    \"-Dsonar.pullrequest.branch=$PR_HEAD_REF\"\n    \"-Dsonar.pullrequest.base=$PR_BASE_REF\"\n  )\nfi\n./mvnw -B org.sonarsource.scanner.maven:sonar-maven-plugin:5.5.0.6356:sonar \"${scan_args[@]}\"\n"
+          "run": "if [[ -z \"$SONAR_HOST_URL\" || -z \"$SONAR_ORGANIZATION\" || -z \"$SONAR_PROJECT_KEY\" || -z \"$SONAR_TOKEN\" ]]; then\n  echo '::error::Sonar analysis NOT CONFIGURED; set SONAR_HOST_URL, SONAR_ORGANIZATION, SONAR_PROJECT_KEY and secret SONAR_TOKEN.'\n  exit 1\nfi\nscan_args=(\n  \"-Dsonar.host.url=$SONAR_HOST_URL\"\n  \"-Dsonar.organization=$SONAR_ORGANIZATION\"\n  \"-Dsonar.projectKey=$SONAR_PROJECT_KEY\"\n  \"-Dsonar.qualitygate.wait=true\"\n  \"-Dsonar.qualitygate.timeout=300\"\n)\nif [[ \"$GITHUB_EVENT_NAME\" == 'pull_request' ]]; then\n  scan_args+=(\n    \"-Dsonar.pullrequest.key=$PR_NUMBER\"\n    \"-Dsonar.pullrequest.branch=$PR_HEAD_REF\"\n    \"-Dsonar.pullrequest.base=$PR_BASE_REF\"\n  )\nfi\nbash infra/release/ci-maven.sh -B org.sonarsource.scanner.maven:sonar-maven-plugin:5.5.0.6356:sonar \"${scan_args[@]}\"\n"
         }
       ]
     }

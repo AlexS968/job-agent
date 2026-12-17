@@ -163,6 +163,18 @@ class FlowTest(unittest.TestCase):
             self.assertEqual(approval['plan_sha256'], digest(plan.read_bytes()))
             self.assertNotEqual(approved, (controller.root / 'apply-before-refresh.tfplan').read_bytes())
 
+    def test_missing_prospective_evidence_blocks_release_before_planning(self):
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            controller, _ = self.fixture(directory)
+            controller.config['require_frontend_compatibility'] = True
+            with patch('infra.release.controller.changes', return_value=['worker']), \
+                    self.assertRaisesRegex(ReleaseError, 'PROSPECTIVE_EVIDENCE_MISSING'):
+                controller.prepare()
+            controller.tf.assert_not_called()
+            controller.publish.assert_not_called()
+            self.assertEqual(0, controller.apply_count)
+            controller.clients['lambda'].put_function_concurrency.assert_not_called()
+
     def test_backend_receipt_is_disabled_by_default(self):
         with self.receipt_flow(enabled=False) as (controller, approval):
             controller.deploy(approval)
