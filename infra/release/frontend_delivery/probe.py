@@ -177,8 +177,12 @@ class DataApi:
 
 
     def execute_statement(self, **args):
-        values = {item['name']: self.handler.cell_value(item['value']) for item in args['parameters']}
         sql = args['sql']
+        if sql == 'SELECT status::text FROM public.linkedin_enrichment_owner_status':
+            require(not args.get('parameters') and args['secretArn'] == 'synthetic-reader',
+                    'PROBE_PROVIDER_MISMATCH')
+            return {'records': []}
+        values = {item['name']: self.handler.cell_value(item['value']) for item in args['parameters']}
         if sql in (self.handler.INSERT_FEEDBACK_SQL, self.handler.INSERT_FEEDBACK_SET_SQL):
             require(args['secretArn'] == 'synthetic-writer' and values['owner'] == OWNER
                     and values['profile'] == 'alex-de' and values['vacancy'] == 10
@@ -199,8 +203,6 @@ class DataApi:
                           employers=[], cohortExceeded=False,
                           employersTruncated=False)
             return {'records': [[{'stringValue': json.dumps(report)}]]}
-        if sql == 'SELECT status::text FROM public.linkedin_enrichment_owner_status':
-            return {'records': []}
         if sql == self.handler.MARKET_ANALYSIS_SQL:
             empty = dict(total=0, overlap=0, sources={}, geographies={}, boards=[], boardsTruncated=False)
             report = dict(observationLimitExceeded=False,
@@ -217,8 +219,8 @@ class DataApi:
                 params = strict_json(values['args'])
                 require(params['vacancyId'] == 10 and params['sourceId'] == 10
                         and params.get('expectedCalculationId', '123') == '123', 'PROBE_CARD_IDENTITY')
-                return self.skills.module.result(dict(self.evidence(), reasonContext='UNCHANGED',
-                                                       expectedCalculationId='123')).records
+                body = dict(self.evidence(), reasonContext='UNCHANGED', expectedCalculationId='123')
+                return {'records': self.skills.module.result(body).records}
             require(values['action'] == 'inventory', 'PROBE_PROVIDER_MISMATCH')
             self.inventory_reads += 1
             return {'records': self.skills.inventory_response()}
