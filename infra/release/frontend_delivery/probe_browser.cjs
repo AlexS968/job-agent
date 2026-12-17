@@ -54,6 +54,7 @@ let id = 0;
 const pending = new Map();
 let buffer = '';
 const stop = setTimeout(() => {
+  console.error('PROBE_BROWSER_TIMEOUT');
   browser.kill('SIGKILL');
   process.exitCode = 1;
 }, 45000);
