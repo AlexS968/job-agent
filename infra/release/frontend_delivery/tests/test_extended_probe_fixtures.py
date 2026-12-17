@@ -89,6 +89,17 @@ class ExtendedProbeFixturesTest(unittest.TestCase):
             dict(fixture.event(), body=json.dumps(invalid)), self.provider)['statusCode'])
         self.assertEqual(1, len(self.provider.saved_skills))
 
+    def test_assessment_replay_counts_distinct_persisted_requests(self):
+        template = self.provider.skills.write['request']
+        first = dict(template, requestId=str(uuid4()))
+        second = dict(template, requestId=str(uuid4()))
+        requests = [first, first, second]
+        for request in requests:
+            event = dict(fixture.event(), body=json.dumps(request))
+            self.assertIn(fixture.page.write_page_request(event, self.provider)['statusCode'], (200, 201))
+        self.assertEqual(3, len(self.provider.accepted))
+        self.assertEqual(2, self.provider.writes)
+
     def test_session_requires_refresh_and_rejects_expired_or_logged_out_authority(self):
         origin = 'http://127.0.0.1:8000'
         session = session_service(session_handler, origin, refresh_required=True)

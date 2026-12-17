@@ -6,8 +6,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib import import_module
 import json
 import os
-import socket
 from pathlib import Path
+import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,7 @@ import time
 from urllib.parse import parse_qsl, urlsplit
 from unittest.mock import patch
 
-from .compatibility import (CHECKS, FIXTURE_PATHS, PRODUCTION, SYNTHETIC, WORKFLOW_REF,
+from .compatibility import (EXTENDED_CHECKS, FIXTURE_PATHS, PRODUCTION, SYNTHETIC, WORKFLOW_REF,
                             hex_digest, record, settings, subject, verify_frozen_deployment)
 from .core import MAX_ARCHIVE, DeliveryError, digest, encoded, require, served_assets, strict_json, validate_archive
 
@@ -30,6 +31,51 @@ EXCLUDED = 'Synthetic A9 excluded engineer'
 SKILL_NAME = 'Synthetic A9 Java'
 GIT_FILES = ['infra/page/lambda', 'infra/page/session', *FIXTURE_PATHS[:2]]
 LOCAL_ENV = {'HOME', 'PATH', 'TMPDIR', 'SYSTEMROOT', 'LANG', 'LC_ALL'}
+BROWSER_OUTPUT_LIMIT = 8192
+BROWSER_PROCESS_CODES = {'PROBE_BROWSER_CLOSED', 'PROBE_BROWSER_COMMAND_FAILED', 'PROBE_BROWSER_TIMEOUT'}
+BROWSER_CHECK_CODES = {
+    'PROBE_CONTROL_MISSING', 'PROBE_DECISION_CARD', 'PROBE_DECISION_EDITOR_MISSING',
+    'PROBE_DECISION_RECEIPT', 'PROBE_EDIT', 'PROBE_EMBEDDED_OWNER_READ',
+    'PROBE_MARKET_ANALYSIS', 'PROBE_MARKET_ANALYSIS_ROWS', 'PROBE_OVERRIDE_NOT_RETAINED',
+    'PROBE_OVERRIDE_RECEIPT', 'PROBE_SELECT_MISSING', 'PROBE_SIGNED_OUT', 'PROBE_SKILLS_INVENTORY',
+    'PROBE_SOURCE_REPORT', 'PROBE_SOURCE_REPORT_ROWS', 'PROBE_UI_EVALUATION_FAILED',
+    'PROBE_VACANCIES_EXCLUDED', 'PROBE_VACANCIES_NORMAL', 'PROBE_VACANCIES_SELECTOR',
+    'PROBE_WRITE_CONFIRMATION', 'PROBE_ZERO',
+}
+
+
+class DiagnosedFailure(DeliveryError):
+    """The probe already emitted a safe diagnostic for this terminal failure."""
+
+
+def check_outcomes(checks):
+    return {name: checks[name] for name in EXTENDED_CHECKS
+            if type(checks.get(name)) is str and checks[name] in ('pass', 'fail', 'not_run')}
+
+
+def diagnostic(category, *, phase, checks=None, code=None, replay=None):
+    entry = {'category': category, 'phase': phase}
+    if checks is not None:
+        entry['checks'] = check_outcomes(checks)
+    if code in BROWSER_PROCESS_CODES or code in BROWSER_CHECK_CODES:
+        entry['code'] = code
+    if replay is not None:
+        submissions, persisted_writes = replay
+        entry['submissions'] = min(submissions, 1000)
+        entry['persisted_writes'] = min(persisted_writes, 1000)
+    print('A9_DIAGNOSTIC ' + encoded(entry).decode(), file=sys.stderr)
+
+
+class ProbeServer(HTTPServer):
+    def __init__(self, request_handler, phase):
+        super().__init__(('127.0.0.1', 0), request_handler)
+        self.phase = phase
+        self.request_failed = False
+
+    def handle_error(self, _request, _client_address):
+        if not self.request_failed:
+            self.request_failed = True
+            diagnostic('server_request', phase=self.phase)
 
 
 def child_environment(home):
@@ -241,7 +287,8 @@ class DataApi:
             else:
                 records = self.skills.write_response(data, previous is not None)
                 self.accepted.append(data)
-                self.writes = 1
+                if previous is None:
+                    self.writes += 1
             self.saved_skills[request] = data
             return {'records': records}
         require('AS skills_counts' in sql and values['profile'] == 'alex-de' and args['secretArn'] == 'synthetic-reader',
@@ -365,10 +412,69 @@ def run_browser(directory, chrome, node, origin, *, extended=False, embedded=Fal
                NORMAL, EXCLUDED, SKILL_NAME]
     if embedded or extended:
         command.append('embedded' if embedded else 'extended')
-    run = subprocess.run(command, env=child_environment(directory), capture_output=True, text=True, timeout=55)
-    if run.stderr:
-        print(run.stderr, file=sys.stderr, end='')
-    return strict_json(run.stdout), run.returncode
+    phase = 'embedded' if embedded else 'react'
+    try:
+        run = subprocess.run(command, env=child_environment(directory), capture_output=True, timeout=55)
+    except subprocess.TimeoutExpired:
+        diagnostic('browser_timeout', phase=phase)
+        raise DiagnosedFailure('PROBE_BROWSER_TIMEOUT') from None
+    except OSError:
+        diagnostic('browser_process', phase=phase)
+        raise DiagnosedFailure('PROBE_BROWSER_PROCESS') from None
+
+    # Only recognize static codes. Ignore browser logs and free-form exception messages.
+    lines = set(run.stderr[-BROWSER_OUTPUT_LIMIT:].decode('utf-8', errors='replace').splitlines())
+    if any(line.startswith('PROBE_CONTROL_MISSING: ') for line in lines):
+        lines.add('PROBE_CONTROL_MISSING')
+    process_codes = BROWSER_PROCESS_CODES & lines
+    check_codes = BROWSER_CHECK_CODES & lines
+    timeout = 'PROBE_BROWSER_TIMEOUT'
+    process_code = timeout if timeout in process_codes else min(process_codes, default=None)
+    process_category = 'browser_timeout' if process_code == timeout else 'browser_process'
+    try:
+        require(len(run.stdout) <= BROWSER_OUTPUT_LIMIT, 'PROBE_BROWSER_REPORT_INVALID')
+        browser = strict_json(run.stdout)
+        require(isinstance(browser, dict) and 'version' in browser
+                and isinstance(browser.get('checks'), dict), 'PROBE_BROWSER_REPORT_INVALID')
+        version = browser['version']
+        require(version is None or (isinstance(version, str) and re.fullmatch(r'[0-9]+(?:\.[0-9]+){3}', version)),
+                'PROBE_BROWSER_REPORT_INVALID')
+    except (ValueError, DeliveryError, RecursionError):
+        category = process_category if process_code or run.returncode else 'report_validation'
+        diagnostic(category, phase=phase, code=process_code)
+        raise DiagnosedFailure('PROBE_BROWSER_REPORT_INVALID') from None
+    checks = browser['checks']
+    if process_code or browser['version'] is None:
+        diagnostic(process_category, phase=phase, checks=checks, code=process_code)
+    elif check_codes or 'fail' in check_outcomes(checks).values():
+        diagnostic('browser_check', phase=phase, checks=checks, code=min(check_codes, default=None))
+    elif run.returncode:
+        diagnostic('browser_process', phase=phase, checks=checks)
+    return browser, run.returncode
+
+
+def failed_postcondition(checks, check, *, phase, replay=None):
+    diagnostic('server_postcondition', phase=phase, checks={check: 'fail'}, replay=replay)
+    checks[check] = 'fail'
+
+
+def react_postconditions(provider, checks, *, extended):
+    for field, passed in (('vacancies-normal-excluded', provider.partitions == {'NORMAL', 'EXCLUDED'}),
+                          ('skills-inventory', provider.inventory_reads and not provider.inventory_contract_failed)):
+        if checks.get(field) == 'pass' and not passed:
+            failed_postcondition(checks, field, phase='react')
+    assessment = (len(provider.accepted), provider.writes)
+    if checks.get('protected-write-idempotent-retry') == 'pass' and assessment != (2, 1):
+        failed_postcondition(checks, 'protected-write-idempotent-retry', phase='react', replay=assessment)
+    if extended:
+        for name, action, saved in (
+                ('vacancy-decision-replay', 'decision', provider.saved_decisions),
+                ('skills-override-replay', 'skills_v2_override',
+                 {key: value for key, value in provider.saved_skills.items()
+                  if value['action'] == 'skills_v2_override'})):
+            replay = (len(provider.replays.get(action, [])), len(saved))
+            if replay != (2, 1):
+                failed_postcondition(checks, name, phase='react', replay=replay)
 
 
 def exercise(directory, version, served, chrome, node, *, extended=False):
@@ -407,7 +513,7 @@ def exercise(directory, version, served, chrome, node, *, extended=False):
     with patch.dict(os.environ, {**child_environment(directory), **guard}, clear=True), \
             patch.object(page.boto3, 'client', side_effect=lambda service, **_: clients[service]):
         # Only the single synthetic gateway listens. Neither SDK substitute has a release write method.
-        with HTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler) as server:
+        with ProbeServer(BaseHTTPRequestHandler, 'react') as server:
             origin = f'http://127.0.0.1:{server.server_port}'
             server.RequestHandlerClass = bridge(page, session_service(sessions, origin, refresh_required=extended), provider)
             thread = Thread(target=server.serve_forever, daemon=True)
@@ -418,19 +524,8 @@ def exercise(directory, version, served, chrome, node, *, extended=False):
                 server.shutdown()
                 thread.join(timeout=3)
     checks = browser['checks']
-    for field, passed in (('vacancies-normal-excluded', provider.partitions == {'NORMAL', 'EXCLUDED'}),
-                          ('skills-inventory', provider.inventory_reads and not provider.inventory_contract_failed),
-                          ('protected-write-idempotent-retry', len(provider.accepted) == 2 and provider.writes == 1)):
-        if checks.get(field) == 'pass' and not passed:
-            checks[field] = 'fail'
+    react_postconditions(provider, checks, extended=extended)
     if extended:
-        for name, action, saved in (
-                ('vacancy-decision-replay', 'decision', provider.saved_decisions),
-                ('skills-override-replay', 'skills_v2_override',
-                 {key: value for key, value in provider.saved_skills.items()
-                  if value['action'] == 'skills_v2_override'})):
-            if len(provider.replays.get(action, [])) != 2 or len(saved) != 1:
-                checks[name] = 'fail'
         package = directory / 'infra/page/lambda'
         embedded_provider = DataApi(page, fixtures, skills)
         with patch.dict(os.environ, {**child_environment(directory), **guard, 'FRONTEND_SERVING_MODE': 'embedded'}, clear=True), \
@@ -439,9 +534,10 @@ def exercise(directory, version, served, chrome, node, *, extended=False):
                                 ('/browser-session.js', 'browser-session.js'), ('/read-recovery.js', 'read-recovery.js')):
                 event = {'rawPath': route, 'requestContext': {'http': {'method': 'GET'}}}
                 result = page.handler(event, None)
-                require(result['statusCode'] == 200 and result['body'].encode() == (package / name).read_bytes(),
-                        'PROBE_EMBEDDED_ASSET_MISMATCH')
-            with HTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler) as server:
+                if result['statusCode'] != 200 or result['body'].encode() != (package / name).read_bytes():
+                    failed_postcondition(checks, 'embedded-assets', phase='embedded')
+                    raise DiagnosedFailure('PROBE_EMBEDDED_ASSET_MISMATCH')
+            with ProbeServer(BaseHTTPRequestHandler, 'embedded') as server:
                 origin = f'http://127.0.0.1:{server.server_port}'
                 server.RequestHandlerClass = bridge(page, session_service(sessions, origin), embedded_provider)
                 thread = Thread(target=server.serve_forever, daemon=True)
@@ -454,12 +550,23 @@ def exercise(directory, version, served, chrome, node, *, extended=False):
                     server.shutdown()
                     thread.join(timeout=3)
         checks['embedded-assets'] = 'pass'
-        embedded_ok = (embedded_status == 0
-                       and embedded_report['checks'].get('embedded-authenticated') == 'pass'
-                       and len(embedded_provider.saved_decisions) == 1)
+        embedded_ok = embedded_status == 0 and embedded_report['checks'].get('embedded-authenticated') == 'pass'
         checks['embedded-authenticated'] = 'pass' if embedded_ok else 'fail'
+        if len(embedded_provider.saved_decisions) != 1:
+            replay = (len(embedded_provider.replays.get('decision', [])), len(embedded_provider.saved_decisions))
+            failed_postcondition(checks, 'embedded-authenticated', phase='embedded', replay=replay)
         status = status or embedded_status
     return browser, status
+
+
+def build_report(pair, execution, fixtures, browser, status, schema):
+    checks = browser['checks']
+    execution['browser_version'] = browser['version']
+    try:
+        return record(pair, execution, fixtures, checks, runner_completed=status == 0, schema=schema)
+    except DeliveryError:
+        diagnostic('report_validation', phase='report', checks=checks)
+        raise DiagnosedFailure('PROBE_REPORT_INVALID') from None
 
 
 def main():
@@ -494,19 +601,23 @@ def main():
         subprocess.run(['tar', '-xf', 'backend.tar'], cwd=directory, check=True, timeout=10)
         browser, status = exercise(directory, candidate['id'], served, options.chrome, options.node,
                                    extended=not options.local_synthetic)
-        checks = browser['checks']
-        execution['browser_version'] = browser['version']
-        if execution['browser_version'] is None:
-            print(encoded(checks).decode(), file=sys.stderr)
-            raise SystemExit(1)
-        report = record(pair, execution, hashes_from_git, checks, runner_completed=status == 0,
-                        schema=2 if options.local_synthetic else 4)
-    with Path(options.report).open('xb') as output:
-        output.write(encoded(report) + b'\n')
+        report = build_report(pair, execution, hashes_from_git, browser, status, 2 if options.local_synthetic else 4)
+    try:
+        with Path(options.report).open('xb') as output:
+            output.write(encoded(report) + b'\n')
+    except OSError:
+        diagnostic('report_write', phase='report')
+        raise DiagnosedFailure('PROBE_REPORT_WRITE_FAILED') from None
     if status or not report['passed']:
+        diagnostic('unsuccessful_report', phase='report', checks=report['checks'])
         raise SystemExit(1)
 
 
-
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except DiagnosedFailure:
+        raise SystemExit(1) from None
+    except Exception:
+        diagnostic('probe_execution', phase='runner')
+        raise SystemExit(1) from None
