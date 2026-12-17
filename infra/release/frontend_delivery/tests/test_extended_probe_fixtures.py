@@ -12,7 +12,7 @@ from infra.page import test_skills_handler as skills_fixture
 with patch.object(sys, "path", [str(Path("infra/page/session").resolve()), *sys.path]):
     import session_handler
 
-from ..probe import COOKIE, CSRF, EXPIRED_COOKIE, DataApi, SkillsFixture, session_service
+from ..probe import COOKIE, CSRF, EXPIRED_COOKIE, DataApi, SkillsFixture, check_report, session_service
 
 
 class ExtendedProbeFixturesTest(unittest.TestCase):
@@ -26,6 +26,42 @@ class ExtendedProbeFixturesTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.provider = DataApi(fixture.page, fixture, SkillsFixture(skills_fixture))
+
+    def test_skills_card_returns_current_comparison_through_page_handler(self):
+        request = fixture.event(view='skills', action='card', vacancyId='10', sourceId='10',
+                                expectedCalculationId='123')
+        with patch.object(fixture.page.boto3, 'client', return_value=self.provider):
+            response = fixture.page.handler(request, None)
+        self.assertEqual(200, response['statusCode'], response['body'])
+        body = json.loads(response['body'])
+        self.assertEqual(('card', 'alex-de', 0), (body['action'], body['scope'], body['offset']))
+        self.assertEqual(('CURRENT', '123', 10), (body['state'], body['identity'], body['sourceId']))
+        self.assertEqual(('UNCHANGED', '123'), (body['reasonContext'], body['expectedCalculationId']))
+        group, = body['items']
+        alternative, = group['alternatives']
+        self.assertEqual(skills_fixture.SKILL, alternative['id'])
+        self.assertIsNone(body['nextOffset'])
+
+    def test_source_report_enrichment_accepts_handler_query_without_parameters(self):
+        request = dict(fixture.event(days='7'), rawPath='/source-report')
+        with patch.object(fixture.page.boto3, 'client', return_value=self.provider), \
+                patch.object(self.provider, 'execute_statement', wraps=self.provider.execute_statement) as execute:
+            response = fixture.page.handler(request, None)
+        self.assertEqual(200, response['statusCode'], response['body'])
+        body = json.loads(response['body'])
+        check_report('/source-report', body)
+        self.assertEqual({}, body['enrichment'])
+        self.assertEqual(2, execute.call_count)
+        enrichment = execute.call_args.kwargs
+        self.assertEqual('SELECT status::text FROM public.linkedin_enrichment_owner_status', enrichment['sql'])
+        self.assertNotIn('parameters', enrichment)
+
+    def test_market_analysis_returns_consumer_rows_through_page_handler(self):
+        request = dict(fixture.event(), rawPath='/market-analysis')
+        with patch.object(fixture.page.boto3, 'client', return_value=self.provider):
+            response = fixture.page.handler(request, None)
+        self.assertEqual(200, response['statusCode'], response['body'])
+        check_report('/market-analysis', json.loads(response['body']))
 
     def test_decision_and_override_retry_persist_once_with_complete_receipts(self):
         decision = dict(vacancyId=10, profile='alex-de', decision='INTERESTED', reason=None,
@@ -66,6 +102,13 @@ class ExtendedProbeFixturesTest(unittest.TestCase):
         self.assertEqual(403, session.handle(req('/auth/refresh', 'POST', csrf='obsolete'))['statusCode'])
         self.assertEqual(200, session.handle(req('/auth/refresh', 'POST'))['statusCode'])
         self.assertTrue(session.handle(dict(req('/feedback', 'POST'), type='REQUEST'))['isAuthorized'])
+        self.assertEqual('ACTIVE', json.loads(session.handle(req('/session'))['body'])['state'])
+        without_csrf = req('/feedback', 'POST')
+        del without_csrf['headers']['x-csrf-token']
+        self.assertFalse(session.handle(dict(without_csrf, type='REQUEST'))['isAuthorized'])
+        obsolete = req('/feedback', 'POST', csrf='obsolete')
+        self.assertFalse(session.handle(dict(obsolete, type='REQUEST'))['isAuthorized'])
         self.assertEqual('ENDED', json.loads(session.handle(req('/session', cookie=EXPIRED_COOKIE))['body'])['state'])
         self.assertEqual(200, session.handle(req('/logout', 'POST'))['statusCode'])
+        self.assertEqual('ENDED', json.loads(session.handle(req('/session'))['body'])['state'])
         self.assertFalse(session.handle(dict(req('/feedback', 'POST'), type='REQUEST'))['isAuthorized'])
