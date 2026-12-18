@@ -1,10 +1,14 @@
 """Synthetic transport tests; real pinned ZIP evidence is kept outside Git."""
 import copy
+from contextlib import redirect_stderr
 import json
-from io import BytesIO
+from io import BytesIO, StringIO
 import os
 from pathlib import Path
+import socket
+import ssl
 import subprocess
+from urllib.error import HTTPError, URLError
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -213,12 +217,14 @@ class PublicChecksTest(unittest.TestCase):
             self.assertNotIn('synthetic-secret', repr(request.headers))
 
     def test_public_checks_fails_closed_for_transport_json_limit_and_endpoint(self):
-        from urllib.error import HTTPError, URLError
-        for error in (TimeoutError(), URLError('synthetic-secret'),
-                      HTTPError('https://api.github.com', 403, 'denied', {}, None)):
-            with patch('infra.release.frontend_delivery.github_intake.build_opener') as factory:
+        for error, code in ((TimeoutError(), 'GITHUB_TRANSPORT_UNAVAILABLE'),
+                            (URLError('synthetic-secret'), 'GITHUB_TRANSPORT_UNAVAILABLE'),
+                            (HTTPError('https://api.github.com', 403, 'denied', {}, None), 'GITHUB_GET_FAILED')):
+            with (patch('infra.release.frontend_delivery.github_intake.build_opener') as factory,
+                  patch('infra.release.frontend_delivery.github_intake.time.sleep'),
+                  redirect_stderr(StringIO())):
                 factory.return_value.open.side_effect = error
-                with self.assertRaisesRegex(DeliveryError, '^GITHUB_TRANSPORT_UNAVAILABLE$'):
+                with self.assertRaisesRegex(DeliveryError, '^' + code + '$'):
                     GitHub().get(self.checks_endpoint())
         with self.anonymous(b'invalid'):
             with self.assertRaisesRegex(DeliveryError, 'GITHUB_JSON_INVALID'):
@@ -231,6 +237,126 @@ class PublicChecksTest(unittest.TestCase):
                          self.checks_endpoint().replace(self.revision, 'main')):
             with self.assertRaisesRegex(DeliveryError, 'GITHUB_ENDPOINT_INVALID'):
                 GitHub().get(endpoint)
+
+    def diagnostic_rows(self, output):
+        self.assertNotIn('synthetic-secret', output.getvalue())
+        lines = output.getvalue().splitlines()
+        self.assertTrue(all(line.startswith('GITHUB_CHECKS_DIAGNOSTIC ') and len(line) < 200 for line in lines))
+        return [json.loads(line.removeprefix('GITHUB_CHECKS_DIAGNOSTIC ')) for line in lines]
+
+    def test_transient_http_and_network_failures_retry_exact_anonymous_request(self):
+        class Response(BytesIO):
+            status = 200
+        checks = self.client.get(self.checks_endpoint())
+        http = HTTPError('https://private.test/synthetic-secret', 503, 'synthetic-secret',
+                         {'Retry-After': '3'}, None)
+        with (patch('infra.release.frontend_delivery.github_intake.build_opener') as factory,
+              patch('infra.release.frontend_delivery.github_intake.time.sleep') as wait,
+              patch('subprocess.run') as authenticated,
+              redirect_stderr(output := StringIO())):
+            factory.return_value.open.side_effect = [http, URLError(TimeoutError('synthetic-secret')),
+                                                      Response(json.dumps(checks).encode())]
+            self.assertEqual(checks, GitHub().get(self.checks_endpoint()))
+        authenticated.assert_not_called()
+        self.assertEqual([3, 4], [call.args[0] for call in wait.call_args_list])
+        self.assertEqual(3, factory.return_value.open.call_count)
+        for call in factory.return_value.open.call_args_list:
+            request = call.args[0]
+            self.assertEqual('https://api.github.com/' + self.checks_endpoint(), request.full_url)
+            self.assertEqual('GET', request.get_method())
+            self.assertEqual({'accept', 'x-github-api-version', 'user-agent'},
+                             {key.lower() for key in request.headers})
+        self.assertEqual([
+            dict(attempt=1, category='http_status', http_status=503, retry=True, retry_delay_seconds=3),
+            dict(attempt=2, category='timeout', retry=True, retry_delay_seconds=4),
+        ], self.diagnostic_rows(output))
+
+    def test_transient_failures_are_bounded(self):
+        with (patch('infra.release.frontend_delivery.github_intake.build_opener') as factory,
+              patch('infra.release.frontend_delivery.github_intake.time.sleep') as wait,
+              redirect_stderr(output := StringIO())):
+            factory.return_value.open.side_effect = URLError(socket.gaierror(socket.EAI_AGAIN, 'synthetic-secret'))
+            with self.assertRaisesRegex(DeliveryError, '^GITHUB_TRANSPORT_UNAVAILABLE$'):
+                GitHub().get(self.checks_endpoint())
+        self.assertEqual(3, factory.return_value.open.call_count)
+        self.assertEqual(2, wait.call_count)
+        self.assertEqual([True, True, False], [row['retry'] for row in self.diagnostic_rows(output)])
+        self.assertTrue(all(row['category'] == 'dns_error' for row in self.diagnostic_rows(output)))
+
+    def test_rate_limit_respects_retry_after_and_does_not_retry_late_reset(self):
+        class Response(BytesIO):
+            status = 200
+        checks = self.client.get(self.checks_endpoint())
+        with (patch('infra.release.frontend_delivery.github_intake.build_opener') as factory,
+              patch('infra.release.frontend_delivery.github_intake.time.sleep') as wait,
+              redirect_stderr(output := StringIO())):
+            error = HTTPError('https://private.test/synthetic-secret', 429, 'synthetic-secret',
+                              {'Retry-After': '8'}, None)
+            factory.return_value.open.side_effect = [error, Response(json.dumps(checks).encode())]
+            self.assertEqual(checks, GitHub().get(self.checks_endpoint()))
+        wait.assert_called_once_with(8)
+        self.assertEqual([dict(attempt=1, category='rate_limit', http_status=429, retry=True,
+                               retry_delay_seconds=8)], self.diagnostic_rows(output))
+        for headers in ({'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '2000000000'},
+                        {'Retry-After': 'synthetic-secret'}):
+            with (patch('infra.release.frontend_delivery.github_intake.build_opener') as factory,
+                  patch('infra.release.frontend_delivery.github_intake.time.time', return_value=1000000000),
+                  patch('infra.release.frontend_delivery.github_intake.time.sleep') as wait,
+                  redirect_stderr(output := StringIO())):
+                factory.return_value.open.side_effect = HTTPError(
+                    'https://private.test/synthetic-secret', 403, 'synthetic-secret', headers, None)
+                with self.assertRaisesRegex(DeliveryError, '^GITHUB_GET_FAILED$'):
+                    GitHub().get(self.checks_endpoint())
+            wait.assert_not_called()
+            self.assertEqual(1, factory.return_value.open.call_count)
+            self.assertEqual([dict(attempt=1, category='rate_limit', http_status=403, retry=False)],
+                             self.diagnostic_rows(output))
+
+    def test_primary_rate_reset_and_total_retry_budget(self):
+        class Response(BytesIO):
+            status = 200
+        checks = self.client.get(self.checks_endpoint())
+        with (patch('infra.release.frontend_delivery.github_intake.build_opener') as factory,
+              patch('infra.release.frontend_delivery.github_intake.time.time', return_value=1000),
+              patch('infra.release.frontend_delivery.github_intake.time.sleep') as wait,
+              redirect_stderr(output := StringIO())):
+            error = HTTPError('https://private.test/synthetic-secret', 403, 'synthetic-secret',
+                              {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '1012'}, None)
+            factory.return_value.open.side_effect = [error, Response(json.dumps(checks).encode())]
+            self.assertEqual(checks, GitHub().get(self.checks_endpoint()))
+        wait.assert_called_once_with(12)
+        self.assertEqual(12, self.diagnostic_rows(output)[0]['retry_delay_seconds'])
+        with (patch('infra.release.frontend_delivery.github_intake.build_opener') as factory,
+              patch('infra.release.frontend_delivery.github_intake.time.monotonic',
+                    side_effect=[0, 0, 74]),
+              patch('infra.release.frontend_delivery.github_intake.time.sleep') as wait,
+              redirect_stderr(output := StringIO())):
+            factory.return_value.open.side_effect = TimeoutError('synthetic-secret')
+            with self.assertRaisesRegex(DeliveryError, '^GITHUB_TRANSPORT_UNAVAILABLE$'):
+                GitHub().get(self.checks_endpoint())
+        wait.assert_not_called()
+        self.assertEqual(1, factory.return_value.open.call_count)
+        self.assertEqual([dict(attempt=1, category='timeout', retry=False)], self.diagnostic_rows(output))
+
+    def test_permanent_http_and_tls_failures_are_not_retried(self):
+        cases = [(HTTPError('https://private.test/synthetic-secret', status, 'synthetic-secret', {}, None),
+                  'http_status', status, 'GITHUB_GET_FAILED') for status in (301, 401, 403, 404)]
+        cases.append((URLError(ssl.SSLCertVerificationError('synthetic-secret')),
+                      'tls_error', None, 'GITHUB_TRANSPORT_UNAVAILABLE'))
+        for error, category, status, code in cases:
+            with (self.subTest(category=category, status=status),
+                  patch('infra.release.frontend_delivery.github_intake.build_opener') as factory,
+                  patch('infra.release.frontend_delivery.github_intake.time.sleep') as wait,
+                  redirect_stderr(output := StringIO())):
+                factory.return_value.open.side_effect = error
+                with self.assertRaisesRegex(DeliveryError, '^' + code + '$'):
+                    GitHub().get(self.checks_endpoint())
+            wait.assert_not_called()
+            self.assertEqual(1, factory.return_value.open.call_count)
+            expected = dict(attempt=1, category=category, retry=False)
+            if status is not None:
+                expected['http_status'] = status
+            self.assertEqual([expected], self.diagnostic_rows(output))
 
     def test_anonymous_sonar_missing_failed_ambiguous_or_incomplete_is_rejected(self):
         original = self.client.get

@@ -1,12 +1,20 @@
 """Pinned, GET-only GitHub Actions intake. No AWS, schedule or production approval."""
 import argparse
+from email.utils import parsedate_to_datetime
+import errno
+from http.client import HTTPException, IncompleteRead, RemoteDisconnected
 import json
+import math
 import os
 from pathlib import Path
 import re
+import socket
+import ssl
 import subprocess
+import sys
+import time
 import zipfile
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from .core import MAX_ARCHIVE, REPOSITORY, REPOSITORY_ID, WORKFLOW, Delivery, DeliveryError, digest, require, validate_archive
 from .discovery import evidence, poll
@@ -15,11 +23,79 @@ from .tests.support import compatible, seed
 
 WORKFLOW_ID = 453649146
 MAX_JSON = 2_000_000
+CHECKS_ATTEMPTS = 3
+CHECKS_RETRY_BUDGET = 75
+CHECKS_TIMEOUT = 30
+TRANSIENT_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
+TRANSIENT_NETWORK_ERRNO = {errno.ECONNABORTED, errno.ECONNREFUSED, errno.ECONNRESET,
+                           errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EPIPE}
 
 
 class NoChecksRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+def header_delay(value, *, epoch=False):
+    """Interpret a bounded HTTP retry/reset value; never expose its contents."""
+    if not isinstance(value, str) or not 1 <= len(value) <= 128:
+        raise ValueError('invalid retry hint')
+    if re.fullmatch(r'[0-9]{1,12}', value):
+        seconds = int(value) - time.time() if epoch else int(value)
+    elif not epoch:
+        parsed = parsedate_to_datetime(value)
+        if parsed is None or parsed.tzinfo is None:
+            raise ValueError('invalid retry date')
+        seconds = parsed.timestamp() - time.time()
+    else:
+        raise ValueError('invalid reset time')
+    return max(0, math.ceil(seconds))
+
+
+def http_retry(status, headers, backoff):
+    headers = headers or {}
+    retry_after = headers.get('Retry-After')
+    primary_limit = headers.get('X-RateLimit-Remaining') == '0'
+    rate_limit = status == 429 or (status == 403 and (primary_limit or retry_after is not None))
+    if not rate_limit and status not in TRANSIENT_HTTP_STATUS:
+        return 'http_status', None
+    category = 'rate_limit' if rate_limit else 'http_status'
+    try:
+        delays = [backoff]
+        if retry_after is not None:
+            delays.append(header_delay(retry_after))
+        if rate_limit and primary_limit and headers.get('X-RateLimit-Reset') is not None:
+            delays.append(header_delay(headers['X-RateLimit-Reset'], epoch=True))
+        elif rate_limit and retry_after is None:
+            # With no usable retry hint, give the limiter time rather than hammering it.
+            delays.append(60)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return category, None
+    return category, max(delays)
+
+
+def network_retry(error, backoff):
+    reason = error.reason if isinstance(error, URLError) else error
+    if isinstance(reason, TimeoutError):
+        return 'timeout', backoff
+    if isinstance(reason, ssl.SSLError):
+        return 'tls_error', None
+    if isinstance(reason, socket.gaierror):
+        return 'dns_error', backoff if reason.errno == socket.EAI_AGAIN else None
+    if isinstance(reason, (IncompleteRead, RemoteDisconnected, ConnectionError)):
+        return 'connection_error', backoff
+    if isinstance(reason, OSError) and reason.errno in TRANSIENT_NETWORK_ERRNO:
+        return 'connection_error', backoff
+    return ('protocol_error' if isinstance(reason, HTTPException) else 'transport_error'), None
+
+
+def checks_diagnostic(attempt, category, status, delay):
+    result = {'attempt': attempt, 'category': category, 'retry': delay is not None}
+    if type(status) is int and 100 <= status <= 599:
+        result['http_status'] = status
+    if delay is not None:
+        result['retry_delay_seconds'] = delay
+    print('GITHUB_CHECKS_DIAGNOSTIC ' + json.dumps(result, sort_keys=True), file=sys.stderr)
 
 
 def public_checks(endpoint):
@@ -32,12 +108,36 @@ def public_checks(endpoint):
     })
     # A fresh opener excludes ambient auth handlers and credential-bearing proxies.
     opener = build_opener(ProxyHandler({}), NoChecksRedirect())
-    try:
-        with opener.open(request, timeout=30) as response:
-            require(response.status == 200, 'GITHUB_GET_FAILED')
-            raw = response.read(MAX_JSON + 1)
-    except (OSError, URLError):
-        raise DeliveryError('GITHUB_TRANSPORT_UNAVAILABLE') from None
+    deadline = time.monotonic() + CHECKS_RETRY_BUDGET
+    for attempt in range(1, CHECKS_ATTEMPTS + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            checks_diagnostic(attempt, 'retry_budget', None, None)
+            raise DeliveryError('GITHUB_TRANSPORT_UNAVAILABLE') from None
+        status = None
+        backoff = 2 ** attempt
+        try:
+            with opener.open(request, timeout=min(CHECKS_TIMEOUT, remaining)) as response:
+                status = response.status
+                if status != 200:
+                    category, delay = http_retry(status, response.headers, backoff)
+                else:
+                    raw = response.read(MAX_JSON + 1)
+                    break
+        except HTTPError as error:
+            status = error.code
+            try:
+                category, delay = http_retry(status, error.headers, backoff)
+            finally:
+                error.close()
+        except (OSError, HTTPException) as error:
+            category, delay = network_retry(error, backoff)
+        if attempt == CHECKS_ATTEMPTS or delay is None or delay >= deadline - time.monotonic():
+            checks_diagnostic(attempt, category, status, None)
+            code = 'GITHUB_GET_FAILED' if category in ('http_status', 'rate_limit') else 'GITHUB_TRANSPORT_UNAVAILABLE'
+            raise DeliveryError(code) from None
+        checks_diagnostic(attempt, category, status, delay)
+        time.sleep(delay)
     require(len(raw) <= MAX_JSON, 'GITHUB_JSON_LIMIT')
     try:
         return json.loads(raw)
