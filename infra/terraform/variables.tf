@@ -484,3 +484,14 @@ variable "frontend_release_bucket" {
     error_message = "An enabled vacancy page requires the existing frontend release bucket."
   }
 }
+
+
+variable "frontend_bucket_policy_stage" {
+  description = "Choose the reviewed S0 staged or final private bucket guardrail policy."
+  type        = string
+  default     = "staged"
+  validation {
+    condition     = contains(["staged", "final"], var.frontend_bucket_policy_stage)
+    error_message = "The frontend bucket policy stage must be staged or final."
+  }
+}
