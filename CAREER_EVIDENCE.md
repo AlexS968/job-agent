@@ -1,5 +1,24 @@
 # Job Agent — career evidence log
 
+## Verified milestone — Phase 10.3 B1/S0/F1, 2026-12-19
+
+- Evidence: [backend B1 production](https://github.com/AlexS968/job-agent/actions/runs/50531483436), [automatic frontend F1 production](https://github.com/AlexS968/job-agent-frontend/actions/runs/50543193696),
+  [immutable restore](https://github.com/AlexS968/job-agent-frontend/actions/runs/50545364613) and [return to F1](https://github.com/AlexS968/job-agent-frontend/actions/runs/50545934350). Protected main,
+  scoped release roles and final bucket policy were verified at S0 cleanup. The
+  React frontend's version and three asset hashes and the backend package identities
+  were read back after each recovery transition.
+- Contribution: replaced manual cross-repository promotion with independent CI/CD,
+  compatibility against real synthetic API handlers, immutable versioned assets,
+  conditional publication, and fail-closed backend release coordination.
+- Result: automatic frontend deployment and two successful explicit recoveries
+  with unchanged backend; no routine frontend post-merge approval. Embedded
+  renderer and obsolete release signing/admission are retired.
+- Limits: final automatic backend B2 release and live readback are pending;
+  synthetic browser compatibility does not establish all production user journeys.
+- Public-safe phrasing: Implemented independent frontend delivery with immutable
+  assets, conditional version switching and verified recovery while preserving
+  backend deployment and authorization controls.
+
 This file records verifiable, public-safe material for future LinkedIn posts, CV bullets, and interview stories. Planned work is not an achievement. The AI Career Board remains the source of truth for overall program status.
 
 ## Current status (2026-10-27)

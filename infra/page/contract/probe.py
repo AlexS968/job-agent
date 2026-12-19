@@ -401,8 +401,8 @@ def bridge(handler, session, provider):
     return Gateway
 
 
-def run_browser(directory, chrome, node, origin, *, extended=False, journey=None):
-    command = [node, str(journey or Path(__file__).with_name('probe_browser.cjs')), chrome, str(directory), origin, COOKIE,
+def run_browser(directory, chrome, node, origin, *, journey, extended=False):
+    command = [node, str(journey), chrome, str(directory), origin, COOKIE,
                NORMAL, EXCLUDED, SKILL_NAME]
     if extended:
         command.append('extended')
@@ -471,7 +471,7 @@ def react_postconditions(provider, checks, *, extended):
                 failed_postcondition(checks, name, phase='react', replay=replay)
 
 
-def exercise(directory, version, served, chrome, node, *, extended=False, journey=None):
+def exercise(directory, version, served, chrome, node, *, journey, extended=False):
     hashes = {name: digest(raw) for name, raw in served.items()}
     fixture = directory / 'infra/page/test_handler.py'
     sys.path.insert(0, str(fixture.parent / 'lambda'))
@@ -538,12 +538,14 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--chrome', required=True)
     parser.add_argument('--node', default='node')
-    parser.add_argument('--journey', type=Path)
+    parser.add_argument('--journey', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
     options = parser.parse_args()
     require(sys.platform == 'linux' and {name for _, name in socket.if_nameindex()} == {'lo'}
             and os.geteuid() != 0, 'COMPATIBILITY_REQUIRES_LOOPBACK_ONLY_RUNNER')
     require(re.fullmatch('[a-f0-9]{64}', options.version), 'COMPATIBILITY_VERSION_INVALID')
+    journey = options.journey.resolve(strict=True)
+    require(journey.is_file() and journey.name == 'probe_browser.cjs', 'COMPATIBILITY_JOURNEY_INVALID')
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     served = {}
     for name in ASSET_NAMES:
@@ -557,7 +559,7 @@ def main():
             subprocess.run(['git', 'archive', revision, *GIT_FILES], stdout=bundle, check=True, timeout=15)
         subprocess.run(['tar', '-xf', 'backend.tar'], cwd=directory, check=True, timeout=15)
         browser, status = exercise(directory, options.version, served, options.chrome, options.node,
-                                   extended=True, journey=options.journey.resolve() if options.journey else None)
+                                   extended=True, journey=journey)
         report = build_report(revision, options.version, served, browser, status)
     with options.report.open('xb') as output:
         output.write(encoded(report))

@@ -1,16 +1,22 @@
 # Job Agent: Complete delivery plan
 
-## December 18, 2026 — independent delivery decision
+## December 19, 2026 — independent delivery transition
 
 Owner-approved D1/D2 replaces manual frontend promotion and routine backend release
-approval with green-PR merge authorization. The ordered S0/B1/F1/B2 transition
-retires the embedded renderer while preserving the independent repositories, API,
-private immutable assets, conditional frontend pointer and backend release lock.
-The [release runbook](docs/FRONTEND_DELIVERY.md) is the authoritative current
-operating sequence. Existing product and phase priorities are unchanged. S0's
-first stage is installed; implementation, merge and live verification remain distinct.
+approval with green-PR merge authorization. B1 backend `b202bb0` deployed in
+[run 50531483436](https://github.com/AlexS968/job-agent/actions/runs/50531483436); the S0 cleanup retired legacy signing, admission,
+embedded serving and manual production controls while preserving protected main and
+D2 authority review. F1 frontend `1707076` published automatically in
+[run 50543193696](https://github.com/AlexS968/job-agent-frontend/actions/runs/50543193696). The immutable previous-version restore and return to F1
+succeeded in [run 50545364613](https://github.com/AlexS968/job-agent-frontend/actions/runs/50545364613) and [run 50545934350](https://github.com/AlexS968/job-agent-frontend/actions/runs/50545934350); the
+frontend version, asset hashes, backend packages and release lock were read back.
 
-
+B2 is the final planned implementation increment. It uses the exact deployed
+frontend consumer journey, removes the one-time IAM import exception, fixes the
+terminal release retry lock leak and rejects empty immutable assets. The final
+unattended backend deployment, required CI and production readback remain pending.
+The [release runbook](docs/FRONTEND_DELIVERY.md) is authoritative. After acceptance,
+the next product priority is comparison of the two models; that work is separate.
 
 ## Current owner delivery order — 2026-12-09
 

@@ -83,6 +83,29 @@ class ContractTest(unittest.TestCase):
         for key, job in jobs.items():
             self.assertEqual('ubuntu-24.04' if key == 'compatibility' else 'ubuntu-latest',job['runs-on'])
 
+    def test_backend_compatibility_fetches_only_the_deployed_frontend_journey(self):
+        for file in ('ci.yml', 'production-release.yml'):
+            with self.subTest(file=file):
+                job = workflow(file)['jobs']['compatibility']
+                self.assertEqual({'contents':'read'}, job['permissions'])
+                steps = job['steps']
+                live = next(i for i,s in enumerate(steps) if s.get('id') == 'live')
+                consumer = next(i for i,s in enumerate(steps) if s.get('with',{}).get('repository') == 'AlexS968/job-agent-frontend')
+                browser = next(i for i,s in enumerate(steps) if s.get('name') == 'Run isolated connected browser check')
+                self.assertLess(live,consumer)
+                self.assertLess(consumer,browser)
+                checkout = steps[consumer]['with']
+                self.assertEqual('${{ steps.live.outputs.revision }}',checkout['ref'])
+                self.assertEqual(False,checkout['persist-credentials'])
+                self.assertEqual(0,checkout['fetch-depth'])
+                self.assertIn('>> "$GITHUB_OUTPUT"\nrevision=$(cat "$RUNNER_TEMP/frontend/revision.txt")',steps[live]['run'])
+                self.assertIn('rev-parse HEAD',steps[browser]['run'])
+                self.assertIn('merge-base --is-ancestor "$FRONTEND_REVISION" refs/remotes/origin/main',steps[browser]['run'])
+                self.assertIn('sudo unshare --net',steps[browser]['run'])
+                self.assertIn('env -i',steps[browser]['run'])
+                self.assertIn('--journey "$GITHUB_WORKSPACE/frontend-consumer/acceptance/probe_browser.cjs"',steps[browser]['run'])
+                self.assertEqual('${{ steps.live.outputs.revision }}',steps[browser]['env']['FRONTEND_REVISION'])
+
     def test_ci_mandatory_commands_have_one_independent_owner(self):
         ci = workflow('ci.yml')
         commands = {
@@ -90,7 +113,6 @@ class ContractTest(unittest.TestCase):
             'page': [
                 'python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock',
                 'bash infra/page/session/test-session.sh',
-                'node --check infra/page/contract/probe_browser.cjs\nnode --test infra/page/contract/probe_browser.test.cjs',
                 'python3 -m unittest infra.batch.tests.test_reassess_stored',
                 "python3 -m unittest discover -s infra/page -p 'test_*.py' -v",
                 'python3 -m unittest discover -s infra/release/tests -v'],

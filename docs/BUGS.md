@@ -1,5 +1,21 @@
 # Job Agent bug register
 
+## December 19, 2026 — independent delivery follow-ups
+
+- N1 (terminal deployment retry): B2 checks the journal phase before acquiring
+  the release lock. Focused tests cover completed, restored, abandoned, failed and
+  missing journals, both absent and foreign-owned locks. Deployment acceptance is
+  pending. For an existing pre-B2 terminal own-lock leak, the documented
+  `prepare` action for the original SHA/CI run reconciles the terminal lock.
+- Empty immutable frontend objects previously returned HTTP 200, with long-lived
+  caching for JS/CSS. B2 returns an explicit 503/no-store for empty objects;
+  packaged handler regression covers HTML/JS/CSS and the unaffected API boundary.
+  Production verification is pending.
+- Known recovery limitation: pre-F1 immutable releases lack the source-revision
+  marker. They can still be restored through the frontend emergency workflow;
+  backend compatibility checks require a marked version and fail closed until
+  its restoration. No retroactive asset rewrite is needed.
+
 This is the shared register for confirmed defects and owner-reported behavior gaps.
 Keep one entry per problem, update its evidence and status, and add the fixing PR
 and verification when resolved. Do not remove historical evidence or label an

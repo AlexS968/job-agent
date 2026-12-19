@@ -79,6 +79,14 @@ def read_site_once(origin, expected=None, *, smoke=False):
     return pointer, assets
 
 
+def published_revision(html):
+    marker = rb'<meta name="job-agent-frontend-revision" content="([a-f0-9]{40})">'
+    revisions = re.findall(marker, html)
+    require(len(revisions) == 1 and html.count(b'job-agent-frontend-revision') == 1,
+            'FRONTEND_REVISION_UNVERIFIED')
+    return revisions[0].decode('ascii')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--origin', required=True)
@@ -86,10 +94,12 @@ def main():
     parser.add_argument('--smoke', action='store_true')
     args = parser.parse_args()
     pointer, assets = read_site(args.origin, smoke=args.smoke)
+    revision = published_revision(assets['index.html'])
     args.output.mkdir(parents=True, exist_ok=False)
     for name, value in assets.items():
         (args.output / name).write_bytes(value)
     (args.output / 'pointer.json').write_bytes(encoded(pointer))
+    (args.output / 'revision.txt').write_text(revision + '\n', encoding='ascii')
 
 
 if __name__ == '__main__':

@@ -113,6 +113,25 @@ class RemotePageTest(unittest.TestCase):
         self.assertEqual(404, self.invoke('/app.js?v=' + 'f' * 64)['statusCode'])
         self.assertEqual(404, self.invoke('/app.js?v=../invalid')['statusCode'])
 
+    def test_empty_immutable_assets_are_never_cached_as_success(self):
+        for route, name in (('/', 'index.html'), ('/app.js', 'app.js'), ('/style.css', 'style.css')):
+            with self.subTest(asset=name):
+                key = f'versions/{self.version}/{name}'
+                original = self.store[key]
+                self.store[key] = b''
+                # Even a pointer with the matching empty HTML hash must fail closed.
+                self.pointer['hashes'][name] = digest(b'')
+                self.store['pointer.json'] = encoded(self.pointer)
+                path = route if route == '/' else f'{route}?v={self.version}'
+                response = self.invoke(path)
+                self.assertEqual(503, response['statusCode'])
+                self.assertEqual('no-store', response['headers']['Cache-Control'])
+                self.store[key] = original
+                self.pointer['hashes'][name] = digest(original)
+                self.store['pointer.json'] = encoded(self.pointer)
+                self.assertEqual(200, self.invoke(path)['statusCode'])
+        self.assert_owner_session()
+
     def test_storage_failure_is_not_an_api_outage(self):
         self.s3.denied = True
         self.assertEqual(503, self.invoke('/')['statusCode'])

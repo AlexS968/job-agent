@@ -138,8 +138,9 @@ class ExtendedProbeFixturesTest(unittest.TestCase):
         for code in codes:
             with self.subTest(code=code):
                 result = subprocess.CompletedProcess([], 1, stdout, (code+'\nprivate-response-not-for-logs').encode())
-                with patch('infra.page.contract.probe.subprocess.run', return_value=result), redirect_stderr(io.StringIO()) as output:
-                    _, status = run_browser(Path('/tmp'), 'synthetic-chrome', 'node', 'http://127.0.0.1:8000', extended=True)
+                with patch('infra.page.contract.probe.subprocess.run', return_value=result) as process, redirect_stderr(io.StringIO()) as output:
+                    _, status = run_browser(Path('/tmp'), 'synthetic-chrome', 'node', 'http://127.0.0.1:8000',
+                                            journey=Path('/synthetic/frontend/probe_browser.cjs'), extended=True)
                 self.assertEqual(1, status)
                 diagnostic = json.loads(output.getvalue().removeprefix('COMPATIBILITY_DIAGNOSTIC '))
                 self.assertEqual({'category':'browser_check', 'phase':'react', 'checks':checks, 'code':code}, diagnostic)

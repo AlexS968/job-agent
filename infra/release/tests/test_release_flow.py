@@ -289,6 +289,25 @@ class FlowTest(unittest.TestCase):
             self.assertEqual('complete',controller.state['phase'])
             self.assertIsNone(controller.store.json('active.json')[0])
 
+    def test_terminal_deploy_retry_never_acquires_or_changes_a_lock(self):
+        with tempfile.TemporaryDirectory() as directory,chdir(directory):
+            c,_=self.fixture(directory)
+            c.store.acquire=Mock(wraps=c.store.acquire)
+            for phase in ('restored','complete','abandoned','failed_installed',None):
+                c.state={'phase':phase} if phase else None
+                for owner in (None,'d'*40):
+                    with self.subTest(phase=phase,owner=owner):
+                        if owner:
+                            c.store.put('active.json',encoded({'release':owner}),create=True)
+                        before=c.store.json('active.json')
+                        with self.assertRaisesRegex(ReleaseError,'RELEASE_NOT_PREPARED'):
+                            c.deploy({})
+                        self.assertEqual(before,c.store.json('active.json'))
+                        if owner:
+                            c.store.finish(owner)
+            c.store.acquire.assert_not_called()
+            self.assertEqual(0,c.apply_count)
+
     def test_abandoned_and_restored_are_red_on_prepare_retry(self):
         with self.prepared_flow() as (controller, approval):
             controller.abandon()

@@ -213,11 +213,7 @@ def plan_scope(plan, manifest):
             require('aws_lambda_function.telegram_worker' in by_name[address].get('depends_on', []), 'ORDERING_MISSING')
     summary = []
     for r in plan.get('resource_changes', []):
-        importing = r['change'].get('importing')
-        if importing is not None:
-            require(r['address']=='aws_iam_role_policy.frontend_release_read[0]' and
-                    importing.get('id')=='job-agent-p5a-vacancy-reader:frontend-delivery-bootstrap' and
-                    r['change']['actions']==['no-op'], 'INFRASTRUCTURE_AUTHORITY_REVIEW_REQUIRED')
+        require(r['change'].get('importing') is None, 'INFRASTRUCTURE_AUTHORITY_REVIEW_REQUIRED')
         if r.get('mode') != 'managed' or r['change']['actions'] == ['no-op']:
             continue
         require(r['type'] in PLAN_ALLOWED_TYPES, 'INFRASTRUCTURE_AUTHORITY_REVIEW_REQUIRED')

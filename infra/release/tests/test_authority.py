@@ -18,13 +18,17 @@ class AuthorityTest(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseError,'INFRASTRUCTURE_AUTHORITY_REVIEW_REQUIRED'):
             authority_scope({'main.tf':route},{'main.tf':route.replace('/old','/new')})
 
-    def test_exact_static_policy_import_is_only_noop(self):
+    def test_managed_reader_is_unchanged_but_reimport_is_rejected(self):
         from infra.release.core import plan_scope
+        source = 'resource "aws_iam_role_policy" "frontend_release_read" {\n  name = "frontend-delivery-bootstrap"\n}'
+        authority_scope({'page.tf':source}, {'page.tf':source})
+        with self.assertRaisesRegex(ReleaseError,'INFRASTRUCTURE_AUTHORITY_REVIEW_REQUIRED'):
+            authority_scope({}, {'page.tf':source})
         resource={'address':'aws_iam_role_policy.frontend_release_read[0]','mode':'managed','type':'aws_iam_role_policy',
-                  'change':{'actions':['no-op'],'importing':{'id':'job-agent-p5a-vacancy-reader:frontend-delivery-bootstrap'}}}
+                  'change':{'actions':['no-op']}}
         plan={'configuration':{'root_module':{'resources':[]}},'resource_changes':[resource]}
         self.assertEqual([],plan_scope(plan,{'components':['infrastructure']}))
-        resource['change']['actions']=['update']
+        resource['change']['importing']={'id':'job-agent-p5a-vacancy-reader:frontend-delivery-bootstrap'}
         with self.assertRaisesRegex(ReleaseError,'INFRASTRUCTURE_AUTHORITY_REVIEW_REQUIRED'):
             plan_scope(plan,{'components':['infrastructure']})
 
