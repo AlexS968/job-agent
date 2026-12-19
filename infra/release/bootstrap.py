@@ -200,6 +200,9 @@ def policies(config, state):
       statement(['iam:PutRolePolicy'],scheduler_roles),
       statement(['scheduler:UpdateSchedule'],[f'arn:aws:scheduler:{REGION}:{ACCOUNT}:schedule/default/{n}' for n in config['schedules']]),
       statement(['sqs:SetQueueAttributes'],[f'arn:aws:sqs:{REGION}:{ACCOUNT}:job-agent-p5a-batch-launch-dlq']),
+      statement(['lambda:InvokeFunction'],[f'arn:aws:lambda:{REGION}:{ACCOUNT}:function:job-agent-p5a-vacancies']),
+      statement(['rds:CreateDBClusterSnapshot','rds:DescribeDBClusterSnapshots'],
+                [config['cluster'],f'arn:aws:rds:{REGION}:{ACCOUNT}:cluster-snapshot:job-agent-release-*']),
       statement(['rds-data:ExecuteStatement'],[config['cluster']]),
       statement(['secretsmanager:GetSecretValue'],[config['migrator_secret']]),
     ]

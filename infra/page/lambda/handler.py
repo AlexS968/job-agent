@@ -6,7 +6,6 @@ import time
 import json
 import re
 import os
-from pathlib import Path
 from urllib.parse import urlsplit
 import uuid
 
@@ -1981,29 +1980,6 @@ def write_page_request(event, client):
     return write_feedback(event, client)
 
 
-def static_response(path, query):
-    legacy = {"/": ("index.html", "text/html; charset=utf-8"),
-              "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-              "/style.css": ("style.css", "text/css; charset=utf-8"),
-              "/read-recovery.js": ("read-recovery.js", "text/javascript; charset=utf-8"),
-              "/browser-session.js": ("browser-session.js", "text/javascript; charset=utf-8")}
-    if path == "/" and query == {"asset": "brand-icon"}:
-        asset = response(200, Path(__file__).with_name("brand-icon.png.base64").read_text().strip(), "image/png")
-        asset["isBase64Encoded"] = True
-        return asset
-
-    mode = os.environ.get("FRONTEND_SERVING_MODE", "embedded")
-    versioned = path in ("/app.js", "/style.css") and "v" in query
-    if mode == "embedded" and versioned:
-        return response(404, {"code": "STATIC_VERSION_UNAVAILABLE"})
-    if (path == "/" or versioned) and mode != "embedded":
-        if mode != "remote":
-            return response(503, {"code": "STATIC_UNAVAILABLE"})
-        return remote_static_response(path, query)
-    filename, mime = legacy[path]
-    return response(200, Path(__file__).with_name(filename).read_text(encoding="utf-8"), mime)
-
-
 def remote_static_response(path, query):
     from frontend_static import StaticError, StaticReader, StaticS3, valid_version
     from botocore.config import Config
@@ -2028,12 +2004,25 @@ def remote_static_response(path, query):
     return response(503, {"code": "STATIC_UNAVAILABLE"})
 
 
+def release_smoke():
+    """A direct Lambda invocation can verify the deployed reader without leaking data."""
+    try:
+        result = boto3.client("rds-data").execute_statement(
+            resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
+            database="job_agent", sql="SELECT 1")
+        return {"ok": result.get("records") == [[{"longValue": 1}]]}
+    except Exception:
+        return {"ok": False}
+
+
 def handler(event, _context):
+    if event == {"releaseProbe": "database"}:
+        return release_smoke()
     path = event.get("rawPath", "/")
-    if path in ("/", "/app.js", "/style.css", "/browser-session.js", "/read-recovery.js"):
+    if path in ("/", "/app.js", "/style.css"):
         if event.get("requestContext", {}).get("http", {}).get("method", "GET") != "GET":
             return response(404, {"error": "Not found"})
-        return static_response(path, event.get("queryStringParameters") or {})
+        return remote_static_response(path, event.get("queryStringParameters") or {})
     if path == "/config":
         return response(200, {"feedbackEnabled": os.environ.get("PAGE_FEEDBACK_ENABLED") == "true"})
     if path == "/market-analysis":

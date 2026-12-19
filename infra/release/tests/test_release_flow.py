@@ -36,10 +36,15 @@ class MemoryStore:
 
 
 class FlowTest(unittest.TestCase):
-    def fixture(self,d):
+    def fixture(self,d,component="worker"):
         c=Controller.__new__(Controller);c.root=Path(d)/'.release';c.root.mkdir()
         c.revision='a'*40;c.ci_run=10;c.token='synthetic';c.store=MemoryStore();c.state=None;c.etag=None
         c.verify_github=Mock();c.verify_environment=Mock();c.publish=Mock(side_effect=AssertionError('Lambda-only must not publish'))
+        from infra.page.contract.probe import CHECKS
+        pointer={'version':'f'*64,'hashes':dict.fromkeys(('index.html','app.js','style.css'),'e'*64)}
+        c.store.put('frontend/pointer.json',encoded(pointer))
+        c.compatibility_report={'revision':c.revision,**pointer,'checks':dict.fromkeys(CHECKS,'pass'),'passed':True}
+        c.post_deploy_smoke=Mock()
         database={'boundary':{'started_at':'fixed','vacancy_ceiling':1370},'worker_execute':sorted(e['grant'].split('FUNCTION ',1)[1].split(' TO ',1)[0].removeprefix('public.') for e in contracts() if e['grant'].endswith('TO job_agent_telegram_worker')),'worker_direct':False}
         c.config={'account':ACCOUNT,'region':REGION,'mapping':'mapping','schedules':[],'backend':{},'inputs':{'image_digest':'sha256:'+'1'*64},'database_invariants':database}
         old={'concurrency':None,'mapping':{'State':'Enabled','BatchSize':1,'MaximumBatchingWindowInSeconds':0,'FunctionResponseTypes':['ReportBatchItemFailures'],'ScalingConfig':{'MaximumConcurrency':2},'EventSourceArn':'queue'},'worker_timeout':60,'ingress_timeout':15,'schedules':{}}
@@ -50,21 +55,44 @@ class FlowTest(unittest.TestCase):
             baseline['artifacts'][key]={'sha256':digest(data),'key':k}
         f=Path('src/main/resources/db/migration/V47__test.sql');f.parent.mkdir(parents=True);f.write_text('fixture')
         baseline['migrations'][f.name]=digest(f.read_bytes());c.store.put('last.json',encoded(baseline))
-        (c.root/'worker.zip').write_bytes(b'new-worker')
+        (c.root/(component+'.zip')).write_bytes(('new-'+component).encode())
         (c.root/'session.zip').write_bytes(b'old-session')
-        (c.root/'candidate.json').write_bytes(encoded({'revision':c.revision,'ci_run':10,'components':['worker'],'files':{'worker.zip':digest(b'new-worker')},'image_id':None}))
-        state={'serial':1,'lineage':'fixture','resources':[{'mode':'managed','type':'aws_lambda_function','name':'telegram_worker','instances':[{'index_key':0,'attributes':{'source_code_hash':'old'}}]}]}
-        plan={'configuration':{'root_module':{'resources':[]}},'resource_changes':[{'address':'aws_lambda_function.telegram_worker[0]','type':'aws_lambda_function','mode':'managed','change':{'actions':['update'],'before':{'source_code_hash':'old'},'after':{'source_code_hash':'checked'},'after_unknown':{}}}]}
-        c.apply_count=0;c.lose_completion=False
+        (c.root/'candidate.json').write_bytes(encoded({'revision':c.revision,'ci_run':10,'components':[component],'files':{component+'.zip':digest(('new-'+component).encode())},'image_id':None}))
+        state={'serial':1,'lineage':'fixture','resources':[{'mode':'managed','type':'aws_lambda_function','name':LAMBDAS[component][0],'instances':[{'index_key':0,'attributes':{'source_code_hash':'old'}}]}]}
+        plan={'configuration':{'root_module':{'resources':[]}},'resource_changes':[{'address':'aws_lambda_function.'+LAMBDAS[component][0]+'[0]','type':'aws_lambda_function','mode':'managed','change':{'actions':['update'],'before':{'source_code_hash':'old'},'after':{'source_code_hash':'checked'},'after_unknown':{}}}]}
+        plan['resource_changes'][0]['name']=LAMBDAS[component][0]
+        old_worker_hash=base64.b64encode(bytes.fromhex(baseline['artifacts'][component]['sha256'])).decode()
+        rollback_plan=copy.deepcopy(plan)
+        rollback_plan['resource_changes'][0]['change'].update(before={'source_code_hash':'checked'},after={'source_code_hash':old_worker_hash})
+        c.apply_count=0;c.lose_completion=False;c.lose_rollback=False;c.rolled_back=False
+        c.flyway=set(baseline['migrations']);c.database=database
+        c.rollback_plans=[];c.paused_at_rollback_apply=[]
         def tf(args,log):
             if args[0]=='plan':
                 output, = (arg.removeprefix('-out=') for arg in args if arg.startswith('-out='))
                 with zipfile.ZipFile(output, 'w') as z:
                     z.writestr('tfstate', json.dumps(state))
-            elif args[:2]==['show','-json']:(c.root/log).write_bytes(encoded({'planned_values':{'root_module':{'resources':copy.deepcopy(state['resources'])},'runtime':copy.deepcopy(runtime)}} if 'refresh' in log else plan))
+            elif args[:2]==['show','-json']:
+                if 'refresh' in log:
+                    resources=[{'address':'aws_lambda_function.'+r['name']+'[0]', 'mode':'managed', 'values':copy.deepcopy(r['instances'][0]['attributes'])} for r in state['resources']]
+                    value={'planned_values':{'root_module':{'resources':resources},'runtime':copy.deepcopy(runtime)}}
+                elif log=='rollback-plan.json':
+                    value=copy.deepcopy(rollback_plan)
+                    c.rollback_plans.append((runtime['concurrency'],runtime['mapping']['State']))
+                    if runtime['concurrency']==0:
+                        value['resource_changes'].append({'address':'aws_lambda_function.telegram_ingress[0]', 'type':'aws_lambda_function', 'mode':'managed','name':'telegram_ingress','change':{'actions':['update'],'before':{'reserved_concurrent_executions':0},'after':{'reserved_concurrent_executions':-1}}})
+                    if runtime['mapping']['State']=='Disabled':
+                        value['resource_changes'].append({'address':'aws_lambda_event_source_mapping.telegram_worker[0]', 'type':'aws_lambda_event_source_mapping','mode':'managed','name':'telegram_worker','change':{'actions':['update'],'before':{'enabled':False},'after':{'enabled':True}}})
+                else:value=plan
+                (c.root/log).write_bytes(encoded(value))
             elif args[:2]==['state','pull']:(c.root/log).write_bytes(encoded(state))
             elif args[0]=='apply':
-                c.apply_count+=1;state['serial']+=1;state['resources'][0]['instances'][0]['attributes']['source_code_hash']='checked'
+                c.apply_count+=1
+                if args[-1].endswith('rollback.tfplan'):
+                    c.paused_at_rollback_apply.append((runtime['concurrency'],runtime['mapping']['State']))
+                    if c.lose_rollback:raise ReleaseError('UNCERTAIN_ROLLBACK')
+                    c.rolled_back=True
+                state['serial']+=1;state['resources'][0]['instances'][0]['attributes']['source_code_hash']=old_worker_hash if c.rolled_back else 'checked'
                 if c.lose_completion:raise ReleaseError('UNCERTAIN_APPLY')
         c.tf=Mock(side_effect=tf)
         c.initialize_tf=Mock(side_effect=lambda:(c.root/'backend.json').write_text('{}'))
@@ -79,13 +107,17 @@ class FlowTest(unittest.TestCase):
         l.get_function_concurrency.side_effect=lambda **k:({'ReservedConcurrentExecutions':runtime['concurrency']} if runtime['concurrency'] is not None else {})
         def configuration(**k):
             key=next(key for key,v in LAMBDAS.items() if v[1]==k['FunctionName'] or (key=='page' and k['FunctionName'].endswith('vacancy-feedback')))
-            source = c.manifest if hasattr(c, 'manifest') else baseline
+            source = c.manifest if hasattr(c, 'manifest') and not c.rolled_back else baseline
             return {'FunctionName':k['FunctionName'], 'RevisionId':'page-revision',
                     'State':'Active','LastUpdateStatus':'Successful','CodeSha256':base64.b64encode(bytes.fromhex(source['artifacts'][key]['sha256'])).decode()}
         l.get_function_configuration.side_effect=configuration
         def sql(statement):
             self.assertTrue(statement.startswith('SELECT '),'Unexpected mutation: '+statement)
-            if 'json_object_agg(name,allowed)' in statement:return [[{'stringValue':json.dumps({digest(e['grant'].encode())[:16]:True for e in contracts()})}]]
+            if statement.startswith('SELECT version,script,checksum,success'):
+                return [[{'stringValue':name.split('__')[0][1:]},{'stringValue':name},{'longValue':1},{'booleanValue':True}] for name in sorted(c.flyway)]
+            if 'json_object_agg(name,allowed)' in statement:
+                keys=re.findall(r"\('([a-f0-9]{16})',",statement)
+                return [[{'stringValue':json.dumps(dict.fromkeys(keys,True) | {'skills_execution_boundary':True})}]]
             return [[{'stringValue':json.dumps(database)}]]
         c.sql=Mock(side_effect=sql)
         return c,runtime
@@ -98,6 +130,7 @@ class FlowTest(unittest.TestCase):
                 c,runtime=self.fixture(d)
                 with patch('infra.release.controller.changes',return_value=['worker']),patch('infra.release.controller.time.sleep'),patch('infra.release.controller.github',return_value={'id':1}):
                     c.prepare();approval=json.loads((c.root/'approval.json').read_text())
+                    c.state['frontend_compatibility']=c.compatibility_report;c.checkpoint()
                     if tamper:
                         approval['plan_sha256']='bad'
                         with self.assertRaisesRegex(ReleaseError,'APPROVAL_BINDING'):c.deploy(approval)
@@ -128,33 +161,24 @@ class FlowTest(unittest.TestCase):
                 c.tf.assert_not_called();c.publish.assert_not_called();self.assertIsNone(c.store.json('active.json')[0])
             finally:os.chdir(old)
 
-    def test_frontend_admission_policy_only_skips_runtime_and_a5_receipt_publication(self):
+    @contextmanager
+    def prepared_flow(self,component="worker",infrastructure=False,recovery_required=False):
         with tempfile.TemporaryDirectory() as directory, chdir(directory):
-            controller, _ = self.fixture(directory)
-            controller.summary, controller.outputs = Mock(), Mock()
-            controller.config['publish_frontend_backend_receipt'] = True
-            baseline = encoded({'revision': controller.store.json('last.json')[0]['revision'],
-                                'apiContract': 'job-agent-page-api-v1'})
-            tag = controller.store.put('frontend/backend.json', baseline, create=True)
-            selected_path = b'infra/release/frontend_delivery/production-policy.json\0'
-            with patch('infra.release.core.subprocess.run', return_value=Mock(returncode=0)) as ancestor, \
-                    patch('infra.release.core.subprocess.check_output', return_value=selected_path) as diff, \
-                    patch.object(controller, 'publish_frontend_backend_receipt') as publish:
+            controller, runtime = self.fixture(directory,component)
+            self.runtime = runtime
+            if recovery_required:
+                baseline, etag = controller.store.json('last.json')
+                baseline['recovery_required'] = True
+                controller.store.put('last.json', encoded(baseline), etag)
+            with patch('infra.release.controller.changes', return_value=[component]+(['infrastructure'] if infrastructure else [])), \
+                    patch('infra.release.controller.time.sleep'), \
+                    patch('infra.release.controller.github', return_value={'id': 1}):
                 controller.prepare()
-            ancestor.assert_called_once()
-            diff.assert_called_once()
-            publish.assert_not_called()
-            controller.tf.assert_not_called()
-            controller.publish.assert_not_called()
-            controller.summary.assert_called_once()
-            self.assertEqual('NO_RUNTIME_CHANGES', controller.summary.call_args.args[0]['status'])
-            self.assertEqual('false', controller.outputs.call_args.args[0]['deploy'])
-            self.assertEqual((baseline, tag), controller.store.get('frontend/backend.json'))
-            self.assertEqual((None, None), controller.store.get('active.json'))
+                yield controller, json.loads((controller.root/'approval.json').read_text())
 
     def test_refresh_only_preserves_approved_plan(self):
         with patch('zipfile.time.localtime', return_value=(2026, 1, 1, 0, 0, 0)) as clock, \
-                self.receipt_flow() as (controller, approval):
+                self.prepared_flow() as (controller, approval):
             plan = controller.root / 'release.tfplan'
             approved = plan.read_bytes()
             clock.return_value = (2026, 1, 1, 0, 0, 2)
@@ -163,209 +187,228 @@ class FlowTest(unittest.TestCase):
             self.assertEqual(approval['plan_sha256'], digest(plan.read_bytes()))
             self.assertNotEqual(approved, (controller.root / 'apply-before-refresh.tfplan').read_bytes())
 
-    def test_missing_prospective_evidence_blocks_release_before_planning(self):
-        with tempfile.TemporaryDirectory() as directory, chdir(directory):
-            controller, _ = self.fixture(directory)
-            controller.config['require_frontend_compatibility'] = True
-            with patch('infra.release.controller.changes', return_value=['worker']), \
-                    self.assertRaisesRegex(ReleaseError, 'PROSPECTIVE_EVIDENCE_MISSING'):
-                controller.prepare()
-            controller.tf.assert_not_called()
-            controller.publish.assert_not_called()
+    def test_missing_and_failed_compatibility_stop_before_mutations(self):
+        for report in ('', '{"passed": false}'):
+            with self.subTest(report=report), self.prepared_flow() as (controller, approval):
+                with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':report}), self.assertRaises(ReleaseError):
+                    controller.deploy(approval)
+                self.assertEqual(0, controller.apply_count)
+                controller.clients['lambda'].put_function_concurrency.assert_not_called()
+                controller.automatic_recovery()
+                self.assertIsNone(controller.store.json('active.json')[0])
+
+    def test_frontend_switch_after_backend_lock_is_rejected(self):
+        with self.prepared_flow() as (controller, approval):
+            controller.store.put('frontend/pointer.json', encoded({
+                'version':'a'*64, 'hashes':dict.fromkeys(('index.html','app.js','style.css'),'b'*64)}))
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}), \
+                    self.assertRaisesRegex(ReleaseError, 'FRONTEND_POINTER_CHANGED'):
+                controller.deploy(approval)
             self.assertEqual(0, controller.apply_count)
             controller.clients['lambda'].put_function_concurrency.assert_not_called()
 
-    def test_backend_receipt_is_disabled_by_default(self):
-        with self.receipt_flow(enabled=False) as (controller, approval):
-            controller.deploy(approval)
-            self.assertIsNone(controller.store.get('frontend/backend.json')[0])
-            self.assertNotIn('frontend_backend_receipt', controller.state['operations'])
-
-    @contextmanager
-    def receipt_flow(self, enabled=True):
-        with tempfile.TemporaryDirectory() as directory:
-            old = os.getcwd()
-            try:
-                os.chdir(directory)
-                controller, runtime = self.fixture(directory)
-                self.runtime = runtime
-                if enabled:
-                    controller.config['publish_frontend_backend_receipt'] = True
-                with patch('infra.release.controller.changes', return_value=['worker']), \
-                        patch('infra.release.controller.time.sleep'), \
-                        patch('infra.release.controller.github', return_value={'id': 1}):
-                    controller.prepare()
-                    yield controller, json.loads((controller.root/'approval.json').read_text())
-            finally:
-                os.chdir(old)
-
-    def test_receipt_write_is_after_restore_and_verification_and_before_finish(self):
-        with self.receipt_flow() as (controller, approval):
-            events = []
-            put = controller.store.put
-            finish = controller.store.finish
-
-            def traced_put(name, data, *args, **kwargs):
-                if name == 'frontend/backend.json':
-                    live.assert_called_once()
-                    self.assertIsNone(self.runtime['concurrency'])
-                    self.assertEqual('Enabled', self.runtime['mapping']['State'])
-                    self.assertEqual({'release': controller.revision}, controller.store.json('active.json')[0])
-                    journal = controller.store.journal(controller.revision)[0]
-                    self.assertEqual('verified', journal['phase'])
-                    self.assertEqual('intent', journal['operations']['frontend_backend_receipt']['status'])
-                    events.append('receipt')
-                return put(name, data, *args, **kwargs)
-
-            def traced_finish(revision):
-                journal = controller.store.journal(revision)[0]
-                self.assertEqual('done', journal['operations']['frontend_backend_receipt']['status'])
-                events.append('finish')
-                return finish(revision)
-
-            with patch.object(controller, 'verify_live', wraps=controller.verify_live) as live, \
-                    patch.object(controller.store, 'put', side_effect=traced_put), \
-                    patch.object(controller.store, 'finish', side_effect=traced_finish):
+    def test_successful_compatibility_preserves_frontend_pointer(self):
+        with self.prepared_flow() as (controller, approval):
+            before=controller.store.json('frontend/pointer.json')
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
                 controller.deploy(approval)
-                live.assert_called_once()
-            self.assertEqual(['receipt', 'finish'], events)
-            receipt, _ = controller.store.json('frontend/backend.json')
-            self.assertEqual(controller.revision, receipt['revision'])
-            self.assertEqual('job-agent-page-api-v1', receipt['apiContract'])
-            self.assertEqual('release/runs/'+controller.revision+'/journal.json', receipt['verification']['key'])
-            op = controller.store.journal(controller.revision)[0]['operations']['frontend_backend_receipt']
-            self.assertEqual(digest(encoded(op['verification'])), receipt['verification']['sha256'])
+            self.assertEqual(before,controller.store.json('frontend/pointer.json'))
+            self.assertIsNone(controller.store.json('active.json')[0])
+            self.assertTrue(controller.state['frontend_compatibility']['passed'])
 
-    def test_verification_failure_never_publishes(self):
-        for method in ('verify_live', 'verify_policies'):
-            with self.subTest(method=method), self.receipt_flow() as (controller, approval):
-                previous = encoded({'revision': 'b'*40, 'apiContract': 'old'})
-                tag = controller.store.put('frontend/backend.json', previous, create=True)
-                with patch.object(controller, method, side_effect=ReleaseError('VERIFICATION_FAILED')):
-                    with self.assertRaisesRegex(ReleaseError, 'VERIFICATION_FAILED'):
-                        controller.deploy(approval)
-                self.assertEqual((previous, tag), controller.store.get('frontend/backend.json'))
-                self.assertEqual(controller.revision, controller.store.json('active.json')[0]['release'])
-
-    def test_unknown_receipt_write_retains_lock_and_resumes_by_readback(self):
-        for committed in (False, True):
-            with self.subTest(committed=committed), self.receipt_flow() as (controller, approval):
-                previous = encoded({'revision': 'b'*40})
-                tag = controller.store.put('frontend/backend.json', previous, create=True)
-                put = controller.store.put
-                get = controller.store.get
-                writes = []
-                unclear = False
-
-                def lost(name, data, *args, **kwargs):
-                    nonlocal unclear
-                    if name != 'frontend/backend.json':
-                        return put(name, data, *args, **kwargs)
-                    writes.append(name)
-                    self.assertEqual(tag, kwargs['etag'])
-                    if len(writes) == 1:
-                        if committed:
-                            put(name, data, *args, **kwargs)
-                        unclear = True
-                        raise TimeoutError('synthetic response loss')
-                    return put(name, data, *args, **kwargs)
-
-                def read(name):
-                    if name == 'frontend/backend.json' and unclear:
-                        raise ReleaseError('EVIDENCE_READ_FAILED')
-                    return get(name)
-
-                with patch.object(controller.store, 'put', side_effect=lost), \
-                        patch.object(controller.store, 'get', side_effect=read):
-                    with self.assertRaisesRegex(ReleaseError, 'EVIDENCE_READ_FAILED'):
-                        controller.deploy(approval)
-                    controller.state, controller.etag = controller.store.journal(controller.revision)
-                    self.assertEqual('verified', controller.state['phase'])
-                    self.assertEqual('intent', controller.state['operations']['frontend_backend_receipt']['status'])
-                    self.assertEqual(controller.revision, controller.store.json('active.json')[0]['release'])
-                    unclear = False
-                    pointer_before_resume = controller.store.get('frontend/backend.json')
+    def test_uncertain_apply_automatic_recovery_preserves_original_lock(self):
+        with self.prepared_flow() as (controller, approval):
+            controller.lose_completion=True
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                with self.assertRaises(ReleaseError):
                     controller.deploy(approval)
-                self.assertEqual(1 if committed else 2, len(writes))
-                if committed:
-                    self.assertEqual(pointer_before_resume, controller.store.get('frontend/backend.json'))
-                self.assertEqual(1, controller.apply_count)
-                self.assertIsNone(controller.store.json('active.json')[0])
+            with self.assertRaises(ReleaseError):
+                controller.automatic_recovery()
+            self.assertEqual(controller.revision,controller.store.json('active.json')[0]['release'])
+            self.assertEqual(1,controller.apply_count)
 
-    def test_changed_page_configuration_prevents_saved_apply(self):
-        with self.receipt_flow() as (controller, approval):
-            with patch.object(controller, 'frontend_fence', return_value={'revision': 'different'}):
-                with self.assertRaisesRegex(ReleaseError, 'FRONTEND_MODE_CHANGED_REAPPROVAL_REQUIRED'):
+    def test_lambda_smoke_failure_restores_prior_packages_and_processing(self):
+        with self.prepared_flow() as (controller, approval):
+            previous = controller.store.json('last.json')[0]
+            controller.post_deploy_smoke.side_effect = [ReleaseError('SMOKE_FAILED'), None]
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                with self.assertRaisesRegex(ReleaseError, 'SMOKE_FAILED'):
                     controller.deploy(approval)
-            self.assertEqual(controller.apply_count, 0)
+            controller.automatic_recovery()
+            self.assertEqual(2, controller.apply_count)
+            self.assertTrue(controller.rolled_back)
+            self.assertEqual([(None,'Enabled')], controller.rollback_plans)
+            self.assertEqual([(0,'Disabled')], controller.paused_at_rollback_apply)
+            self.assertEqual(previous, controller.store.json('last.json')[0])
+            self.assertIsNone(controller.store.json('active.json')[0])
+            self.assertEqual((None, 'Enabled'), (self.runtime['concurrency'], self.runtime['mapping']['State']))
 
-    def test_outstanding_receipt_blocks_frontend_then_invalidates_its_approval(self):
-        from infra.release.frontend_delivery.core import Delivery, DeliveryError, WriteRejected
-        from infra.release.frontend_delivery.discovery import evidence
-        from infra.release.frontend_delivery.store import Objects
-        from infra.release.frontend_delivery.tests.support import archive, compatible, seed
-
-        with self.receipt_flow() as (controller, approval):
-            backend_store = controller.store
-
-            class FrontendStore(Objects):
-                @staticmethod
-                def key(name):
-                    return name if name == 'active.json' else 'frontend/' + name
-
-                def get(self, name):
-                    return backend_store.get(self.key(name))
-
-                def put(self, name, data, tag=None, create=False):
-                    try:
-                        return backend_store.put(self.key(name), data, etag=tag, create=create)
-                    except ReleaseError as error:
-                        raise WriteRejected('OBJECT_CAS_CONFLICT') from error
-
-            frontend = FrontendStore()
-            # Preparation can read the old receipt while the backend holds the shared lock.
-            seed(frontend)
-            data, run, jobs, checks, artifact = archive()
-            delivery = Delivery(frontend, {'environment': 'rehearsal'}, compatible)
-            prepared, _ = delivery.discover(data, evidence(run, jobs, checks, artifact, 77))
-            put = backend_store.put
-
-            def fail_receipt(name, *args, **kwargs):
-                if name == 'frontend/backend.json':
-                    raise TimeoutError()
-                return put(name, *args, **kwargs)
-
-            with patch.object(backend_store, 'put', side_effect=fail_receipt):
-                with self.assertRaisesRegex(ReleaseError, 'FRONTEND_BACKEND_RECEIPT_UNCONFIRMED'):
+    def test_unknown_rollback_retains_lock_and_is_not_reapplied(self):
+        with self.prepared_flow() as (controller, approval):
+            controller.post_deploy_smoke.side_effect = ReleaseError('SMOKE_FAILED')
+            controller.lose_rollback = True
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                with self.assertRaisesRegex(ReleaseError, 'SMOKE_FAILED'):
                     controller.deploy(approval)
-            with self.assertRaises(WriteRejected):
-                delivery.promote(prepared['candidate']['id'], prepared['approval'], Mock())
-            controller.state, controller.etag = backend_store.journal(controller.revision)
-            controller.deploy(approval)
-            with self.assertRaisesRegex(DeliveryError, 'PREPARATION_STALE_RECHECK_AND_APPROVE'):
-                delivery.promote(prepared['candidate']['id'], prepared['approval'], Mock())
-            self.assertEqual(prepared['context']['pointer'], frontend.json('pointer.json')[0])
-            self.assertIsNone(backend_store.json('active.json')[0])
-
-    def test_receipt_resume_refuses_a_third_party_receipt_change(self):
-        with self.receipt_flow() as (controller, approval):
-            key = 'frontend/backend.json'
-            controller.store.put(key, encoded({'revision': 'b'*40}), create=True)
-            original = controller.store.put
-
-            def unavailable(name, *args, **kwargs):
-                if name == key:
-                    raise TimeoutError()
-                return original(name, *args, **kwargs)
-
-            with patch.object(controller.store, 'put', side_effect=unavailable):
-                with self.assertRaisesRegex(ReleaseError, 'FRONTEND_BACKEND_RECEIPT_UNCONFIRMED'):
-                    controller.deploy(approval)
-            # Inject an unexpected concurrent writer despite the lock.
-            other = encoded({'revision': 'c'*40})
-            new_tag = original(key, other, etag=controller.store.get(key)[1])
-            controller.state, controller.etag = controller.store.journal(controller.revision)
-            with self.assertRaisesRegex(ReleaseError, 'FRONTEND_BACKEND_RECEIPT_CHANGED'):
-                controller.deploy(approval)
-            self.assertEqual((other, new_tag), controller.store.get(key))
+            with self.assertRaisesRegex(ReleaseError, 'UNCERTAIN_ROLLBACK'):
+                controller.automatic_recovery()
+            with self.assertRaises(ReleaseError):
+                controller.automatic_recovery()
+            self.assertEqual(2, controller.apply_count)
             self.assertEqual(controller.revision, controller.store.json('active.json')[0]['release'])
+
+    def test_ingress_rollback_plan_before_pause_and_resume_after_pause(self):
+        with self.prepared_flow('ingress') as (controller, approval):
+            controller.post_deploy_smoke.side_effect = [ReleaseError('SMOKE_FAILED'), None]
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                with self.assertRaisesRegex(ReleaseError, 'SMOKE_FAILED'):
+                    controller.deploy(approval)
+            original_pause=controller.pause
+            def interrupted(original):
+                original_pause(original)
+                raise TimeoutError('after pause')
+            with patch.object(controller,'pause', side_effect=interrupted), self.assertRaises(TimeoutError):
+                controller.automatic_recovery()
+            self.assertEqual([(None,'Enabled')], controller.rollback_plans)
+            self.assertEqual((0,'Disabled'), (self.runtime['concurrency'], self.runtime['mapping']['State']))
+            plan_hash=controller.state['rollback_plan_sha256']
+            controller.automatic_recovery()
+            self.assertEqual(plan_hash, controller.state['rollback_plan_sha256'])
+            self.assertEqual([(None,'Enabled')], controller.rollback_plans)
+            self.assertEqual([(0,'Disabled')], controller.paused_at_rollback_apply)
+            self.assertEqual(2,controller.apply_count)
+            self.assertIsNone(controller.store.json('active.json')[0])
+
+    def test_smoke_failure_on_nonrollbackable_release_can_resume_verification(self):
+        with self.prepared_flow(infrastructure=True) as (controller, approval):
+            controller.post_deploy_smoke.side_effect=[ReleaseError('SMOKE_FAILED'),None]
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                with self.assertRaisesRegex(ReleaseError,'SMOKE_FAILED'): controller.deploy(approval)
+            controller.deploy(approval)
+            self.assertEqual(1,controller.apply_count)
+            self.assertEqual('complete',controller.state['phase'])
+            self.assertIsNone(controller.store.json('active.json')[0])
+
+    def test_abandoned_and_restored_are_red_on_prepare_retry(self):
+        with self.prepared_flow() as (controller, approval):
+            controller.abandon()
+            with self.assertRaisesRegex(ReleaseError,'RELEASE_TERMINATED_WITHOUT_SUCCESS'):
+                controller.prepare()
+
+    def test_superseded_workflow_skips_without_lock_or_plan(self):
+        with tempfile.TemporaryDirectory() as directory,chdir(directory):
+            controller,_=self.fixture(directory)
+            controller.verify_github.return_value='d'*40
+            with patch.dict(os.environ,{'GITHUB_EVENT_NAME':'workflow_run'}): controller.prepare()
+            self.assertIsNone(controller.store.json('active.json')[0]);controller.tf.assert_not_called()
+
+    def test_owner_can_record_failed_installation_without_success_marker(self):
+        with self.prepared_flow(infrastructure=True) as (controller, approval):
+            controller.post_deploy_smoke.side_effect=ReleaseError('SMOKE_FAILED')
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                with self.assertRaisesRegex(ReleaseError,'SMOKE_FAILED'): controller.deploy(approval)
+            with self.assertRaisesRegex(ReleaseError,'AUTOMATIC_ROLLBACK_NOT_SAFE'):
+                controller.automatic_recovery()
+            self.assertEqual(controller.revision,controller.store.json('active.json')[0]['release'])
+            controller.deployment_marker=Mock(side_effect=AssertionError('failed release must not publish marker'))
+            with patch.dict(os.environ, {'GITHUB_EVENT_NAME':'workflow_dispatch','GITHUB_REF':'refs/heads/main'}):
+                controller.accept_failed_request()
+                controller.accept_failed_installation(approval)
+            baseline=controller.store.json('last.json')[0]
+            self.assertEqual(controller.revision,baseline['revision']);self.assertTrue(baseline['recovery_required'])
+            self.assertEqual('failed_installed',controller.state['phase'])
+            self.assertEqual(1,controller.apply_count)
+            self.assertIsNone(controller.store.json('active.json')[0])
+            controller.deployment_marker.assert_not_called()
+            with self.assertRaisesRegex(ReleaseError,'RELEASE_TERMINATED_WITHOUT_SUCCESS'):controller.prepare()
+
+    def test_failed_installation_rejects_unknown_apply_and_changed_live_state(self):
+        with self.prepared_flow(infrastructure=True) as (controller, approval):
+            controller.post_deploy_smoke.side_effect=ReleaseError('SMOKE_FAILED')
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                with self.assertRaisesRegex(ReleaseError,'SMOKE_FAILED'):controller.deploy(approval)
+            operation=controller.state['operations']['apply']
+            controller.state['operations']['apply']={'status':'intent'}
+            with patch.dict(os.environ, {'GITHUB_EVENT_NAME':'workflow_dispatch','GITHUB_REF':'refs/heads/main'}):
+                with self.assertRaisesRegex(ReleaseError,'FAILED_INSTALLATION_UNCONFIRMED'):controller.accept_failed_installation(approval)
+                controller.state['operations']['apply']=operation
+                controller.refreshed_values=Mock(return_value={'root_module':{'resources':[]}})
+                with self.assertRaisesRegex(ReleaseError,'FAILED_INSTALLATION_LIVE_MISMATCH'):controller.accept_failed_installation(approval)
+            self.assertEqual(controller.revision,controller.store.json('active.json')[0]['release'])
+            self.assertEqual('b'*40,controller.store.json('last.json')[0]['revision'])
+
+    def test_failed_baseline_rollback_releases_lock_for_next_forward_fix(self):
+        with self.prepared_flow(recovery_required=True) as (controller, approval):
+            baseline = controller.store.json('last.json')[0]
+            controller.post_deploy_smoke.side_effect = ReleaseError('PAGE_DATABASE_SMOKE_FAILED')
+            controller.deployment_marker = Mock(side_effect=AssertionError('failed rollback must not publish marker'))
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                with self.assertRaisesRegex(ReleaseError, 'PAGE_DATABASE_SMOKE_FAILED'):
+                    controller.deploy(approval)
+            with self.assertRaisesRegex(ReleaseError, 'PAGE_DATABASE_SMOKE_FAILED'):
+                controller.automatic_recovery()
+            self.assertEqual('done', controller.state['operations']['rollback_apply']['status'])
+            self.assertEqual('restored', controller.state['phase'])
+            self.assertEqual('PAGE_DATABASE_SMOKE_FAILED', controller.state['rollback_smoke_failure'])
+            self.assertEqual(controller.state, controller.store.journal(controller.revision)[0])
+            self.assertEqual(baseline, controller.store.json('last.json')[0])
+            self.assertTrue(baseline['recovery_required'])
+            self.assertIsNone(controller.store.json('active.json')[0])
+            self.assertEqual((None, 'Enabled'), (self.runtime['concurrency'], self.runtime['mapping']['State']))
+            self.assertEqual(2, controller.apply_count)
+            controller.deployment_marker.assert_not_called()
+            with self.assertRaisesRegex(ReleaseError, 'RELEASE_TERMINATED_WITHOUT_SUCCESS'):
+                controller.prepare()
+            # The next release uses exactly the restored, still-failed baseline.
+            controller.root = Path('.release-forward-fix').resolve(); controller.root.mkdir()
+            controller.revision = 'c'*40; controller.ci_run = 11
+            controller.state = None; controller.etag = None; controller.rolled_back = False
+            (controller.root/'worker.zip').write_bytes(b'forward-fix-worker')
+            (controller.root/'session.zip').write_bytes(b'old-session')
+            (controller.root/'candidate.json').write_bytes(encoded({'revision':controller.revision,'ci_run':11,
+                'components':['worker'],'files':{'worker.zip':digest(b'forward-fix-worker')},'image_id':None}))
+            controller.compatibility_report['revision'] = controller.revision
+            controller.post_deploy_smoke.side_effect = None
+            controller.deployment_marker = Mock(return_value={'outcome':'confirmed','status_outcome':'confirmed'})
+            controller.prepare()
+            self.assertEqual(baseline['revision'], controller.manifest['baseline'])
+            self.assertTrue(controller.store.json('last.json')[0]['recovery_required'])
+            next_approval = json.loads((controller.root/'approval.json').read_text())
+            with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                controller.deploy(next_approval)
+            self.assertEqual(3, controller.apply_count)
+            self.assertEqual(controller.revision, controller.store.json('last.json')[0]['revision'])
+            self.assertNotIn('recovery_required', controller.store.json('last.json')[0])
+            self.assertIsNone(controller.store.json('active.json')[0])
+            controller.deployment_marker.assert_called_once()
+
+    def test_failed_rollback_smoke_preserves_lock_for_healthy_or_integrity_failure(self):
+        cases = ((False,'PAGE_DATABASE_SMOKE_FAILED'), (True,'FRONTEND_POINTER_CHANGED'),
+                 (True,'PUBLIC_API_AUTHORIZATION_FAILED'), (True,'SERVED_VERSION_UNVERIFIED'))
+        for flagged, reason in cases:
+            with self.subTest(flagged=flagged, reason=reason), self.prepared_flow(recovery_required=flagged) as (controller, approval):
+                controller.post_deploy_smoke.side_effect = [ReleaseError('PAGE_DATABASE_SMOKE_FAILED'), ReleaseError(reason)]
+                with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                    with self.assertRaisesRegex(ReleaseError, 'PAGE_DATABASE_SMOKE_FAILED'):
+                        controller.deploy(approval)
+                with self.assertRaisesRegex(ReleaseError, reason):
+                    controller.automatic_recovery()
+                self.assertEqual(controller.revision, controller.store.json('active.json')[0]['release'])
+                self.assertNotIn('rollback_smoke_failure', controller.state)
+
+    def test_failed_baseline_does_not_release_lock_for_unrestored_processing_or_unknown_apply(self):
+        for unknown in (False, True):
+            with self.subTest(unknown=unknown), self.prepared_flow(recovery_required=True) as (controller, approval):
+                controller.post_deploy_smoke.side_effect = ReleaseError('PAGE_DATABASE_SMOKE_FAILED')
+                with patch.dict(os.environ, {'FRONTEND_COMPATIBILITY_REPORT':encoded(controller.compatibility_report).decode()}):
+                    with self.assertRaisesRegex(ReleaseError, 'PAGE_DATABASE_SMOKE_FAILED'):
+                        controller.deploy(approval)
+                if unknown:
+                    controller.lose_rollback = True
+                else:
+                    controller.clients['lambda'].delete_function_concurrency.side_effect = lambda **_: {'ok':True}
+                with self.assertRaisesRegex(ReleaseError, 'UNCERTAIN_ROLLBACK' if unknown else 'ROLLBACK_PROCESSING_NOT_RESTORED'):
+                    controller.automatic_recovery()
+                self.assertEqual(controller.revision, controller.store.json('active.json')[0]['release'])
+                self.assertNotIn('rollback_smoke_failure', controller.state)
+                self.assertTrue(controller.store.json('last.json')[0]['recovery_required'])

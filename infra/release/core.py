@@ -16,7 +16,7 @@ CI_WORKFLOW_PATH = '.github/workflows/ci.yml'
 CHECKS = {'Build and test', 'Terraform validate', 'Sonar Quality Gate'}
 LAMBDAS = {
     'page': ('vacancy_page', 'job-agent-p5a-vacancies', 'infra/page/lambda',
-             ('handler.py', 'frontend_static.py', 'embedded-release.json', 'index.html', 'read-recovery.js', 'browser-session.js', 'app.js', 'style.css', 'brand-icon.png.base64')),
+             ('handler.py', 'frontend_static.py')),
     'session': ('page_session', 'job-agent-p5a-page-session', 'infra/page/session', ()),
     'worker': ('telegram_worker', 'job-agent-p5a-telegram-worker', 'infra/telegram',
                ('telegram_worker.py', 'telegram_shared.py', 'telegram_http.py', 'telegram_messages.py', 'telegram_browsing.py', 'telegram_decisions.py', 'telegram_digest.py')),
@@ -56,7 +56,7 @@ def components(paths):
     """Paths include both sides of renames/deletions; unknown runtime paths include all."""
     result = set()
     for path in paths:
-        if path.startswith(('docs/', 'src/test/', 'infra/release/', '.github/', 'infra/terraform/tests/')) or path in ('AGENTS.md', 'CLAUDE.md', 'MASTER_PLAN.md', 'CAREER_EVIDENCE.md') or path.endswith('.md'):
+        if path.startswith(('docs/', 'src/test/', 'infra/release/', 'infra/page/contract/', '.github/', 'infra/terraform/tests/')) or path in ('AGENTS.md', 'CLAUDE.md', 'MASTER_PLAN.md', 'CAREER_EVIDENCE.md') or path.endswith('.md'):
             continue
         if path.startswith(('src/main/', '.mvn/', 'infra/certs/')) or path in ('Dockerfile', 'pom.xml', 'mvnw', 'mvnw.cmd', '.dockerignore'):
             result.add('java')
@@ -127,14 +127,6 @@ def verify_binding(expected, manifest, plan_bytes):
 def package(root, key, destination):
     _, _, directory, names = LAMBDAS[key]
     require(key != 'session', 'USE_SESSION_PACKAGER')
-    if key == 'page':
-        source = Path(root) / directory
-        manifest = json.loads((source / 'embedded-release.json').read_text())
-        sha(manifest['sourceRevision'])
-        require(manifest['apiContract'] == 'job-agent-page-api-v1'
-                and set(manifest['files']) == set(names) - {'handler.py', 'frontend_static.py', 'embedded-release.json'}
-                and all(digest((source / name).read_bytes()) == expected
-                        for name, expected in manifest['files'].items()), 'EMBEDDED_ASSET_MISMATCH')
     with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as z:
         for name in sorted(names):
             p = Path(root) / directory / name
@@ -182,11 +174,34 @@ def guard_cost_attributes(resource):
         'aws_scheduler_schedule': [('target', 0, 'ecs_parameters', 0, 'task_count'),
                                    ('target', 0, 'retry_policy'), ('target', 0, 'input')],
     }
+    lambda_ceilings = {
+        'vacancy_page': (128, 30), 'vacancy_feedback': (128, 30), 'page_session': (256, 30),
+        'telegram_ingress': (128, 15), 'telegram_worker': (256, 60),
+    }
+    ecs_ceilings = {name: (1024, 2048) for name in ('stored_reassessment', 'sqs_producer',
+                    'sqs_consumer', 'sqs_evaluation', 'batch_pipeline', 'migrate', 'app',
+                    'gmail_cutover', 'linkedin_intake')}
+    ecs_ceilings.update({'bootstrap': (256, 512), 'restore_verifier': (256, 512)})
     change = resource['change']
     for path in paths.get(resource['type'], []):
-        require(not plan_unknown(plan_path(change.get('after_unknown', {}), path)) and
-                plan_path(change.get('before') or {}, path) == plan_path(change.get('after') or {}, path),
+        before = plan_path(change.get('before') or {}, path)
+        after = plan_path(change.get('after') or {}, path)
+        known = not plan_unknown(plan_path(change.get('after_unknown', {}), path))
+        limit = None
+        if resource['type'] == 'aws_lambda_function' and resource.get('name') in lambda_ceilings:
+            memory, timeout = lambda_ceilings[resource['name']]
+            limit = {('memory_size',): memory, ('timeout',): timeout}.get(path)
+        elif resource['type'] == 'aws_ecs_task_definition' and resource.get('name') in ecs_ceilings:
+            cpu, memory = ecs_ceilings[resource['name']]
+            limit = {('cpu',): cpu, ('memory',): memory}.get(path)
+        proposed = int(after) if isinstance(after, str) and after.isdecimal() else after
+        # Committed ceilings never exceed the currently reviewed resource settings.
+        require(known and (before == after or (limit is not None and type(proposed) is int and 0 < proposed <= limit)),
                 'COST_CONFIGURATION_REVIEW_REQUIRED')
+
+
+PLAN_ALLOWED_TYPES = {'aws_ecs_task_definition', 'aws_lambda_function', 'aws_lambda_event_source_mapping',
+                      'aws_scheduler_schedule', 'aws_iam_role_policy', 'aws_sqs_queue_policy'}
 
 
 def plan_scope(plan, manifest):
@@ -198,10 +213,14 @@ def plan_scope(plan, manifest):
             require('aws_lambda_function.telegram_worker' in by_name[address].get('depends_on', []), 'ORDERING_MISSING')
     summary = []
     for r in plan.get('resource_changes', []):
+        importing = r['change'].get('importing')
+        if importing is not None:
+            require(r['address']=='aws_iam_role_policy.frontend_release_read[0]' and
+                    importing.get('id')=='job-agent-p5a-vacancy-reader:frontend-delivery-bootstrap' and
+                    r['change']['actions']==['no-op'], 'INFRASTRUCTURE_AUTHORITY_REVIEW_REQUIRED')
         if r.get('mode') != 'managed' or r['change']['actions'] == ['no-op']:
             continue
-        allowed_types = {'aws_ecs_task_definition','aws_lambda_function','aws_lambda_event_source_mapping','aws_scheduler_schedule','aws_iam_role_policy','aws_sqs_queue_policy'}
-        require(r['type'] in allowed_types, 'INFRASTRUCTURE_AUTHORITY_REVIEW_REQUIRED')
+        require(r['type'] in PLAN_ALLOWED_TYPES, 'INFRASTRUCTURE_AUTHORITY_REVIEW_REQUIRED')
         if r['type']=='aws_sqs_queue_policy':
             require(r['address']=='aws_sqs_queue_policy.batch_launch_dlq[0]', 'QUEUE_POLICY_AUTHORITY_REVIEW_REQUIRED')
         if r['type']=='aws_iam_role_policy':
@@ -210,6 +229,11 @@ def plan_scope(plan, manifest):
         require('delete' not in action or (r['type'] == 'aws_ecs_task_definition' and set(action) == {'delete', 'create'}), 'DESTRUCTIVE_PLAN')
         before, after = r['change'].get('before') or {}, r['change'].get('after') or {}
         guard_cost_attributes(r)
+        if r['type'] == 'aws_lambda_function':
+            require(before.get('role') == after.get('role'), 'IAM_AUTHORITY_REVIEW_REQUIRED')
+        if r['type'] == 'aws_ecs_task_definition':
+            require(all(before.get(k)==after.get(k) for k in ('task_role_arn','execution_role_arn')),
+                    'IAM_AUTHORITY_REVIEW_REQUIRED')
         if r['type'] == 'aws_ecs_task_definition':
             require('java' in manifest['components'], 'UNRELATED_IMAGE_REPLACEMENT')
             require(json.loads(after['container_definitions'])[0]['image'] == IMAGE_REPO + '@' + manifest['image_digest'], 'TASK_IMAGE_MISMATCH')

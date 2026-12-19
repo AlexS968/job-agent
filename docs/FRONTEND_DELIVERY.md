@@ -1,5 +1,135 @@
 # Independent frontend delivery: publication and local rehearsal
 
+## Current operating contract (December 18, 2026)
+
+The owner approved independent zero-touch delivery (D1/D2). B1 is the proposed
+replacement and F1 is its companion frontend PR. Until B1 is deployed, the
+verified production baseline and the existing protected controls remain in effect.
+
+### Normal delivery
+
+A green PR merged into protected `main` authorizes an ordinary release. Backend
+`ci.yml` and `production-release.yml` verify CI identity, plan, artifacts and
+compatibility against the current frontend. The backend controller acquires
+`release/active.json` before reading the pointer, validates a saved Terraform
+plan, pauses affected processing, applies declared migrations and the plan,
+verifies the live database and site, restores processing, records `release/last.json`
+and releases its lock. An obsolete revision or documentation-only change does
+not require a runtime deployment. The existing operational switch is
+`RELEASE_AUTOMATION_ENABLED`.
+
+The frontend repository has one CI/CD workflow. The protected main job verifies
+Sonar, downloads the exact same-run artifact, checks the current backend revision
+and performs one conditional pointer update. Browser jobs have no production
+credentials. Backend writes its lock before reading the pointer; frontend writes
+its pointer before reading the lock and backend journal. An overlap is resolved
+by stopping before backend mutation or conditionally restoring the previous
+frontend pointer. No frontend lock exists. A runner death can temporarily leave
+an unverified pair visible. Manual frontend recovery uses the immutable version
+workflow with a fresh current backend compatibility check. Rerun failed deploy jobs in their original workflow run if a pointer write remains
+uncertain. Outputs bind the exact producing attempt and original context. If a
+backend change or pointer conflict made the context stale and readback proves no
+unresolved pointer mutation, re-run **all jobs** for the same current main SHA.
+The new attempt creates fresh immutable artifact names, repeats compatibility and
+freezes current backend and pointer identity. The freeze waits up to 30 minutes
+for a backend lock, within its 40-minute job and 60-minute credentials.
+
+The page Lambda serves remote React only, including exact versioned JS/CSS and
+same-origin API. A storage failure produces an explicit static 503. Old embedded
+UI is retained in Git history. Remote reader configuration and its existing IAM
+policy are adopted by Terraform; the import must be a no-op on the existing
+policy. No new AWS service is introduced.
+
+### Release sequence and authorization
+
+1. S0 (staged, verified before B1): protect both main branches with their exact CI
+   and Sonar checks; use main-only environments; install the scoped frontend
+   deploy role, backend smoke/snapshot actions and staged S3 guardrail. Existing
+   backend reviewer and legacy authority remain until the final protected B1
+   deployment succeeds. Frontend automation remains disabled.
+2. Review B1 and F1 together before B1 merge. B1 is the sole final transitional
+   protected backend release. Verify code hashes, database smoke, assets, pointer,
+   processing states and released lock. Keep frontend pointer unchanged.
+3. Only after B1 succeeds, remove the backend reviewer, obsolete workflows'
+   frontend roles, signing secrets, PAT and obsolete variables, and finalize the
+   bucket guardrail for the frontend deploy role. Preserve backend release roles
+   and the Terraform-adopted page reader policy. Enable frontend automation.
+4. F1 uses its own green main CI to publish directly. Verify version header,
+   exact HTML/JS/CSS hashes and authorization boundary. Test synthetic pointer
+   recovery and conduct the approved live acceptance and version restore/return.
+5. B2 uses the frontend-owned browser journey at the production frontend revision
+   and removes the temporary backend journey. A genuine minor runtime change
+   verifies unattended backend release while frontend pointer stays unchanged.
+
+D2 requires explicit owner authorization for new AWS authority, resource types
+or deletion. Source-level authority checks reject determinable exceptional
+changes before merge; the saved plan applies the provider-level guard. A new
+migration needs an exact file hash and `compatible` or `irreversible` declaration
+in `infra/release/migrations.json`. An irreversible migration requires an Aurora
+snapshot before execution and disables automatic rollback. The controller stops
+when two release snapshots are retained; removing a snapshot is a separate
+owner-authorized deletion. Do not retry unknown migration/apply outcomes or delete
+a stale lock. Use the existing protected emergency controller actions and journal
+readback. A verified Lambda-only smoke failure can restore exact previous packages
+through a new guarded saved plan and verify the original processing state. A
+non-Lambda release or unknown result stays locked for investigation. Read-only
+page/database smoke checks have three bounded attempts. A runner can resume the
+original committed CI release and verify/finalize again when no rollback apply
+has started; a recorded rollback apply must be reconciled or completed through
+`restore-request`. The rollback plan is validated and persisted while processing
+is still restored, before a new pause. A restore after a verified compatible
+migration conditionally records the verified Flyway and additive ACL baseline in
+`last.json`, retaining the prior runtime revision and package identities.
+
+For a confirmed applied Java or infrastructure release whose smoke remains bad,
+the owner may dispatch the existing Production release workflow from main with
+`action=accept-failed-request`, the original failed release SHA and original
+successful main CI run. Use this only after read-only inspection establishes
+`smoke_failed`, `apply:done`, no rollback apply intent and the owned lock. The
+protected deployment job verifies the original saved-plan binding, actual state
+and refreshed provider values, live code hashes, restored operational state,
+Flyway and complete ACL. It conditionally records the actual installed revision
+with `recovery_required=true`, checkpoints `failed_installed` and releases only
+its own lock. It emits no successful deployment marker. Frontend publication
+fails closed while that flag is present. The owner then publishes a reviewed
+forward-fix PR with a runtime change; its successful verification clears the flag.
+The failed release cannot be retried as a successful no-op. Unknown or partially
+applied mutations cannot use this action. If any verification fails or the write
+outcome is uncertain, reread the existing journal and `last.json`; retain the
+owned lock until its outcome is established. Never edit the journal manually.
+This exceptional recovery was explicitly authorized by the owner for B1; it
+adds no AWS authority or workflow. A subsequent Lambda-only forward fix can fail
+and roll back to that same marked baseline. After confirmed rollback, verified
+previous package hashes, exactly restored processing, database invariants and
+unchanged frontend context and baseline, an observed health-smoke failure records
+a failed rollback outcome and conditionally releases the original lock. The old
+`recovery_required=true` baseline remains intact, the run stays red and no success
+marker is published. Another backend forward fix can proceed. Integrity or
+authorization failure, unconfirmed mutation or a healthy baseline with a failed
+rollback smoke still requires locked recovery.
+
+A page-enabled Terraform plan requires the actual existing private frontend
+release bucket as `frontend_release_bucket`. Supply it in the owner's private
+Terraform inputs before any local D2 plan/apply; an empty or missing value fails
+validation. Controller-owned releases already provide it.
+
+### Verification and limitations
+
+Current B1/F1 development is uncommitted. No new runtime release is claimed.
+The synthetic browser probe covers owner read boundary, vacancies (normal and
+excluded), Skills inventory, protected write/retry, exact decision and Skills
+correction replay, Source Report, Market Analysis and session lifecycle. It uses
+real handlers and synthetic provider fixtures; it does not prove live Cognito
+login or the PostgreSQL data contract. The normal CI SQL tests remain mandatory.
+Hosted CI, actual IAM denial, live restore and unattended backend/frontend
+acceptance still require the ordered merges. Source inspection and simulator
+results are not an effective live execution receipt.
+
+## Historical record
+
+The material below is retained as dated evidence of the preceding delivery system.
+Use the current operating contract above and the linked runbook for the replacement.
+
 ## Scope and status
 
 Frontend base: 80d6dbfc30c69a1d35a662abe1396e15a2fa3b37.

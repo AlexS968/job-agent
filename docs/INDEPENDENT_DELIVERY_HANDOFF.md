@@ -1,5 +1,18 @@
 # Independent delivery review handoff
 
+## December 18, 2026 — replacement
+
+A5 receipts, A9 signatures and the admission registry are superseded in the B1/F1
+replacement. Their deployed objects are historical until S0 cleanup is authorized
+and B1 succeeds. Follow [the current runbook](FRONTEND_DELIVERY.md), not the legacy
+operation commands below. S0's first stage is installed; B1 and F1 are pending
+review, final checks and owner publication.
+
+## Historical record
+
+The material below is retained as dated evidence of the preceding delivery system.
+Use the current operating contract above and the linked runbook for the replacement.
+
 The December 16 cutover remains the production baseline. This branch proposes
 release controls and does not establish a new live release.
 

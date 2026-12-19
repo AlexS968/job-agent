@@ -37,6 +37,7 @@ def environment(source, name, enabled=True, accounts=True):
         'aws_cognito_user_pool_domain.page[0].domain': 'synthetic-login',
         'aws_apigatewayv2_api.page[0].api_endpoint': 'https://synthetic-page.test',
         'var.legacy_feedback_owner_sub': 'synthetic-owner',
+        'var.frontend_release_bucket': 'synthetic-frontend-bucket',
     }
     block = resource(source, 'aws_lambda_function', name)
     variables = re.search(r'environment\s*\{\s*variables\s*=\s*\{(.*?)^    \}', block, re.S | re.M)

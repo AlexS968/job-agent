@@ -61,6 +61,14 @@ class PlanCostTest(unittest.TestCase):
         guard_cost_attributes(self.resource('aws_scheduler_schedule',before,after,
                                            {'target':[{'ecs_parameters':[{'task_definition_arn':True}]}]}))
 
+    def test_committed_capacity_ceilings_allow_bounded_changes(self):
+        task = self.resource('aws_ecs_task_definition', {'cpu':'256', 'memory':'512'}, {'cpu':'1024', 'memory':'2048'})
+        task['name'] = 'migrate'
+        guard_cost_attributes(task)
+        task['change']['after']['cpu'] = '2048'
+        with self.assertRaisesRegex(ReleaseError, 'COST_CONFIGURATION_REVIEW_REQUIRED'):
+            guard_cost_attributes(task)
+
     def test_existing_schedule_expression_guards_remain(self):
         for key in ('state','schedule_expression','schedule_expression_timezone','flexible_time_window'):
             r=self.resource('aws_scheduler_schedule',{key:'old'},{key:'new'})
@@ -310,7 +318,10 @@ class AlreadyExitedReleaseFlowTest(unittest.TestCase):
             c=case.c
             cluster=f'arn:aws:ecs:{REGION}:{ACCOUNT}:cluster/job-agent-p5a-batch'
             c.config.update(ecs_cluster=cluster,network={})
-            Path('src/main/resources/db/migration/V48__fixture.sql').write_text('new synthetic migration')
+            migration=Path('src/main/resources/db/migration/V48__fixture.sql')
+            migration.write_text('new synthetic migration')
+            declaration=Path('infra/release/migrations.json');declaration.parent.mkdir(parents=True,exist_ok=True)
+            declaration.write_bytes(encoded({migration.name:{'sha256':digest(migration.read_bytes()),'mode':'compatible'}}))
             approval=case.prepare();c.state['phase']='deploying'
             original=json.loads((c.root/'original.json').read_text())
             c.pause(original);c.ensure_paused_before_apply(original)

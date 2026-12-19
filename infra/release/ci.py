@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import urllib.request
 from .core import *
+from .migration_policy import verify_new_migrations
+from .authority import verify_authority
 
 
 def github(path, token=None, method='GET', value=None):
@@ -35,6 +37,14 @@ def build(output):
     except Exception:
         # Classification uncertainty never omits a required runtime artifact.
         base, selected = None, ['java', 'page', 'session', 'worker', 'ingress', 'infrastructure']
+    if os.environ.get('GITHUB_EVENT_NAME') == 'pull_request':
+        event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+        migration_base = sha(git('merge-base', sha(event['pull_request']['base']['sha']), revision))
+    else:
+        require(base is not None, 'MIGRATION_BASELINE_UNAVAILABLE')
+        migration_base = base
+    verify_new_migrations(migration_base, git)
+    verify_authority(migration_base, git, os.environ.get("RELEASE_AUTHORITY_APPROVAL"))
     output.mkdir(parents=True, exist_ok=True)
     files = {}
     for key in ('page', 'worker', 'ingress'):

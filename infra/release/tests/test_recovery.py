@@ -28,10 +28,13 @@ class RecoveryTest(unittest.TestCase):
         self.github.stop();self.sleep.stop();self.context.stop();os.chdir(self.cwd);self.directory.cleanup()
 
     def prepare(self):
-        self.c.prepare();self.c.hydrate();return json.loads((self.c.root/'approval.json').read_text())
+        self.c.prepare();self.c.hydrate();self.c.state['frontend_compatibility']=self.c.compatibility_report;self.c.checkpoint();return json.loads((self.c.root/'approval.json').read_text())
 
     def fail_migration(self):
-        Path('src/main/resources/db/migration/V48__fixture.sql').write_text('new synthetic migration')
+        f=Path('src/main/resources/db/migration/V48__fixture.sql');f.write_text('new synthetic migration')
+        declaration=Path('infra/release/migrations.json');declaration.parent.mkdir(parents=True,exist_ok=True)
+        declaration.write_bytes(encoded({f.name:{'sha256':digest(f.read_bytes()),'mode':'irreversible'}}))
+        self.c.irreversible_snapshot=Mock()
         approval=self.prepare()
         self.c.migrate=Mock(side_effect=ReleaseError('MIGRATION_FAILED'))
         with self.assertRaisesRegex(ReleaseError,'MIGRATION_FAILED'):self.c.deploy(approval)
@@ -331,14 +334,65 @@ class RecoveryTest(unittest.TestCase):
 
     def test_hash_bound_compatible_migration_allows_restore_without_schema_rollback(self):
         f=Path('src/main/resources/db/migration/V48__fixture.sql');f.write_text('reviewed additive fixture')
-        compatibility=Path('infra/release/restore-compatibility.json');compatibility.parent.mkdir(parents=True)
-        compatibility.write_bytes(encoded({f.name:digest(f.read_bytes())}))
+        compatibility=Path('infra/release/migrations.json');compatibility.parent.mkdir(parents=True)
+        compatibility.write_bytes(encoded({f.name:{'sha256':digest(f.read_bytes()),'mode':'compatible'}}))
         approval=self.prepare();self.c.pause(json.loads((self.c.root/'original.json').read_text()))
         self.c.state['operations']['migration_task']={'status':'done','result':'synthetic'}
-        self.c.state['migration_verified']=True;self.c.checkpoint()
+        self.c.state['migration_verified']=True;self.c.flyway=set(self.c.manifest['migrations']);self.c.checkpoint()
         self.c.restore_release(approval)
         self.assertEqual('restored',self.c.state['phase']);self.assertEqual(0,self.c.apply_count)
 
+
+    def test_second_release_after_compatible_restore_reuses_database_baseline(self):
+        c=self.c
+        old,etag=c.store.json('last.json')
+        prior=copy.deepcopy(old)
+        added=next(e for e in old['acl_contract'] if e['grant'].endswith('TO job_agent_telegram_worker'))
+        old['acl_contract'].remove(added)
+        signature=added['grant'].split('FUNCTION ',1)[1].split(' TO ',1)[0].removeprefix('public.')
+        old['database_invariants']['worker_execute'].remove(signature)
+        c.store.put('last.json',encoded(old),etag)
+        migration=Path('src/main/resources/db/migration/V48__fixture.sql');migration.write_text('reviewed additive fixture')
+        declaration=Path('infra/release/migrations.json');declaration.parent.mkdir(parents=True,exist_ok=True)
+        declaration.write_bytes(encoded({migration.name:{'sha256':digest(migration.read_bytes()),'mode':'compatible'}}))
+        approval=self.prepare()
+        c.state['phase']='deploying';c.pause(json.loads((c.root/'original.json').read_text()))
+        c.state['operations']['migration_task']={'status':'done','result':'synthetic'}
+        c.state['migration_verified']=True;c.flyway.add(migration.name)
+        c.state['operations']['grant_'+digest(added['grant'].encode())[:16]]={'status':'done','result':True}
+        c.checkpoint();c.restore_release(approval)
+        baseline=c.store.json('last.json')[0]
+        self.assertEqual(prior['revision'],baseline['revision']);self.assertEqual(prior['artifacts'],baseline['artifacts'])
+        self.assertEqual(prior['database_invariants'],baseline['database_invariants']);self.assertIn(added,baseline['acl_contract'])
+        self.assertEqual(digest(migration.read_bytes()),baseline['migrations'][migration.name])
+        self.assertIsNone(c.store.json('active.json')[0]);self.assertEqual(0,c.apply_count)
+        c.root=Path('.release-next').resolve();c.root.mkdir();c.revision='c'*40;c.ci_run=11;c.state=None;c.etag=None
+        (c.root/'worker.zip').write_bytes(b'next-worker');(c.root/'session.zip').write_bytes(b'old-session')
+        (c.root/'candidate.json').write_bytes(encoded({'revision':c.revision,'ci_run':11,'components':['worker'],'files':{'worker.zip':digest(b'next-worker')},'image_id':None}))
+        c.compatibility_report['revision']=c.revision
+        approval=self.prepare();self.assertEqual([],c.manifest['pending_migrations'])
+        c.migrate=Mock(side_effect=AssertionError('already applied migration must not run again'))
+        c.deploy(approval)
+        c.migrate.assert_not_called();self.assertEqual('complete',c.state['phase']);self.assertEqual(1,c.apply_count)
+        self.assertIsNone(c.store.json('active.json')[0])
+
+
+    def test_irreversible_snapshot_retention_and_durable_readback(self):
+        c=self.c
+        c.state={'phase':'deploying','operations':{}};c.manifest={'migration_modes':{'V48':'irreversible'}}
+        c.config['cluster']='arn:aws:rds:us-east-1:212857059160:cluster:synthetic'
+        class Missing(Exception):pass
+        rds=Mock();rds.exceptions.DBClusterSnapshotNotFoundFault=Missing;c.clients['rds']=rds
+        name='job-agent-release-'+c.revision
+        snapshot={'DBClusterIdentifier':'synthetic','DBClusterSnapshotIdentifier':name,'Status':'available'}
+        rds.describe_db_cluster_snapshots.side_effect=[Missing(),{'DBClusterSnapshots':[{'DBClusterSnapshotIdentifier':'job-agent-release-old'}]}, {'DBClusterSnapshots':[snapshot]}]
+        c.irreversible_snapshot();c.irreversible_snapshot()
+        rds.create_db_cluster_snapshot.assert_called_once_with(DBClusterSnapshotIdentifier=name,DBClusterIdentifier='synthetic')
+        self.assertEqual('done',c.state['operations']['pre_migration_snapshot']['status'])
+        c.state['operations'].clear();rds.reset_mock()
+        rds.describe_db_cluster_snapshots.side_effect=[Missing(),{'DBClusterSnapshots':[{'DBClusterSnapshotIdentifier':'job-agent-release-'+letter} for letter in ('a','b')]}]
+        with self.assertRaisesRegex(ReleaseError,'SNAPSHOT_RETENTION_REVIEW_REQUIRED'):c.irreversible_snapshot()
+        rds.create_db_cluster_snapshot.assert_not_called()
 
 
 class SchedulerBoundaryTest(unittest.TestCase):
