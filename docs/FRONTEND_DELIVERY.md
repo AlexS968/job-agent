@@ -52,8 +52,14 @@ policy. No new AWS service is introduced.
    processing states and released lock. Keep frontend pointer unchanged.
 3. Only after B1 succeeds, remove the backend reviewer, obsolete workflows'
    frontend roles, signing secrets, PAT and obsolete variables, and finalize the
-   bucket guardrail for the frontend deploy role. Preserve backend release roles
-   and the Terraform-adopted page reader policy. Enable frontend automation.
+   bucket guardrail for the frontend deploy role. Keep Terraform's declared
+   policy aligned: `frontend_bucket_policy_stage` defaults to `staged`, matching
+   the installed S0 transitional policy. During the authorized S0 cleanup,
+   while release writers are idle, select `final` in the same conditional update
+   of `release/configuration.json` (`inputs.frontend_bucket_policy_stage`) and
+   in the owner's private Terraform inputs. Verify the final live policy and
+   configuration agree before enabling frontend automation. Preserve backend
+   release roles and the Terraform-adopted page reader policy.
 4. F1 uses its own green main CI to publish directly. Verify version header,
    exact HTML/JS/CSS hashes and authorization boundary. Test synthetic pointer
    recovery and conduct the approved live acceptance and version restore/return.

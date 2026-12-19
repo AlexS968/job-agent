@@ -1,0 +1,212 @@
+{
+  "Statement": [
+    {
+      "Action": "s3:*",
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": [
+        "arn:aws:s3:::job-agent-test-private",
+        "arn:aws:s3:::job-agent-test-private/*"
+      ],
+      "Sid": "DenyInsecureTransport"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::123456789012:role/job-agent-frontend-promotion",
+            "arn:aws:iam::123456789012:role/job-agent-frontend-deploy"
+          ]
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/versions/*",
+      "Sid": "DenyVersionWritesOutsidePromotion"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "Null": {
+          "s3:if-none-match": "true"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/versions/*",
+      "Sid": "DenyVersionWritesWithoutCreateCondition"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "StringNotEquals": {
+          "s3:if-none-match": "*"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/versions/*",
+      "Sid": "DenyVersionWritesWithWrongCreateCondition"
+    },
+    {
+      "Action": [
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion"
+      ],
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/versions/*",
+      "Sid": "DenyVersionDeletionAndRecreation"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::123456789012:role/job-agent-frontend-promotion",
+            "arn:aws:iam::123456789012:role/job-agent-frontend-deploy"
+          ]
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/pointer.json",
+      "Sid": "DenyPointerWritesOutsidePromotion"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "Null": {
+          "s3:if-match": "true"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/pointer.json",
+      "Sid": "DenyPointerWritesWithoutMatch"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "StringEquals": {
+          "s3:if-match": [
+            "",
+            "*"
+          ]
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/pointer.json",
+      "Sid": "DenyPointerWritesWithUnfencedMatch"
+    },
+    {
+      "Action": [
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion"
+      ],
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/pointer.json",
+      "Sid": "DenyPointerDeletion"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::123456789012:role/job-agent-frontend-preparation"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/candidates/assets/*",
+      "Sid": "DenyStagedWritesOutsidePreparation"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "Null": {
+          "s3:if-none-match": "true"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/candidates/assets/*",
+      "Sid": "DenyStagedWritesWithoutCreateCondition"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "StringNotEquals": {
+          "s3:if-none-match": "*"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/candidates/assets/*",
+      "Sid": "DenyStagedWritesWithWrongCreateCondition"
+    },
+    {
+      "Action": [
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion"
+      ],
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": "arn:aws:s3:::job-agent-test-private/release/frontend/candidates/assets/*",
+      "Sid": "DenyStagedDeletionAndRecreation"
+    },
+    {
+      "Action": [
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion"
+      ],
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": [
+        "arn:aws:s3:::job-agent-test-private/release/frontend/admission/registry.json",
+        "arn:aws:s3:::job-agent-test-private/release/frontend/admission/initialization.json",
+        "arn:aws:s3:::job-agent-test-private/release/frontend/admission/operations/*.json"
+      ],
+      "Sid": "DenyAdmissionDeletion"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "ArnNotEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::123456789012:role/job-agent-frontend-admission"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": [
+        "arn:aws:s3:::job-agent-test-private/release/frontend/admission/registry.json",
+        "arn:aws:s3:::job-agent-test-private/release/frontend/admission/initialization.json",
+        "arn:aws:s3:::job-agent-test-private/release/frontend/admission/operations/*.json"
+      ],
+      "Sid": "DenyAdmissionWritesOutsideRole"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Condition": {
+        "StringNotEquals": {
+          "s3:if-none-match": "*"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": [
+        "arn:aws:s3:::job-agent-test-private/release/frontend/admission/initialization.json",
+        "arn:aws:s3:::job-agent-test-private/release/frontend/admission/operations/*.json"
+      ],
+      "Sid": "DenyAdmissionHistoryOverwrite"
+    }
+  ],
+  "Version": "2012-10-17"
+}

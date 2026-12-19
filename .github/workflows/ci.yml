@@ -215,7 +215,7 @@
         },
         {
           "name": "Scheduled and manual task IAM contracts",
-          "run": "python3 -m unittest infra.terraform.tests.test_scheduler_pass_roles infra.terraform.tests.test_stored_reassessment"
+          "run": "python3 -m unittest infra.terraform.tests.test_scheduler_pass_roles infra.terraform.tests.test_stored_reassessment infra.terraform.tests.test_frontend_bucket_policy"
         },
         {
           "name": "Initialize without backend",
