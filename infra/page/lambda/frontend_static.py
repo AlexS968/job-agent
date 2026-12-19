@@ -51,6 +51,7 @@ class StaticReader:
         name = 'index.html' if route == '/' else route[1:]
         data, _ = self.store.get(f'versions/{version}/{name}')
         require(data is not None, 'STATIC_VERSION_UNAVAILABLE')
+        require(len(data) > 0, 'STATIC_ASSET_EMPTY')
         require(len(data) <= MAX_ASSET_BYTES, 'STATIC_ASSET_TOO_LARGE')
         if pointer:
             require(hashlib.sha256(data).hexdigest() == pointer['hashes'][name], 'STATIC_ASSET_MISMATCH')

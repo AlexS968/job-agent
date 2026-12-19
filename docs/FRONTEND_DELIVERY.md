@@ -1,10 +1,16 @@
 # Independent frontend delivery: publication and local rehearsal
 
-## Current operating contract (December 18, 2026)
+## Current operating contract (December 19, 2026)
 
-The owner approved independent zero-touch delivery (D1/D2). B1 is the proposed
-replacement and F1 is its companion frontend PR. Until B1 is deployed, the
-verified production baseline and the existing protected controls remain in effect.
+D1/D2 is installed. B1 `b202bb0ac6676d4ed1a638b2e239f78fcf8a47ef` ([production run 50531483436](https://github.com/AlexS968/job-agent/actions/runs/50531483436))
+replaced embedded serving with remote React and adopted the existing reader policy.
+S0 final cleanup removed obsolete frontend roles, flags, signing credentials and
+admission controls, removed the production reviewer and preserved protected main,
+required CI/Sonar, main-only environments and disabled administrator bypass. F1
+`170707663355df674cc3234fde9d6e39f62e6956` ([run 50543193696](https://github.com/AlexS968/job-agent-frontend/actions/runs/50543193696)) automatically published version
+`d658af88ae966cb513c891dacab15df2f00d056052bd5b5b4d2a60a0d01c3721`. The B2 preflight verified the backend journal, all five deployed
+Lambda hashes and revision IDs, final private bucket policy, public frontend
+asset hashes and API boundary, and absence of an active release.
 
 ### Normal delivery
 
@@ -35,37 +41,48 @@ freezes current backend and pointer identity. The freeze waits up to 30 minutes
 for a backend lock, within its 40-minute job and 60-minute credentials.
 
 The page Lambda serves remote React only, including exact versioned JS/CSS and
-same-origin API. A storage failure produces an explicit static 503. Old embedded
-UI is retained in Git history. Remote reader configuration and its existing IAM
-policy are adopted by Terraform; the import must be a no-op on the existing
-policy. No new AWS service is introduced.
+same-origin API. Storage failure produces an explicit static 503. Old embedded
+UI is retained in Git history. The static reader's existing managed IAM policy
+and final S0 bucket guardrail stay in Terraform. B2 removes the completed import
+block and its one-time authority exceptions; a new import is rejected by the
+ordinary saved-plan guard. Production configuration remains at
+`frontend_bucket_policy_stage=final`.
 
-### Release sequence and authorization
+### Normal release and emergency frontend recovery
 
-1. S0 (staged, verified before B1): protect both main branches with their exact CI
-   and Sonar checks; use main-only environments; install the scoped frontend
-   deploy role, backend smoke/snapshot actions and staged S3 guardrail. Existing
-   backend reviewer and legacy authority remain until the final protected B1
-   deployment succeeds. Frontend automation remains disabled.
-2. Review B1 and F1 together before B1 merge. B1 is the sole final transitional
-   protected backend release. Verify code hashes, database smoke, assets, pointer,
-   processing states and released lock. Keep frontend pointer unchanged.
-3. Only after B1 succeeds, remove the backend reviewer, obsolete workflows'
-   frontend roles, signing secrets, PAT and obsolete variables, and finalize the
-   bucket guardrail for the frontend deploy role. Keep Terraform's declared
-   policy aligned: `frontend_bucket_policy_stage` defaults to `staged`, matching
-   the installed S0 transitional policy. During the authorized S0 cleanup,
-   while release writers are idle, select `final` in the same conditional update
-   of `release/configuration.json` (`inputs.frontend_bucket_policy_stage`) and
-   in the owner's private Terraform inputs. Verify the final live policy and
-   configuration agree before enabling frontend automation. Preserve backend
-   release roles and the Terraform-adopted page reader policy.
-4. F1 uses its own green main CI to publish directly. Verify version header,
-   exact HTML/JS/CSS hashes and authorization boundary. Test synthetic pointer
-   recovery and conduct the approved live acceptance and version restore/return.
-5. B2 uses the frontend-owned browser journey at the production frontend revision
-   and removes the temporary backend journey. A genuine minor runtime change
-   verifies unattended backend release while frontend pointer stays unchanged.
+1. Push a branch, create a PR and merge after required checks pass. Both
+   repositories then deliver automatically from protected main. Routine publication
+   requires no subsequent approval, signing, admission or dispatch. The existing
+   automation flags remain enabled. New authority still requires D2 review.
+2. F1 frontend publish and the one-time recovery are verified. B2's source change
+   makes the backend connected checks read the stable live pointer and HTML,
+   require the single published frontend source-revision marker, check out that
+   exact revision from the frontend repository and verify main ancestry. The
+   frontend-owned browser journey runs without credentials or network access
+   against the backend-owned synthetic API. The production preparation pointer
+   must equal the observed pointer. A missing marker, missing journey, ref mismatch
+   or incompatible contract stops the backend release. No latest-main substitution.
+3. For explicit emergency frontend restoration, verify the desired previously
+   published immutable version and its asset hashes, the deployed healthy backend
+   identity and the absence of an active release. Dispatch the existing frontend
+   `ci.yml` workflow on main with `restore_version` equal to the full version.
+   It downloads the retained immutable objects, performs the current connected
+   compatibility check, then changes the pointer conditionally. Verify its terminal
+   result, exact live version and assets, unchanged backend and absence of a lock.
+   If the write outcome is uncertain, read back the pointer and original workflow
+   context before rerunning anything. Never modify the pointer manually or rebuild
+   a historical version merely to restore it.
+
+The approved restore-and-return rehearsal passed on December 19. Run
+[50545364613](https://github.com/AlexS968/job-agent-frontend/actions/runs/50545364613) restored `6625b133a51bdfdac86d1cefad7affe199887a9bef4182643f537e953fd5e0f4`; run
+[50545934350](https://github.com/AlexS968/job-agent-frontend/actions/runs/50545934350) returned to `d658af88ae966cb513c891dacab15df2f00d056052bd5b5b4d2a60a0d01c3721`. Both ran freeze, connected
+recheck and deploy successfully. Three asset hashes, public version/CSP/cache,
+configuration and anonymous API denial passed after each transition; the backend
+journal ETag, revision and all five Lambda packages stayed unchanged. No build,
+backend release, IAM change or manual approval was required. The pre-F1 restored
+version has no frontend source-revision marker. It remains a valid emergency
+frontend recovery target; B2 connected backend release cannot establish its exact
+journey and fails closed until a marked immutable version is restored.
 
 D2 requires explicit owner authorization for new AWS authority, resource types
 or deletion. Source-level authority checks reject determinable exceptional
@@ -121,15 +138,33 @@ validation. Controller-owned releases already provide it.
 
 ### Verification and limitations
 
-Current B1/F1 development is uncommitted. No new runtime release is claimed.
-The synthetic browser probe covers owner read boundary, vacancies (normal and
-excluded), Skills inventory, protected write/retry, exact decision and Skills
-correction replay, Source Report, Market Analysis and session lifecycle. It uses
-real handlers and synthetic provider fixtures; it does not prove live Cognito
-login or the PostgreSQL data contract. The normal CI SQL tests remain mandatory.
-Hosted CI, actual IAM denial, live restore and unattended backend/frontend
-acceptance still require the ordered merges. Source inspection and simulator
-results are not an effective live execution receipt.
+B1, S0, automatic F1 and live frontend recovery are verified. B2 passed targeted
+independent review and the consolidated offline checks (315 tests, Terraform
+format/init/validate, workflow syntax and D2 scope). Terraform validate required
+one local retry for the known sandbox provider IPC failure. The automatic backend
+deployment remains pending publication and green CI. The owner accepted A3 and
+A10 on the combined hosted negative, required-gate, pre-merge source-authority
+and saved-plan rejection evidence. Dedicated hosted negative PRs for these two
+criteria were not executed; their literal end-to-end checks are not claimed as PASS.
+The connected browser covers owner read boundary, vacancies (normal and excluded),
+Skills inventory, protected write/retry, exact decision and Skills correction
+replay, Source Report, Market Analysis and session lifecycle. It uses real handlers
+and synthetic provider fixtures; live Cognito login and PostgreSQL are outside
+that browser probe. Mandatory normal CI SQL tests remain in place. The CD pointer
+and backend journal provide the exact pair binding. Immutable assets remain
+retained; storage failure is explicit and no embedded fallback is deployed.
+
+B2 also prevents terminal journal retries from creating a new release lock and
+rejects empty HTML, JS or CSS objects before adding immutable cache headers. For
+any release outcome with uncertain apply or migration, use the existing journal
+reconciliation procedure above; never delete a lock to force progress.
+
+Final B2 acceptance requires an ordinary main merge to deploy automatically,
+then readback of runtime revision and package hashes, successful database and
+site smoke, the unchanged frontend pointer and assets, restored processing,
+successful deployment marker, completed journal, absent lock, no recovery flag,
+and no unexpected plan or authority changes. The implementation and local checks
+cannot establish these production results before merge.
 
 ## Historical record
 

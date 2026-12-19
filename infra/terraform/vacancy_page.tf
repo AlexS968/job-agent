@@ -139,12 +139,6 @@ resource "aws_iam_role_policy" "frontend_release_read" {
   })
 }
 
-import {
-  for_each = var.enable_vacancy_page && var.frontend_release_bucket != "" ? { reader = "${var.name_prefix}-vacancy-reader:frontend-delivery-bootstrap" } : {}
-  to       = aws_iam_role_policy.frontend_release_read[0]
-  id       = each.value
-}
-
 resource "aws_lambda_function" "vacancy_page" {
   count            = var.enable_vacancy_page ? 1 : 0
   function_name    = "${var.name_prefix}-vacancies"

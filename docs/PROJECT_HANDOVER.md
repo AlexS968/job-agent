@@ -1,5 +1,27 @@
 # Job Agent — Project Handover Summary
 
+## December 19, 2026 — B2 final independent delivery
+
+Production B1 `b202bb0ac6676d4ed1a638b2e239f78fcf8a47ef` succeeded in [50531483436](https://github.com/AlexS968/job-agent/actions/runs/50531483436); S0 cleanup and
+automatic F1 `170707663355df674cc3234fde9d6e39f62e6956` in [50543193696](https://github.com/AlexS968/job-agent-frontend/actions/runs/50543193696) are verified. The frontend
+restored the prior immutable PR #16 version in [50545364613](https://github.com/AlexS968/job-agent-frontend/actions/runs/50545364613) and
+returned to F1 in [50545934350](https://github.com/AlexS968/job-agent-frontend/actions/runs/50545934350). Readback confirmed all three live
+asset hashes and access boundary, unchanged backend packages and journal, and
+no release lock. The old embedded UI and legacy approval/signing controls are
+retired. The [current operating contract](FRONTEND_DELIVERY.md) supersedes
+transitional instructions below.
+
+B2 is prepared from the verified backend main. It removes the temporary backend
+browser journey and reader import exception, retains the real synthetic API,
+checks out the exact published frontend source revision, corrects N1 and rejects
+empty static objects. Independent focused review accepted B2. Consolidated offline verification passed
+315 tests, Terraform format/init/validate, workflow syntax and authority checks.
+The initial Terraform validate encountered the previously observed sandbox plugin
+IPC failure; the affected validation succeeded on a single local retry. Required
+hosted CI, owner merge and unattended backend production acceptance remain pending.
+The production baseline remains B1/F1 until B2 succeeds. No new
+authority, runtime deployment, commit, push or PR was performed for B2.
+
 ## December 19, 2026 — B1/F1 correction pass
 
 Independent review accepted the architecture and identified three backend

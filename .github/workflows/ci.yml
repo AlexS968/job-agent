@@ -83,10 +83,6 @@
           "run": "bash infra/page/session/test-session.sh"
         },
         {
-          "name": "Browser session and pending-decision recovery",
-          "run": "node --check infra/page/contract/probe_browser.cjs\nnode --test infra/page/contract/probe_browser.test.cjs"
-        },
-        {
           "name": "Stored reassessment operator regressions",
           "run": "python3 -m unittest infra.batch.tests.test_reassess_stored"
         },
@@ -319,16 +315,28 @@
         },
         {
           "id": "live",
-          "run": "set -euo pipefail\npython3 -m infra.page.contract.live --origin \"$SITE_ORIGIN\" --output \"$RUNNER_TEMP/frontend\"\nversion=$(python3 -c 'import json,os; from pathlib import Path; print(json.loads((Path(os.environ[\"RUNNER_TEMP\"])/\"frontend/pointer.json\").read_bytes())[\"version\"])')\necho \"version=$version\" >> \"$GITHUB_OUTPUT\"",
+          "run": "set -euo pipefail\npython3 -m infra.page.contract.live --origin \"$SITE_ORIGIN\" --output \"$RUNNER_TEMP/frontend\"\nversion=$(python3 -c 'import json,os; from pathlib import Path; print(json.loads((Path(os.environ[\"RUNNER_TEMP\"])/\"frontend/pointer.json\").read_bytes())[\"version\"])')\necho \"version=$version\" >> \"$GITHUB_OUTPUT\"\nrevision=$(cat \"$RUNNER_TEMP/frontend/revision.txt\")\necho \"revision=$revision\" >> \"$GITHUB_OUTPUT\"\n",
           "env": {
             "SITE_ORIGIN": "${{ vars.FRONTEND_SITE_ORIGIN }}"
           }
         },
         {
+          "name": "Check out the deployed frontend consumer",
+          "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+          "with": {
+            "repository": "AlexS968/job-agent-frontend",
+            "ref": "${{ steps.live.outputs.revision }}",
+            "fetch-depth": 0,
+            "path": "frontend-consumer",
+            "persist-credentials": false
+          }
+        },
+        {
           "name": "Run isolated connected browser check",
-          "run": "set -euo pipefail\nprobe_home=$(mktemp -d \"$RUNNER_TEMP/probe.XXXXXX\")\nsudo unshare --net -- bash -euc '\n  ip link set lo up\n  user=$1; group=$2; shift 2\n  exec setpriv --reuid=\"$user\" --regid=\"$group\" --clear-groups --no-new-privs --bounding-set=-all \"$@\"\n' isolated \"$(id -u)\" \"$(id -g)\" env -i PATH=\"$PATH\" HOME=\"$probe_home\" PYTHONDONTWRITEBYTECODE=1 \\\n  python3 -m infra.page.contract.probe --assets \"$RUNNER_TEMP/frontend\" --version \"$VERSION\" \\\n  --chrome /opt/google/chrome/chrome --report \"$RUNNER_TEMP/connected.json\"\n",
+          "run": "set -euo pipefail\ntest \"$(git -C frontend-consumer rev-parse HEAD)\" = \"$FRONTEND_REVISION\"\ngit -C frontend-consumer merge-base --is-ancestor \"$FRONTEND_REVISION\" refs/remotes/origin/main\nprobe_home=$(mktemp -d \"$RUNNER_TEMP/probe.XXXXXX\")\nsudo unshare --net -- bash -euc '\n  ip link set lo up\n  user=$1; group=$2; shift 2\n  exec setpriv --reuid=\"$user\" --regid=\"$group\" --clear-groups --no-new-privs --bounding-set=-all \"$@\"\n' isolated \"$(id -u)\" \"$(id -g)\" env -i PATH=\"$PATH\" HOME=\"$probe_home\" PYTHONDONTWRITEBYTECODE=1 \\\n  python3 -m infra.page.contract.probe --assets \"$RUNNER_TEMP/frontend\" --version \"$VERSION\" \\\n  --journey \"$GITHUB_WORKSPACE/frontend-consumer/acceptance/probe_browser.cjs\" \\\n  --chrome /opt/google/chrome/chrome --report \"$RUNNER_TEMP/connected.json\"\n",
           "env": {
-            "VERSION": "${{ steps.live.outputs.version }}"
+            "VERSION": "${{ steps.live.outputs.version }}",
+            "FRONTEND_REVISION": "${{ steps.live.outputs.revision }}"
           }
         }
       ]

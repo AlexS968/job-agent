@@ -1,6 +1,7 @@
 # ADR 0012 — Independent automatic production delivery
 
-Status: accepted by owner, 2026-12-18. Implementation and live verification pending.
+Status: accepted by owner, 2026-12-18. B1, S0, automatic F1 and frontend recovery
+verified on 2026-12-19; final unattended B2 backend acceptance pending.
 
 ## Decision
 
@@ -10,7 +11,9 @@ Three permanent release roles serve backend prepare, backend deploy and frontend
 deploy. Frontend builds and browser checks run without AWS credentials and publish
 immutable assets plus one compare-and-swap pointer. Backend owns the real-handler
 synthetic API, saved Terraform plan, migration declarations, lock and recovery.
-Frontend owns the browser journey. Backend locks before reading frontend identity;
+Frontend owns the browser journey. B2 reads the exact source-revision marker from
+the stable published HTML and checks out that revision from the frontend repository;
+missing or mismatched identity fails compatibility. Backend locks before reading frontend identity;
 frontend switches before reading backend lock and journal. Both verify the exact
 pair; a detected overlap aborts or restores the previous pointer conditionally.
 

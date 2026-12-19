@@ -1171,8 +1171,9 @@ class Controller:
                 self.restore_release(self.state['approval'])
 
     def deploy(self, approval):
-        self.verify_github(); self.verify_environment(); self.store.acquire(self.revision)
+        self.verify_github(); self.verify_environment()
         require(self.state is not None and self.state['phase'] in ('prepared', 'deploying', 'verified'), 'RELEASE_NOT_PREPARED')
+        self.store.acquire(self.revision)
         self.hydrate()
         verify_binding(approval, self.manifest, (self.root/'release.tfplan').read_bytes())
         require('rollback_apply' not in self.state['operations'], 'ROLLBACK_RECOVERY_REQUIRED')
