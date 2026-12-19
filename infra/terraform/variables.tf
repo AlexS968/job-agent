@@ -474,3 +474,13 @@ variable "release_scheduler_boundaries" {
     error_message = "Only the reviewed Scheduler permissions boundaries are supported."
   }
 }
+
+variable "frontend_release_bucket" {
+  description = "Existing private bucket holding the independent frontend releases."
+  type        = string
+  default     = ""
+  validation {
+    condition     = !var.enable_vacancy_page || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.frontend_release_bucket))
+    error_message = "An enabled vacancy page requires the existing frontend release bucket."
+  }
+}

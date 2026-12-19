@@ -1,5 +1,14 @@
 # Target Job Agent architecture
 
+## December 18, 2026 — delivery architecture
+
+The owner accepted separate automatic frontend/backend repositories and React-only
+serving. Green protected-main PR merge is the ordinary release authorization.
+The release design and exceptional authority controls are in
+[ADR 0012](adr/0012-independent-automatic-delivery.md). The product architecture
+below remains in effect; the dated initial delivery drawings are historical.
+
+
 Status: owner-agreed direction recorded 2026-11-17; **target design, not deployed inventory**. [The master plan](../MASTER_PLAN.md) defines delivery order. [The Phase 5 architecture](PHASE_5_AWS_ARCHITECTURE.md) records the narrower deployed AWS batch. [The retirement register](SOURCE_ARCHITECTURE_RETIREMENT_REGISTER.md) tracks code paths to replace and remove. Historical Phase 0 and Phase 3 decisions remain dated evidence, not current source-coverage requirements.
 
 ## 1. System and data-flow diagram

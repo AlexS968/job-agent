@@ -24,9 +24,9 @@ class ContractTest(unittest.TestCase):
         self.assertEqual('max',w['concurrency']['queue'])
         prep=w['jobs']['prepare'];deploy=w['jobs']['deploy']
         self.assertIn("RELEASE_AUTOMATION_ENABLED == 'true'",prep['if'])
-        self.assertEqual('production',deploy['environment']);self.assertEqual('prepare',deploy['needs'])
-        self.assertIn('plan_sha256',deploy['name'])
-        self.assertIn('needs.prepare.outputs.deploy_action',deploy['name'])
+        self.assertEqual('production',deploy['environment']);self.assertEqual(['prepare','compatibility'],deploy['needs'])
+        self.assertIn("needs.compatibility.result == 'success'",deploy['if'])
+        self.assertNotIn('id-token',w['jobs']['compatibility']['permissions'])
         self.assertIn('needs.prepare.outputs.revision',deploy['name'])
         steps=prep['steps'];resolve=next(i for i,s in enumerate(steps) if 'infra.release.resolve' in s.get('run',''))
         oidc=next(i for i,s in enumerate(steps) if 'configure-aws-credentials@' in s.get('uses',''))
@@ -52,6 +52,15 @@ class ContractTest(unittest.TestCase):
         c.restore_request();c.restore.assert_not_called();c.checkpoint.assert_not_called()
         self.assertEqual('restore',c.outputs.call_args.args[0]['deploy_action'])
 
+    def test_cleanup_includes_cancelled_or_skipped_compatibility_and_recovery_is_manual(self):
+        w=workflow('production-release.yml')
+        cleanup=w['jobs']['abandon_failed_compatibility']
+        self.assertIn('always()',cleanup['if'])
+        self.assertIn("needs.compatibility.result != 'success'",cleanup['if'])
+        self.assertNotIn('!cancelled()',cleanup['if'])
+        self.assertIn('accept-failed-request',w['on']['workflow_dispatch']['inputs']['action']['options'])
+        self.assertEqual('production',w['jobs']['deploy']['environment'])
+
     def test_required_ci_not_removed_or_silently_skipped(self):
         ci = workflow('ci.yml')
         jobs = ci['jobs']
@@ -59,8 +68,8 @@ class ContractTest(unittest.TestCase):
         names = collections.Counter(job['name'] for job in jobs.values())
         for name in CHECKS:
             self.assertEqual(1, names[name], name)
-        producers = ('java', 'page', 'candidates')
-        self.assertEqual(3, len({jobs[key]['name'] for key in producers}))
+        producers = ('java', 'page', 'candidates', 'compatibility')
+        self.assertEqual(4, len({jobs[key]['name'] for key in producers}))
         for key in producers:
             self.assertNotIn(jobs[key]['name'], CHECKS)
             self.assertNotIn('needs', jobs[key])
@@ -71,8 +80,8 @@ class ContractTest(unittest.TestCase):
         self.assertEqual('Build and test', jobs['build']['name'])
         self.assertEqual({'push': {'branches': ['main']}, 'pull_request': {'branches': ['main']}}, ci['on'])
         self.assertNotIn('concurrency', ci)
-        for job in jobs.values():
-            self.assertEqual('ubuntu-latest', job['runs-on'])
+        for key, job in jobs.items():
+            self.assertEqual('ubuntu-24.04' if key == 'compatibility' else 'ubuntu-latest',job['runs-on'])
 
     def test_ci_mandatory_commands_have_one_independent_owner(self):
         ci = workflow('ci.yml')
@@ -81,7 +90,7 @@ class ContractTest(unittest.TestCase):
             'page': [
                 'python3 -m pip install --only-binary=:all: --require-hashes -r infra/page/session/test-requirements.lock',
                 'bash infra/page/session/test-session.sh',
-                'node --test infra/page/tests/browser-session.test.js infra/page/tests/session-app.test.js infra/page/tests/presentation.test.js infra/release/frontend_delivery/tests/probe_browser.test.cjs',
+                'node --check infra/page/contract/probe_browser.cjs\nnode --test infra/page/contract/probe_browser.test.cjs',
                 'python3 -m unittest infra.batch.tests.test_reassess_stored',
                 "python3 -m unittest discover -s infra/page -p 'test_*.py' -v",
                 'python3 -m unittest discover -s infra/release/tests -v'],
@@ -95,7 +104,8 @@ class ContractTest(unittest.TestCase):
             for command in expected:
                 locations = [key for key, job in ci['jobs'].items() for step in job['steps']
                              for _ in range(step.get('run', '').count(command))]
-                self.assertEqual([owner], locations, command)
+                expected_owners = {owner,'compatibility'} if command.startswith('python3 -m pip install') else {owner}
+                self.assertEqual(expected_owners, set(locations), command)
         page_runs = [step['run'].strip() for step in ci['jobs']['page']['steps'] if 'run' in step]
         self.assertEqual(commands['page'], page_runs)
         candidate_runs = '\n'.join(step.get('run', '') for step in ci['jobs']['candidates']['steps'])
@@ -106,7 +116,8 @@ class ContractTest(unittest.TestCase):
         bootstrap = next(i for i, step in enumerate(candidate_steps) if commands['candidates'][1] in step.get('run', ''))
         self.assertLess(candidate_build, candidate_upload)
         self.assertLess(candidate_upload, bootstrap)
-        self.assertEqual({'GH_TOKEN': '${{ github.token }}', 'RELEASE_BASELINE_SHA': '${{ vars.RELEASE_BASELINE_SHA }}'},
+        self.assertEqual({'GH_TOKEN': '${{ github.token }}', 'RELEASE_BASELINE_SHA': '${{ vars.RELEASE_BASELINE_SHA }}',
+                          'RELEASE_AUTHORITY_APPROVAL': '${{ vars.RELEASE_AUTHORITY_APPROVAL }}'},
                          candidate_steps[candidate_build]['env'])
         for key in ('page', 'candidates'):
             setup = [step for step in ci['jobs'][key]['steps'] if step.get('uses', '').startswith('actions/setup-python@')]
@@ -118,7 +129,7 @@ class ContractTest(unittest.TestCase):
 
     def test_ci_aggregate_always_requires_complete_producer_results(self):
         gate = workflow('ci.yml')['jobs']['build']
-        self.assertEqual(['java', 'page', 'candidates'], gate['needs'])
+        self.assertEqual(['java', 'page', 'candidates','compatibility'], gate['needs'])
         self.assertEqual('always()', gate['if'])
         self.assertEqual({}, gate['permissions'])
         self.assertEqual(1, len(gate['steps']))
@@ -132,7 +143,7 @@ class ContractTest(unittest.TestCase):
 
     def test_ci_actual_aggregate_command_matrix(self):
         command = workflow('ci.yml')['jobs']['build']['steps'][0]['run']
-        producers = ('java', 'page', 'candidates')
+        producers = ('java', 'page', 'candidates', 'compatibility')
         success = {key: {'result': 'success', 'outputs': {}} for key in producers}
         cases = [('all-success', json.dumps(success), True)]
         for key in producers:

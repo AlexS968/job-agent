@@ -1,5 +1,16 @@
 # Job Agent: Complete delivery plan
 
+## December 18, 2026 — independent delivery decision
+
+Owner-approved D1/D2 replaces manual frontend promotion and routine backend release
+approval with green-PR merge authorization. The ordered S0/B1/F1/B2 transition
+retires the embedded renderer while preserving the independent repositories, API,
+private immutable assets, conditional frontend pointer and backend release lock.
+The [release runbook](docs/FRONTEND_DELIVERY.md) is the authoritative current
+operating sequence. Existing product and phase priorities are unchanged. S0's
+first stage is installed; implementation, merge and live verification remain distinct.
+
+
 
 ## Current owner delivery order — 2026-12-09
 

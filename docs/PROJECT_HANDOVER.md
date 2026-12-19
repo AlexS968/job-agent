@@ -1,5 +1,29 @@
 # Job Agent — Project Handover Summary
 
+## December 19, 2026 — B1/F1 correction pass
+
+Independent review accepted the architecture and identified three backend
+recovery blockers, one frontend waiting blocker and six related corrections.
+The uncommitted correction adds read-only smoke retry, verified failed-installation
+handoff on explicit owner dispatch, rollback planning before pause, database
+baseline reconciliation after compatible restoration, 30-minute frontend waiting,
+producer-bound attempt artifacts, and the agreed O1–O6 guards. The original source
+and test receipts remain preserved. Targeted review and broad verification are
+pending; no production or S0 setting changed. See [the runbook](FRONTEND_DELIVERY.md).
+
+## December 18, 2026 — independent delivery simplification
+
+S0 first-stage setup completed and read back. Main PR protections, mandatory
+Sonar, scoped frontend deploy role, main-only frontend production environment,
+backend smoke/snapshot permissions and staged bucket restrictions were verified.
+25 IAM Simulator scenarios matched the reviewed expectations. Backend reviewer
+and legacy controls stay through B1. Runtime remains the previously verified
+backend and frontend PR #16. B1 and F1 are uncommitted in their own worktrees;
+review both before B1 publication. See [the runbook](FRONTEND_DELIVERY.md) and
+[ADR 0012](adr/0012-independent-automatic-delivery.md). The original embedded
+retirement worktree is preserved. No new runtime deployment occurred.
+
+
 ## PR125 combined CI/Sonar correction — 2026-12-14
 
 Uncommitted correction on codex/skills-cpp-targeting-fix, published base 29edb61:

@@ -1,5 +1,20 @@
 # Automated production release — implementation and activation handoff
 
+## December 18, 2026 — replacement release controls
+
+D1 makes a green main PR merge the ordinary release authorization. D2 retains
+separate owner approval for authority expansion, new resource types and resource
+deletion. [Current release runbook](FRONTEND_DELIVERY.md) describes the B1/F1/B2
+transition, preserved backend lock, migration and saved-plan recovery, automatic
+Lambda-only rollback and final S0 cleanup. The detailed preceding activation
+instructions below are historical. The current backend environment reviewer is
+retained only through verified B1; no further ordinary release requires one.
+
+## Historical record
+
+The material below is retained as dated evidence of the preceding delivery system.
+Use the current operating contract above and the linked runbook for the replacement.
+
 Status: implemented locally, **not activated or live-validated**. One PR and one
 independent review are intended. This does not reopen Phase 10.1 acceptance.
 

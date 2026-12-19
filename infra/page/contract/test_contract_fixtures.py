@@ -12,7 +12,7 @@ from infra.page import test_skills_handler as skills_fixture
 with patch.object(sys, "path", [str(Path("infra/page/session").resolve()), *sys.path]):
     import session_handler
 
-from ..probe import COOKIE, CSRF, EXPIRED_COOKIE, DataApi, SkillsFixture, check_report, session_service
+from infra.page.contract.probe import COOKIE, CSRF, EXPIRED_COOKIE, DataApi, SkillsFixture, check_report, session_service
 
 
 class ExtendedProbeFixturesTest(unittest.TestCase):

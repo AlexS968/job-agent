@@ -1,7 +1,6 @@
-"""Run an exact frontend ZIP against a Git-object checkout of the page and session handlers."""
+"""Credential-free connected browser check against real page and session handlers."""
 import argparse
 import base64
-from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib import import_module
 import json
@@ -17,9 +16,24 @@ import time
 from urllib.parse import parse_qsl, urlsplit
 from unittest.mock import patch
 
-from .compatibility import (EXTENDED_CHECKS, FIXTURE_PATHS, PRODUCTION, SYNTHETIC, WORKFLOW_REF,
-                            hex_digest, record, settings, subject, verify_frozen_deployment)
-from .core import MAX_ARCHIVE, DeliveryError, digest, encoded, require, served_assets, strict_json, validate_archive
+from infra.release.core import ReleaseError as DeliveryError, digest, encoded, require
+
+CHECKS = ('owner-read-boundary', 'vacancies-normal-excluded', 'skills-inventory',
+          'protected-write-idempotent-retry', 'vacancy-decision-replay', 'skills-override-replay',
+          'source-report', 'market-analysis', 'session-lifecycle')
+ASSET_NAMES = ('index.html', 'app.js', 'style.css')
+MAX_ASSET_BYTES = 2_000_000
+
+
+def strict_json(value):
+    def unique(pairs):
+        result = {}
+        for key, item in pairs:
+            require(key not in result, 'DUPLICATE_JSON_KEY')
+            result[key] = item
+        return result
+    return json.loads(value, object_pairs_hook=unique)
+
 
 ISSUER = 'https://synthetic-issuer.test'
 OWNER = 'synthetic-owner'
@@ -29,13 +43,13 @@ CSRF = 'synthetic-csrf'
 NORMAL = 'Synthetic A9 platform engineer'
 EXCLUDED = 'Synthetic A9 excluded engineer'
 SKILL_NAME = 'Synthetic A9 Java'
-GIT_FILES = ['infra/page/lambda', 'infra/page/session', *FIXTURE_PATHS[:2]]
+GIT_FILES = ('infra/page/lambda', 'infra/page/session', 'infra/page/test_handler.py', 'infra/page/test_skills_handler.py')
 LOCAL_ENV = {'HOME', 'PATH', 'TMPDIR', 'SYSTEMROOT', 'LANG', 'LC_ALL'}
 BROWSER_OUTPUT_LIMIT = 8192
 BROWSER_PROCESS_CODES = {'PROBE_BROWSER_CLOSED', 'PROBE_BROWSER_COMMAND_FAILED', 'PROBE_BROWSER_TIMEOUT'}
 BROWSER_CHECK_CODES = {
     'PROBE_CONTROL_MISSING', 'PROBE_DECISION_CARD', 'PROBE_DECISION_EDITOR_MISSING',
-    'PROBE_DECISION_RECEIPT', 'PROBE_EDIT', 'PROBE_EMBEDDED_OWNER_READ',
+    'PROBE_DECISION_RECEIPT', 'PROBE_EDIT',
     'PROBE_MARKET_ANALYSIS', 'PROBE_MARKET_ANALYSIS_ROWS', 'PROBE_OVERRIDE_NOT_RETAINED',
     'PROBE_OVERRIDE_RECEIPT', 'PROBE_SELECT_MISSING', 'PROBE_SIGNED_OUT', 'PROBE_SKILLS_INVENTORY',
     'PROBE_SOURCE_REPORT', 'PROBE_SOURCE_REPORT_ROWS', 'PROBE_UI_EVALUATION_FAILED',
@@ -49,7 +63,7 @@ class DiagnosedFailure(DeliveryError):
 
 
 def check_outcomes(checks):
-    return {name: checks[name] for name in EXTENDED_CHECKS
+    return {name: checks[name] for name in CHECKS
             if type(checks.get(name)) is str and checks[name] in ('pass', 'fail', 'not_run')}
 
 
@@ -63,7 +77,7 @@ def diagnostic(category, *, phase, checks=None, code=None, replay=None):
         submissions, persisted_writes = replay
         entry['submissions'] = min(submissions, 1000)
         entry['persisted_writes'] = min(persisted_writes, 1000)
-    print('A9_DIAGNOSTIC ' + encoded(entry).decode(), file=sys.stderr)
+    print('COMPATIBILITY_DIAGNOSTIC ' + encoded(entry).decode(), file=sys.stderr)
 
 
 class ProbeServer(HTTPServer):
@@ -83,11 +97,6 @@ def child_environment(home):
             'HOME': str(home), 'XDG_CONFIG_HOME': str(home), 'XDG_CACHE_HOME': str(home),
             'AWS_EC2_METADATA_DISABLED': 'true', 'PYTHONDONTWRITEBYTECODE': '1'}
 
-
-def fixture_hashes(revision):
-    require(hex_digest(revision, 40), 'PROBE_BACKEND_REVISION_INVALID')
-    return {path: digest(subprocess.check_output(['git', 'show', f'{revision}:{path}'], timeout=10))
-            for path in FIXTURE_PATHS}
 
 
 class SkillsFixture:
@@ -168,24 +177,6 @@ def check_report(route, value):
                             and source['vacancies'] == row['total'] for source in row['sources'])
                         for row in months), 'PROBE_MARKET_ANALYSIS_SHAPE')
 
-
-def execution_identity(local, browser_version, environ):
-    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-    if local:
-        workflow_ref = workflow_id = run_id = attempt = None
-    else:
-        expected, workflow_id = settings(environ)
-        workflow_ref = environ.get('GITHUB_WORKFLOW_REF')
-        run_id = int(environ.get('GITHUB_RUN_ID', '0'))
-        attempt = int(environ.get('GITHUB_RUN_ATTEMPT', '0'))
-        require(environ.get('GITHUB_REPOSITORY_ID') == '1414298987' and environ.get('GITHUB_REF') == 'refs/heads/main'
-                and environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch' and workflow_ref == WORKFLOW_REF
-                and revision == expected == environ.get('GITHUB_WORKFLOW_SHA') == environ.get('GITHUB_SHA')
-                and not subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all']),
-                'PROBE_UNTRUSTED_EXECUTION')
-    return {'mode': SYNTHETIC if local else PRODUCTION, 'controller_sha': revision,
-            'workflow_ref': workflow_ref, 'workflow_id': workflow_id, 'run_id': run_id, 'attempt': attempt,
-            'browser_version': browser_version, 'created_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
 
 
 class DataApi:
@@ -407,12 +398,12 @@ def bridge(handler, session, provider):
     return Gateway
 
 
-def run_browser(directory, chrome, node, origin, *, extended=False, embedded=False):
-    command = [node, str(Path(__file__).with_name('probe_browser.cjs')), chrome, str(directory), origin, COOKIE,
+def run_browser(directory, chrome, node, origin, *, extended=False, journey=None):
+    command = [node, str(journey or Path(__file__).with_name('probe_browser.cjs')), chrome, str(directory), origin, COOKIE,
                NORMAL, EXCLUDED, SKILL_NAME]
-    if embedded or extended:
-        command.append('embedded' if embedded else 'extended')
-    phase = 'embedded' if embedded else 'react'
+    if extended:
+        command.append('extended')
+    phase = 'react'
     try:
         run = subprocess.run(command, env=child_environment(directory), capture_output=True, timeout=55)
     except subprocess.TimeoutExpired:
@@ -477,7 +468,7 @@ def react_postconditions(provider, checks, *, extended):
                 failed_postcondition(checks, name, phase='react', replay=replay)
 
 
-def exercise(directory, version, served, chrome, node, *, extended=False):
+def exercise(directory, version, served, chrome, node, *, extended=False, journey=None):
     hashes = {name: digest(raw) for name, raw in served.items()}
     fixture = directory / 'infra/page/test_handler.py'
     sys.path.insert(0, str(fixture.parent / 'lambda'))
@@ -494,7 +485,7 @@ def exercise(directory, version, served, chrome, node, *, extended=False):
     sessions = import_module('session_handler')
     page = fixtures.page
     provider = DataApi(page, fixtures, skills)
-    guard = {'FRONTEND_SERVING_MODE': 'remote', 'FRONTEND_RELEASE_BUCKET': 'synthetic-bucket',
+    guard = {'FRONTEND_RELEASE_BUCKET': 'synthetic-bucket',
              'COGNITO_ISSUER': ISSUER, 'DB_CLUSTER_ARN': 'synthetic-cluster',
              'DB_READER_SECRET_ARN': 'synthetic-reader', 'DB_FEEDBACK_SECRET_ARN': 'synthetic-writer',
              'PAGE_FEEDBACK_ENABLED': 'true', 'ACCOUNT_FOUNDATION_ENABLED': 'false',
@@ -519,96 +510,55 @@ def exercise(directory, version, served, chrome, node, *, extended=False):
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                browser, status = run_browser(directory, chrome, node, origin, extended=extended)
+                browser, status = run_browser(directory, chrome, node, origin, extended=extended, journey=journey)
             finally:
                 server.shutdown()
                 thread.join(timeout=3)
     checks = browser['checks']
     react_postconditions(provider, checks, extended=extended)
-    if extended:
-        package = directory / 'infra/page/lambda'
-        embedded_provider = DataApi(page, fixtures, skills)
-        with patch.dict(os.environ, {**child_environment(directory), **guard, 'FRONTEND_SERVING_MODE': 'embedded'}, clear=True), \
-                patch.object(page.boto3, 'client', return_value=embedded_provider):
-            for route, name in (('/', 'index.html'), ('/app.js', 'app.js'), ('/style.css', 'style.css'),
-                                ('/browser-session.js', 'browser-session.js'), ('/read-recovery.js', 'read-recovery.js')):
-                event = {'rawPath': route, 'requestContext': {'http': {'method': 'GET'}}}
-                result = page.handler(event, None)
-                if result['statusCode'] != 200 or result['body'].encode() != (package / name).read_bytes():
-                    failed_postcondition(checks, 'embedded-assets', phase='embedded')
-                    raise DiagnosedFailure('PROBE_EMBEDDED_ASSET_MISMATCH')
-            with ProbeServer(BaseHTTPRequestHandler, 'embedded') as server:
-                origin = f'http://127.0.0.1:{server.server_port}'
-                server.RequestHandlerClass = bridge(page, session_service(sessions, origin), embedded_provider)
-                thread = Thread(target=server.serve_forever, daemon=True)
-                thread.start()
-                try:
-                    (directory / 'embedded').mkdir()
-                    embedded_report, embedded_status = run_browser(directory / 'embedded', chrome, node, origin,
-                                                                    embedded=True)
-                finally:
-                    server.shutdown()
-                    thread.join(timeout=3)
-        checks['embedded-assets'] = 'pass'
-        embedded_ok = embedded_status == 0 and embedded_report['checks'].get('embedded-authenticated') == 'pass'
-        checks['embedded-authenticated'] = 'pass' if embedded_ok else 'fail'
-        if len(embedded_provider.saved_decisions) != 1:
-            replay = (len(embedded_provider.replays.get('decision', [])), len(embedded_provider.saved_decisions))
-            failed_postcondition(checks, 'embedded-authenticated', phase='embedded', replay=replay)
-        status = status or embedded_status
     return browser, status
 
 
-def build_report(pair, execution, fixtures, browser, status, schema):
+def build_report(revision, version, served, browser, status):
     checks = browser['checks']
-    execution['browser_version'] = browser['version']
-    try:
-        return record(pair, execution, fixtures, checks, runner_completed=status == 0, schema=schema)
-    except DeliveryError:
-        diagnostic('report_validation', phase='report', checks=checks)
-        raise DiagnosedFailure('PROBE_REPORT_INVALID') from None
+    require(set(checks) == set(CHECKS) and checks == check_outcomes(checks),
+            'COMPATIBILITY_REPORT_INVALID')
+    return {'revision': revision, 'version': version,
+            'hashes': {name: digest(raw) for name, raw in served.items()},
+            'checks': checks, 'passed': status == 0 and bool(browser['version']) and
+            all(outcome == 'pass' for outcome in checks.values())}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('archive', 'run', 'deployment', 'deployment-sha256', 'report', 'chrome'):
-        parser.add_argument('--' + name, required=True)
+    parser.add_argument('--assets', type=Path, required=True)
+    parser.add_argument('--version', required=True)
+    parser.add_argument('--chrome', required=True)
     parser.add_argument('--node', default='node')
-    parser.add_argument('--local-synthetic', action='store_true', help='Allow a synthetic local smoke test')
+    parser.add_argument('--journey', type=Path)
+    parser.add_argument('--report', type=Path, required=True)
     options = parser.parse_args()
-    require(options.local_synthetic or (
-        sys.platform == 'linux' and {name for _, name in socket.if_nameindex()} == {'lo'}
-    ), 'PROBE_REQUIRES_LOOPBACK_ONLY_RUNNER')
-    with Path(options.deployment).open('rb') as evidence:
-        raw = evidence.read(8193)
-    require(len(raw) <= 8192, 'PROBE_DEPLOYMENT_EVIDENCE_TOO_LARGE')
-    frozen = strict_json(raw)
-    deployment = verify_frozen_deployment(frozen, options.deployment_sha256)
-    execution = execution_identity(options.local_synthetic, None, os.environ)
-    hashes_from_git = fixture_hashes(deployment['revision'])
-    with Path(options.archive).open('rb') as archive:
-        raw = archive.read(MAX_ARCHIVE + 1)
-    run = strict_json(Path(options.run).read_bytes())
-    candidate, contents, script, css = validate_archive(raw, run)
-    served = served_assets(candidate, contents, script, css)
-    hashes = {name: digest(value) for name, value in served.items()}
-    pair = subject(candidate['id'], digest(raw), frozen['receipt'], frozen['etag'], hashes, frozen['journal_sha256'])
-    with tempfile.TemporaryDirectory(prefix='a9-probe-') as name:
+    require(sys.platform == 'linux' and {name for _, name in socket.if_nameindex()} == {'lo'}
+            and os.geteuid() != 0, 'COMPATIBILITY_REQUIRES_LOOPBACK_ONLY_RUNNER')
+    require(re.fullmatch('[a-f0-9]{64}', options.version), 'COMPATIBILITY_VERSION_INVALID')
+    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    served = {}
+    for name in ASSET_NAMES:
+        with (options.assets / name).open('rb') as asset:
+            raw = asset.read(MAX_ASSET_BYTES + 1)
+        require(0 < len(raw) <= MAX_ASSET_BYTES, 'COMPATIBILITY_ASSET_INVALID')
+        served[name] = raw
+    with tempfile.TemporaryDirectory(prefix='page-compatibility-') as name:
         directory = Path(name)
-        # Read Git objects so working-tree edits cannot change the provider under test.
         with (directory / 'backend.tar').open('wb') as bundle:
-            subprocess.run(['git', 'archive', deployment['revision'], *GIT_FILES], stdout=bundle, check=True, timeout=10)
-        subprocess.run(['tar', '-xf', 'backend.tar'], cwd=directory, check=True, timeout=10)
-        browser, status = exercise(directory, candidate['id'], served, options.chrome, options.node,
-                                   extended=not options.local_synthetic)
-        report = build_report(pair, execution, hashes_from_git, browser, status, 2 if options.local_synthetic else 4)
-    try:
-        with Path(options.report).open('xb') as output:
-            output.write(encoded(report) + b'\n')
-    except OSError:
-        diagnostic('report_write', phase='report')
-        raise DiagnosedFailure('PROBE_REPORT_WRITE_FAILED') from None
-    if status or not report['passed']:
+            subprocess.run(['git', 'archive', revision, *GIT_FILES], stdout=bundle, check=True, timeout=15)
+        subprocess.run(['tar', '-xf', 'backend.tar'], cwd=directory, check=True, timeout=15)
+        browser, status = exercise(directory, options.version, served, options.chrome, options.node,
+                                   extended=True, journey=options.journey.resolve() if options.journey else None)
+        report = build_report(revision, options.version, served, browser, status)
+    with options.report.open('xb') as output:
+        output.write(encoded(report))
+    if not report['passed']:
         diagnostic('unsuccessful_report', phase='report', checks=report['checks'])
         raise SystemExit(1)
 

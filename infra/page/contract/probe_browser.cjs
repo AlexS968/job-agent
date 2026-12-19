@@ -140,20 +140,13 @@ async function browserChecks() {
     })()`, 'PROBE_SELECT_MISSING');
   }
   async function decision() {
-    if (mode !== 'embedded' || !(await evaluate(visible('Save decision')))) await click('Decide');
+    await click('Decide');
     await waitFor(`(${selectInterestedDecision.toString()})(document, Event)`, 'PROBE_DECISION_EDITOR_MISSING');
     await click('Save decision');
     await click('Retry saved request');
     await waitFor(visible('Decision saved.'), 'PROBE_DECISION_RECEIPT');
   }
 
-  if (mode === 'embedded') {
-    begin('embedded-authenticated');
-    await waitFor(visible(normal), 'PROBE_EMBEDDED_OWNER_READ');
-    await decision();
-    pass();
-    return;
-  }
   begin('vacancies-normal-excluded');
   await waitFor(visible(normal), 'PROBE_VACANCIES_NORMAL');
   await waitFor('(() => {const node = ' + selector + '; if (!node) return false; node.value = "EXCLUDED"; node.dispatchEvent(new Event("change", {bubbles:true})); return true;})()', 'PROBE_VACANCIES_SELECTOR');

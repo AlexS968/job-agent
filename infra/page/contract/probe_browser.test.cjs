@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {selectInterestedDecision} = require('../probe_browser.cjs');
+const {selectInterestedDecision} = require('./probe_browser.cjs');
 
 for (const client of ['React', 'embedded']) {
   test(client + ' selects INTERESTED in the editor even when the list filter comes first', () => {

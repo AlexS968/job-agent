@@ -15,10 +15,7 @@ from .core import *
 from .ci import github
 from .store import Store
 from .acl import contracts, query as acl_query
-
-
-# Backend-owned compatibility identifier. Bump when the page API contract changes.
-FRONTEND_BACKEND_API_CONTRACT = 'job-agent-page-api-v1'
+from .migration_policy import declarations
 
 
 def error_category(error):
@@ -119,6 +116,7 @@ class Controller:
         main = github('/repos/'+REPOSITORY+'/branches/main', self.token)['commit']['sha']
         comparison = github('/repos/'+REPOSITORY+f'/compare/{self.revision}...{main}', self.token)
         require(comparison['status'] in ('ahead', 'identical'), 'NOT_MAIN_HISTORY')
+        return main
 
     def published_image(self, image_id):
         require(re.fullmatch(r'sha256:[0-9a-f]{64}', image_id or ''), 'IMAGE_ID_INVALID')
@@ -258,8 +256,17 @@ class Controller:
 
     def verify_environment(self):
         env = github('/repos/'+REPOSITORY+'/environments/production', self.token)
+        require(env.get('can_admins_bypass') is False, 'PRODUCTION_BYPASS_ENABLED')
         reviewers = [r for r in env.get('protection_rules', []) if r['type'] == 'required_reviewers']
-        require(len(reviewers)==1 and any(x['reviewer']['id']==61356947 for x in reviewers[0]['reviewers']), 'PRODUCTION_REVIEWER_MISSING')
+        require(not reviewers or (len(reviewers) == 1 and
+                [x['reviewer']['id'] for x in reviewers[0]['reviewers']] == [61356947]),
+                'PRODUCTION_REVIEWER_UNEXPECTED')
+        main_rules = github('/repos/'+REPOSITORY+'/rules/branches/main', self.token)
+        require(any(rule.get('type') == 'pull_request' for rule in main_rules), 'MAIN_PR_REQUIRED')
+        required_checks = {entry['context'] for rule in main_rules
+                           if rule.get('type') == 'required_status_checks'
+                           for entry in rule['parameters']['required_status_checks']}
+        require(CHECKS <= required_checks, 'MAIN_CHECKS_REQUIRED')
         policy = env.get('deployment_branch_policy') or {}
         require(policy.get('custom_branch_policies') is True, 'PRODUCTION_MAIN_RULE_MISSING')
         rules = github('/repos/'+REPOSITORY+'/environments/production/deployment-branch-policies', self.token)['branch_policies']
@@ -309,6 +316,64 @@ class Controller:
         self.hydrate()
         self.outputs(self.state['approval'] | {'deploy':'true','deploy_action':'restore'})
 
+    def require_failed_installation(self):
+        require(os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch' and
+                os.environ.get('GITHUB_REF') == 'refs/heads/main', 'MANUAL_RECOVERY_REQUIRED')
+        active, _ = self.store.json('active.json')
+        require(active and active['release'] == self.revision and self.state and
+                self.state['phase'] in ('deploying', 'failed_installed') and self.state.get('smoke_failed') is True and
+                'rollback_apply' not in self.state['operations'] and
+                self.state['operations'].get('apply', {}).get('status') == 'done', 'FAILED_INSTALLATION_UNCONFIRMED')
+        self.hydrate()
+        require(bool(self.manifest['pending_migrations']) or not set(self.manifest['components']) <= set(LAMBDAS),
+                'LAMBDA_ROLLBACK_AVAILABLE')
+
+    def accept_failed_request(self):
+        self.verify_github(); self.verify_environment()
+        self.require_failed_installation()
+        self.outputs(self.state['approval'] | {'deploy': 'true', 'deploy_action': 'accept-failed'})
+
+    def accept_failed_installation(self, approval):
+        """Owner-authorized handoff to a forward fix; a failed deployment remains failed."""
+        self.verify_github(); self.verify_environment()
+        self.require_failed_installation()
+        require(self.state['approval'] == approval and self.manifest['configuration_sha256'] == digest(encoded(self.config))
+                and self.manifest['ci_run'] == self.ci_run, 'PREPARED_CONFIGURATION_CHANGED')
+        verify_binding(approval, self.manifest, (self.root/'release.tfplan').read_bytes())
+        for file, field in (('original.json', 'original_sha256'), ('inputs.json', 'inputs_sha256'), ('plan.json', 'plan_json_sha256')):
+            require(digest((self.root/file).read_bytes()) == self.manifest[field], 'APPROVED_PRIVATE_EVIDENCE_CHANGED')
+        for key in LAMBDAS:
+            require(digest((self.root/(key+'.zip')).read_bytes()) == self.manifest['artifacts'][key]['sha256'], 'DEPLOY_ARCHIVE_CHANGED')
+        original = json.loads((self.root/'original.json').read_text())
+        self.stage_archives(); self.initialize_tf()
+        require(self.assess_apply() == 'applied', 'FAILED_INSTALLATION_UNCONFIRMED')
+        state = json.loads((self.root/'state-reconcile.json').read_text())
+        live = self.refreshed_values('failed-installation-refresh')
+        values = {resource['address']: resource['values'] for resource in live['root_module']['resources']
+                  if resource.get('mode') == 'managed'}
+        plan = json.loads((self.root/'plan.json').read_text())
+        for resource in plan['resource_changes']:
+            change = resource['change']
+            if resource['mode'] == 'managed' and change['actions'] != ['no-op']:
+                require(resource['address'] in values and known_equal(change['after'], values[resource['address']],
+                        change.get('after_unknown', {})), 'FAILED_INSTALLATION_LIVE_MISMATCH')
+        self.verify_frontend_fence()
+        self.verify_live(original)
+        self.verify_policies(state)
+        self.verify_flyway(self.manifest['migrations'])
+        self.verified_acl(self.manifest['acl_contract'], self.manifest['acl_contract'])
+        baseline, etag = self.store.json('last.json')
+        installed = {key: self.manifest[key] for key in ('revision','image_digest','image_id','artifacts','migrations','acl_contract')}
+        installed['database_invariants'] = self.manifest['database_after']
+        installed['recovery_required'] = True
+        require(etag and (baseline['revision'] == self.manifest['baseline'] or baseline == installed),
+                'FAILED_INSTALLATION_BASELINE_CHANGED')
+        if baseline != installed:
+            self.store.put('last.json', encoded(installed), etag)
+        self.state['phase'] = 'failed_installed'; self.checkpoint()
+        self.store.finish(self.revision)
+        self.summary({'revision': self.revision, 'status': 'FAILED_INSTALLATION_RECORDED_FORWARD_FIX_REQUIRED'})
+
     def stop_migration_request(self):
         """Request a protected stop without prepare-role mutation authority."""
         self.verify_github(); self.verify_environment()
@@ -317,11 +382,6 @@ class Controller:
         self.hydrate()
         self.outputs(self.state['approval'] | {'deploy':'true','deploy_action':'stop-migration'})
 
-    @staticmethod
-    def restore_compatibility(pending, migrations):
-        path = Path('infra/release/restore-compatibility.json')
-        approved = json.loads(path.read_text()) if path.exists() else {}
-        return {name: migrations[name] for name in pending if approved.get(name) == migrations[name]}
 
     def verify_operational_state(self, original):
         """Only original values and this release's recorded pause are admissible.
@@ -389,7 +449,14 @@ class Controller:
             require(digest((self.root/file).read_bytes())==self.manifest[field], 'APPROVED_PRIVATE_EVIDENCE_CHANGED')
         if self.state['phase'] == 'restored':
             self.tag_completed(self.remote('java-image.tar'), optional=True)
-            self.store.finish(self.revision); return
+            self.store.finish(self.revision)
+            require(not self.state.get('rollback_smoke_failure'), 'ROLLBACK_BASELINE_SMOKE_FAILED')
+            return
+        if self.state.get('smoke_failed'):
+            self.initialize_tf()
+            baseline, _ = self.store.json('last.json')
+            self.rollback_lambda_release(original, baseline)
+            return
         self.verify_operational_state(original)
         if 'apply' in self.state['operations']:
             self.stage_archives(); self.initialize_tf()
@@ -404,44 +471,124 @@ class Controller:
         self.restore(original,{})
         self.wait_restored(original)
         self.verify_operational_state(original)
+        self.record_restored_database()
         self.tag_completed(self.remote('java-image.tar'), optional=True)
         self.state['phase']='restored'; self.checkpoint(); self.store.finish(self.revision)
         self.summary({'revision':self.revision,'status':'RESTORED_WITHOUT_DEPLOYMENT','migration_rollback':False})
 
-    def frontend_fence(self):
-        from .frontend_delivery.mode_control import configuration, config_identity
-        return config_identity(configuration(self.client('lambda')))
+    def verify_flyway(self, expected):
+        rows = self.sql('SELECT version,script,checksum,success FROM public.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank')
+        names = []
+        for row in rows:
+            require(len(row) == 4, 'FLYWAY_OUTCOME_MISMATCH')
+            name = row[1].get('stringValue')
+            require(name in expected and row[3].get('booleanValue') is True and
+                    row[0].get('stringValue') == name.split('__')[0][1:] and
+                    type(row[2].get('longValue')) is int, 'FLYWAY_OUTCOME_MISMATCH')
+            names.append(name)
+        require(len(names) == len(set(names)) and set(names) == set(expected), 'FLYWAY_OUTCOME_MISMATCH')
+
+    def verified_acl(self, entries, required):
+        checks = json.loads(self.sql(acl_query(entries))[0][0]['stringValue'])
+        by_key = {digest(entry['grant'].encode())[:16]: entry for entry in entries}
+        require(set(checks) == set(by_key) | {'skills_execution_boundary'} and
+                all(type(value) is bool for value in checks.values()) and checks['skills_execution_boundary'],
+                'REQUIRED_ACL_MISSING')
+        retained = [entry for key, entry in by_key.items() if checks[key]]
+        require(all(entry in retained for entry in required), 'REQUIRED_ACL_MISSING')
+        return sorted(retained, key=lambda entry: entry['grant'])
+
+    def record_restored_database(self):
+        migration_verified = self.state.get('migration_verified') is True
+        grant_started = self.state.get('acl_verified') is True or any(
+            name.startswith('grant_') for name in self.state['operations'])
+        if not migration_verified and not grant_started:
+            return
+        baseline, etag = self.store.json('last.json')
+        require(baseline['revision'] == self.manifest['baseline'] and etag, 'RESTORE_BASELINE_CHANGED')
+        expected = self.manifest['migrations'] if migration_verified else baseline['migrations']
+        require(all(self.manifest['migrations'].get(name) == value for name, value in baseline['migrations'].items()),
+                'APPLIED_MIGRATION_CHANGED')
+        self.verify_flyway(expected)
+        actual = self.invariants(before=not self.state.get('acl_verified', False))
+        existing = baseline.get('acl_contract', [])
+        entries = existing + [entry for entry in self.manifest['acl_contract'] if entry not in existing]
+        required = entries if self.state.get('acl_verified') else existing
+        retained = self.verified_acl(entries, required)
+        worker_grants = sorted(entry['grant'].split('FUNCTION ', 1)[1].split(' TO ', 1)[0].removeprefix('public.')
+                               for entry in retained if entry['grant'].endswith('TO job_agent_telegram_worker'))
+        require(worker_grants == actual['worker_execute'], 'BOUNDARY_OR_ACL_CHANGED')
+        updated = baseline | {'migrations': expected, 'database_invariants': actual, 'acl_contract': retained}
+        if updated != baseline:
+            self.store.put('last.json', encoded(updated), etag)
+
+    def frontend_context(self):
+        from importlib import import_module
+
+        pointer, etag = self.store.json('frontend/pointer.json')
+        require(pointer is not None and etag, 'FRONTEND_POINTER_UNAVAILABLE')
+        try:
+            import_module('infra.page.lambda.frontend_static').validate_pointer(pointer)
+        except ValueError:
+            raise ReleaseError('FRONTEND_POINTER_INVALID') from None
+        return {'pointer': pointer, 'etag': etag}
 
     def verify_frontend_fence(self):
-        if self.config.get('publish_frontend_backend_receipt') is True:
-            require(self.manifest.get('frontend_fence') == self.frontend_fence(),
-                    'FRONTEND_MODE_CHANGED_REAPPROVAL_REQUIRED')
+        require(self.manifest.get('frontend') == self.frontend_context(), 'FRONTEND_POINTER_CHANGED')
 
-    def frontend_compatibility(self, artifacts, report=None):
-        """Check evidence produced by the isolated job in this release workflow."""
-        from .frontend_delivery.attestation_intake import BackendGitHub
-        from .frontend_delivery.prospective_probe import verify_origin, verify_release_report
+    def frontend_compatibility(self):
+        from infra.page.contract.probe import CHECKS
 
+        self.verify_frontend_fence()
+        report = self.state.get('frontend_compatibility')
         if report is None:
-            path = self.root / 'frontend-prospective.json'
-            raw = path.read_bytes() if path.is_file() else self.store.get(self.remote('frontend-prospective.json'))[0]
-            require(raw and len(raw) <= 8192, 'PROSPECTIVE_EVIDENCE_MISSING')
+            raw = os.environ.get('FRONTEND_COMPATIBILITY_REPORT', '').encode()
+            require(0 < len(raw) <= 8192, 'FRONTEND_COMPATIBILITY_MISSING')
             report = json.loads(raw)
-        pointer, tag = self.store.json('frontend/pointer.json')
-        verify_release_report(report, self.revision, artifacts, pointer, tag)
-        verify_origin(report, BackendGitHub())
-        return report
+        pointer = self.manifest['frontend']['pointer']
+        require(isinstance(report, dict) and report.get('revision') == self.revision and
+                report.get('version') == pointer['version'] and report.get('hashes') == pointer['hashes'] and
+                report.get('passed') is True and report.get('checks') == dict.fromkeys(CHECKS, 'pass'),
+                'FRONTEND_COMPATIBILITY_FAILED')
+        if 'frontend_compatibility' not in self.state:
+            self.state['frontend_compatibility'] = report
+            self.checkpoint()
+
+    def database_smoke(self):
+        result = self.client('lambda').invoke(FunctionName=LAMBDAS['page'][1], InvocationType='RequestResponse',
+                                               Payload=encoded({'releaseProbe': 'database'}))
+        stream = result['Payload']
+        try:
+            raw = stream.read(1025)
+        finally:
+            stream.close()
+        require(result.get('StatusCode') == 200 and not result.get('FunctionError') and
+                len(raw) <= 1024 and json.loads(raw) == {'ok': True}, 'PAGE_DATABASE_SMOKE_FAILED')
+
+    def post_deploy_smoke(self):
+        from infra.page.contract.live import read_site, retry_read
+
+        retry_read(self.database_smoke)
+        self.verify_frontend_fence()
+        read_site(os.environ.get('FRONTEND_SITE_ORIGIN'), self.manifest['frontend']['pointer'], smoke=True)
+        self.verify_frontend_fence()
+
 
     def prepare(self):
-        self.verify_github()
+        main = self.verify_github()
         self.verify_environment()
+        if os.environ.get('GITHUB_EVENT_NAME') == 'workflow_run' and not self.state and main != self.revision:
+            self.outputs({'revision': self.revision, 'deploy': 'false'})
+            self.summary({'revision': self.revision, 'status': 'SUPERSEDED'})
+            return
         if self.state and self.state['phase'] in ('prepared', 'deploying', 'verified'):
             self.store.acquire(self.revision); self.hydrate()
-            self.outputs(json.loads((self.root/'approval.json').read_text()) | {'deploy': 'true','deploy_action':'deploy'})
+            self.outputs(json.loads((self.root/'approval.json').read_text()) | {'deploy': 'true','deploy_action':'deploy', 'frontend_pointer': encoded(self.manifest['frontend']['pointer']).decode()})
             return
-        if self.state and self.state['phase'] in ('complete','restored','abandoned'):
+        if self.state and self.state['phase'] in ('complete','restored','abandoned','failed_installed'):
             active, _ = self.store.json('active.json')
             if active and active['release']==self.revision: self.store.finish(self.revision)
+            require(self.state['phase'] == 'complete', 'RELEASE_TERMINATED_WITHOUT_SUCCESS')
             self.outputs({'revision': self.revision, 'deploy': 'false'}); return
         latest, _ = self.store.json('last.json'); require(latest is not None, 'BASELINE_MISSING')
         selected = changes(latest['revision'], self.revision)
@@ -455,7 +602,7 @@ class Controller:
             self.checkpoint()
         require(self.state['phase'] in ('preparing', 'prepared'), 'RESUME_DEPLOYMENT_REQUIRED')
         if self.state['phase'] == 'prepared':
-            self.hydrate(); self.outputs(json.loads((self.root/'approval.json').read_text()) | {'deploy': 'true','deploy_action':'deploy'})
+            self.hydrate(); self.outputs(json.loads((self.root/'approval.json').read_text()) | {'deploy': 'true','deploy_action':'deploy', 'frontend_pointer': encoded(self.manifest['frontend']['pointer']).decode()})
             return
         if not (self.root/'candidate.json').exists():
             data, _ = self.store.get(self.remote('candidate.json'))
@@ -467,14 +614,6 @@ class Controller:
                 value, _ = self.store.get(self.remote(name)); require(value is not None, 'RECOVERY_ARTIFACT_MISSING')
                 (self.root/name).write_bytes(value)
         candidate = json.loads((self.root/'candidate.json').read_text()); self.verify_candidate(candidate)
-        compatibility = None
-        if self.config.get('require_frontend_compatibility') is True:
-            api_packages = {key: {'sha256': digest((self.root/(key+'.zip')).read_bytes())}
-                            if key in selected else latest['artifacts'][key]
-                            for key in ('page', 'session')}
-            compatibility = self.frontend_compatibility(api_packages)
-            (self.root/'frontend-prospective.json').write_bytes(encoded(compatibility))
-            self.upload('frontend-prospective.json')
         for name in ['candidate.json', *candidate['files'], 'session.zip']:
             if (self.root/name).exists(): self.upload(name)
         require(set(selected)-{'infrastructure', 'session'} <= set(candidate['components']), 'CI_ARTIFACT_SET_INCOMPLETE')
@@ -495,21 +634,24 @@ class Controller:
         for name, value in latest['migrations'].items():
             require(migrations.get(name) == value, 'APPLIED_MIGRATION_CHANGED')
         pending = sorted(set(migrations)-set(latest['migrations']), key=lambda n: int(n.split('__')[0][1:]))
-        frontend_fence = self.frontend_fence() if self.config.get('publish_frontend_backend_receipt') is True else None
+        migration_modes = declarations(pending, migrations)
+        frontend = self.frontend_context()
         original = self.original()
         # Shared-image replacement retains currently recorded flags and private inputs.
         inputs = copy.deepcopy(self.config['inputs']); inputs['image_digest'] = image
         inputs['release_telegram_mapping_enabled'] = original['mapping']['State'] == 'Enabled'
         inputs['release_telegram_ingress_concurrency'] = -1 if original['concurrency'] is None else original['concurrency']
         inputs['release_archive_paths'] = self.stage_archives()
+        inputs['frontend_release_bucket'] = self.store.bucket
         manifest = {'revision': self.revision, 'ci_run': self.ci_run, 'baseline': latest['revision'], 'components': selected,
                     'image_digest': image, 'image_id': self.state['operations'].get('publish',{}).get('result',{}).get('image_id',latest.get('image_id')), 'artifacts': artifacts, 'migrations': migrations, 'pending_migrations': pending,
                     'pause_telegram': bool(pending or set(selected) & {'worker', 'ingress'}),
                     'pause_schedules': list(self.config['schedules']) if pending or 'java' in selected else [],
                     'configuration_sha256': digest(encoded(self.config)), 'original_sha256': digest(encoded(original)),
                     'inputs_sha256': digest(encoded(inputs)), 'acl_contract': contracts(),
-                    'restore_compatible_migrations': self.restore_compatibility(pending, migrations),
-                    'database_before': latest.get('database_invariants',self.config['database_invariants']),
+                    'restore_compatible_migrations': {name: migrations[name] for name, mode in migration_modes.items() if mode == 'compatible'},
+                    'migration_modes': migration_modes,
+                    'frontend': frontend, 'database_before': latest.get('database_invariants',self.config['database_invariants']),
                     'database_after': copy.deepcopy(latest.get('database_invariants',self.config['database_invariants']))}
         manifest['database_after']['worker_execute'] = sorted(e['grant'].split('FUNCTION ',1)[1].split(' TO ',1)[0].removeprefix('public.') for e in manifest['acl_contract'] if e['grant'].endswith('TO job_agent_telegram_worker'))
         (self.root/'inputs.json').write_bytes(encoded(inputs))
@@ -519,10 +661,6 @@ class Controller:
             self.tf(['plan', '-input=false', '-var-file='+str(self.root/'inputs.json'), '-out='+str(self.root/'release.tfplan')], 'plan.log')
             self.tf(['show', '-json', str(self.root/'release.tfplan')], 'plan.json')
             return {'sha256': digest((self.root/'release.tfplan').read_bytes())}
-        if frontend_fence:
-            manifest['frontend_fence'] = frontend_fence
-        if compatibility is not None:
-            manifest['frontend_compatibility'] = self.frontend_compatibility(artifacts, compatibility)
         self.operation('plan', plan, repeatable=True)  # Read-only; a fresh hash always requires approval.
         manifest['plan_json_sha256']=digest((self.root/'plan.json').read_bytes())
         plan_json=json.loads((self.root/'plan.json').read_text())
@@ -537,9 +675,9 @@ class Controller:
         for name in ('manifest.json', 'approval.json', 'release.tfplan', 'plan.json', 'inputs.json', 'backend.json', 'original.json'):
             self.upload(name)
         self.state['phase'] = 'prepared'; self.state['approval'] = approval; self.checkpoint()
-        self.outputs(approval | {'deploy': 'true','deploy_action':'deploy'})
+        self.outputs(approval | {'deploy': 'true','deploy_action':'deploy', 'frontend_pointer': encoded(frontend['pointer']).decode()})
         self.summary({'revision': self.revision, 'artifacts': artifacts, 'image_digest': image, 'approval': approval,
-                      'changes': manifest['changes'], 'additive_sql_grants': [e['grant'] for e in manifest['acl_contract'] if e not in latest.get('acl_contract',[])], 'migration_versions': [n.split('__')[0] for n in pending], 'status': 'AWAITING_PRODUCTION_APPROVAL'})
+                      'changes': manifest['changes'], 'additive_sql_grants': [e['grant'] for e in manifest['acl_contract'] if e not in latest.get('acl_contract',[])], 'migration_versions': [n.split('__')[0] for n in pending], 'status': 'READY_FOR_COMPATIBILITY'})
 
     def outputs(self, values):
         if os.environ.get('GITHUB_OUTPUT'):
@@ -719,6 +857,48 @@ class Controller:
         status = 'MIGRATION_ALREADY_EXITED_NORMAL_VERIFICATION_REQUIRED' if result['stop'] == 'not_attempted' else 'MIGRATION_STOPPED_REVIEW_REQUIRED'
         self.summary({'revision':self.revision,'status':status, **result})
 
+    def irreversible_snapshot(self):
+        if 'irreversible' not in self.manifest.get('migration_modes', {}).values():
+            return
+        cluster = self.config['cluster'].rsplit(':', 1)[-1]
+        name = 'job-agent-release-' + self.revision
+        rds = self.client('rds')
+
+        def observe():
+            try:
+                rows = rds.describe_db_cluster_snapshots(DBClusterSnapshotIdentifier=name)['DBClusterSnapshots']
+            except rds.exceptions.DBClusterSnapshotNotFoundFault:
+                return None
+            require(len(rows) == 1 and rows[0]['DBClusterIdentifier'] == cluster and
+                    rows[0]['DBClusterSnapshotIdentifier'] == name, 'MIGRATION_SNAPSHOT_IDENTITY')
+            return rows[0]
+
+        def ready():
+            deadline = time.monotonic() + 600
+            while time.monotonic() < deadline:
+                snapshot = observe()
+                if snapshot is None:
+                    return None
+                if snapshot['Status'] == 'available':
+                    return {'snapshot': name}
+                require(snapshot['Status'] in ('creating', 'copying'), 'MIGRATION_SNAPSHOT_FAILED')
+                time.sleep(10)
+            return None
+
+        def create():
+            if observe() is None:
+                snapshots = rds.describe_db_cluster_snapshots(DBClusterIdentifier=cluster, SnapshotType='manual',
+                                                               MaxRecords=100)
+                retained = [row for row in snapshots['DBClusterSnapshots']
+                            if row['DBClusterSnapshotIdentifier'].startswith('job-agent-release-')]
+                require(not snapshots.get('Marker') and len(retained) < 2, 'SNAPSHOT_RETENTION_REVIEW_REQUIRED')
+                rds.create_db_cluster_snapshot(DBClusterSnapshotIdentifier=name, DBClusterIdentifier=cluster)
+            result = ready()
+            require(result is not None, 'MIGRATION_SNAPSHOT_UNCONFIRMED')
+            return result
+
+        self.operation('pre_migration_snapshot', create, lambda op: ready())
+
     def migrate(self):
         require('migration_stop' not in self.state['operations'], 'MIGRATION_STOP_REQUIRES_OPERATOR_REVIEW')
         rows = self.sql('SELECT version,script,checksum,success FROM public.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank')
@@ -784,12 +964,13 @@ class Controller:
  'worker_direct',EXISTS(SELECT FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum>0 AND NOT a.attisdropped WHERE n.nspname='public' AND t.relkind IN ('r','p','v','m') AND (has_table_privilege('job_agent_telegram_worker',t.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_column_privilege('job_agent_telegram_worker',t.oid,a.attnum,'SELECT,INSERT,UPDATE,REFERENCES'))))::text""")
         value = json.loads(result[0][0]['stringValue'])
         expected=copy.deepcopy(self.manifest['database_before' if before else 'database_after'])
-        if before and self.state.get('phase')=='deploying':
+        if before and self.state.get('phase') in ('deploying', 'restoring'):
             # A crash may follow a subset of explicitly approved additive grants.
             actual=set(value['worker_execute']);old=set(expected['worker_execute']);new=set(self.manifest['database_after']['worker_execute'])
             require(old <= actual <= new, 'UNEXPECTED_WORKER_EXECUTE')
             expected['worker_execute']=value['worker_execute']
         require(value == expected, 'BOUNDARY_OR_ACL_CHANGED')
+        return value
 
     def restore(self, original, deployed_state):
         l = self.client('lambda')
@@ -852,11 +1033,152 @@ class Controller:
                 else:raise ReleaseError('UNREVIEWED_PERMISSION_RESOURCE')
                 require(canonical(actual)==canonical(json.loads(value['policy'])), 'ACTUAL_POLICY_MISMATCH')
 
+    def rollback_lambda_release(self, original, baseline):
+        # A Lambda-only smoke failure can revert the precise prior packages.
+        # An unknown apply outcome or a migration is always an operator decision.
+        require(self.state.get('smoke_failed') is True and not self.manifest['pending_migrations']
+                and set(self.manifest['components']) <= set(LAMBDAS)
+                and self.state['operations'].get('apply', {}).get('status') == 'done',
+                'AUTOMATIC_ROLLBACK_NOT_SAFE')
+        require(baseline['revision'] == self.manifest['baseline'] and
+                self.store.json('last.json')[0] == baseline, 'ROLLBACK_BASELINE_CHANGED')
+        self.verify_frontend_fence()
+        self.verify_operational_state(original)
+        paths = {'page': './.vacancy-page.zip', 'worker': './.telegram-worker.zip',
+                 'ingress': './.telegram-ingress.zip', 'session': './../page/session/.session.zip'}
+        by_address = {}
+        for key, path in paths.items():
+            previous = baseline['artifacts'][key]
+            raw, _ = self.store.get(previous['key'])
+            require(raw is not None and digest(raw) == previous['sha256'], 'ROLLBACK_ARTIFACT_HASH')
+            destination = Path('infra/terraform') / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(raw)
+            by_address[LAMBDAS[key][0]] = base64.b64encode(bytes.fromhex(previous['sha256'])).decode()
+        by_address['vacancy_feedback'] = by_address['vacancy_page']
+        plan_name = 'rollback.tfplan'
+        if 'rollback_plan_sha256' not in self.state:
+            require(self.original() == original, 'ROLLBACK_PLAN_REQUIRES_RESTORED_PROCESSING')
+            self.tf(['plan', '-input=false', '-var-file='+str(self.root/'inputs.json'),
+                     '-out='+str(self.root/plan_name)], 'rollback-plan.log')
+            self.tf(['show', '-json', str(self.root/plan_name)], 'rollback-plan.json')
+            plan = json.loads((self.root/'rollback-plan.json').read_text())
+            scope = plan_scope(plan, self.manifest)
+            require(scope and all(item['address'].startswith('aws_lambda_function.') and
+                                  item['actions'] == ['update'] for item in scope), 'ROLLBACK_PLAN_SCOPE')
+            for item in plan['resource_changes']:
+                if item['mode'] != 'managed' or item['change']['actions'] == ['no-op']:
+                    continue
+                require(item['name'] in by_address and item['change']['after']['source_code_hash'] == by_address[item['name']],
+                        'ROLLBACK_PLAN_HASH')
+                change = item['change']
+                code_fields = {'source_code_hash', 'source_code_size', 'filename', 'last_modified', 'version',
+                               'qualified_arn', 'qualified_invoke_arn', 'code_sha256'}
+                require(all(field in code_fields or change['before'].get(field) == change['after'].get(field)
+                            for field in set(change['before']) | set(change['after'])), 'ROLLBACK_NON_CODE_CHANGE')
+            self.state['rollback_plan_sha256'] = digest((self.root/plan_name).read_bytes())
+            self.state['rollback_plan_json_sha256'] = digest((self.root/'rollback-plan.json').read_bytes())
+            self.upload(plan_name); self.upload('rollback-plan.json'); self.checkpoint()
+        else:
+            for name in (plan_name, 'rollback-plan.json'):
+                raw, _ = self.store.get(self.remote(name))
+                require(raw is not None, 'ROLLBACK_PLAN_UNAVAILABLE')
+                (self.root/name).write_bytes(raw)
+        require(digest((self.root/plan_name).read_bytes()) == self.state['rollback_plan_sha256']
+                and digest((self.root/'rollback-plan.json').read_bytes()) == self.state['rollback_plan_json_sha256'],
+                'ROLLBACK_PLAN_CHANGED')
+
+        def apply():
+            self.verify_frontend_fence()
+            self.tf(['apply', '-input=false', str(self.root/plan_name)], 'rollback-apply.log')
+            return {'exit_code': 0}
+
+        def reconcile(_):
+            self.tf(['state', 'pull'], 'rollback-state.json')
+            observed = json.loads((self.root/'rollback-state.json').read_text())
+            plan = json.loads((self.root/'rollback-plan.json').read_text())
+            return {'exit_code': 0, 'reconciled_from_state': True} if applied_plan_matches(plan, observed) else None
+
+        if 'rollback_apply' not in self.state['operations']:
+            self.tf(['state', 'pull'], 'rollback-before.json')
+            with zipfile.ZipFile(self.root/plan_name) as archive:
+                saved = json.loads(archive.read('tfstate'))
+            live = json.loads((self.root/'rollback-before.json').read_text())
+            require((saved['serial'], saved['lineage']) == (live['serial'], live['lineage']),
+                    'STALE_ROLLBACK_PLAN')
+            self.pause(original)
+            self.ensure_paused_before_apply(original)
+        self.operation('rollback_apply', apply, reconcile)
+        self.tf(['state', 'pull'], 'rollback-state.json')
+        deployed = json.loads((self.root/'rollback-state.json').read_text())
+        for key, (_, function, _, _) in LAMBDAS.items():
+            names = [function, 'job-agent-p5a-vacancy-feedback'] if key == 'page' else [function]
+            for name in names:
+                actual = self.client('lambda').get_function_configuration(FunctionName=name)
+                expected = base64.b64encode(bytes.fromhex(baseline['artifacts'][key]['sha256'])).decode()
+                require(actual['State'] == 'Active' and actual['LastUpdateStatus'] == 'Successful'
+                        and actual['CodeSha256'] == expected, 'ROLLBACK_PACKAGE_UNVERIFIED')
+        self.restore(original, deployed)
+        self.wait_restored(original)
+        self.verify_operational_state(original)
+        self.invariants()
+        try:
+            self.post_deploy_smoke()
+        except Exception as error:
+            from urllib.error import HTTPError, URLError
+
+            # Only an observed health failure on an already failed baseline can
+            # permit a forward fix. Integrity/authorization errors stay locked.
+            health_failure = (isinstance(error, ReleaseError) and str(error) in (
+                'PAGE_DATABASE_SMOKE_FAILED', 'PAGE_CONFIG_INVALID', 'PUBLIC_API_TEMPORARILY_UNAVAILABLE'))
+            if isinstance(error, HTTPError):
+                health_failure = error.code in (408, 429, 500, 502, 503, 504)
+            elif isinstance(error, (URLError, TimeoutError, json.JSONDecodeError)):
+                health_failure = True
+            if baseline.get('recovery_required') is not True or not health_failure:
+                raise
+            require(self.state['operations']['rollback_apply']['status'] == 'done', 'ROLLBACK_OUTCOME_UNCONFIRMED')
+            require(self.original() == original, 'ROLLBACK_PROCESSING_NOT_RESTORED')
+            self.invariants()
+            self.verify_frontend_fence()
+            require(self.store.json('last.json')[0] == baseline, 'ROLLBACK_BASELINE_CHANGED')
+            active, _ = self.store.json('active.json')
+            require(active and active['release'] == self.revision, 'LOCK_OWNER_MISMATCH')
+            self.state['rollback_smoke_failure'] = error_category(error)
+            self.state['phase'] = 'restored'; self.checkpoint()
+            self.store.finish(self.revision)
+            self.summary({'revision': self.revision, 'status': 'LAMBDA_ROLLBACK_FORWARD_FIX_REQUIRED'})
+            raise
+        self.state['phase'] = 'restored'; self.checkpoint()
+        self.store.finish(self.revision)
+        self.summary({'revision': self.revision, 'status': 'LAMBDA_ROLLBACK_VERIFIED'})
+
+    def automatic_recovery(self):
+        active, _ = self.store.json('active.json')
+        if not active or active.get('release') != self.revision or not self.state:
+            return
+        phase = self.state.get('phase')
+        if phase in ('preparing', 'prepared') and set(self.state['operations']) <= {'publish', 'plan'}:
+            self.abandon()
+        elif phase in ('deploying', 'restoring'):
+            if self.state.get('smoke_failed'):
+                self.hydrate()
+                self.initialize_tf()
+                original = json.loads((self.root/'original.json').read_text())
+                latest, _ = self.store.json('last.json')
+                self.rollback_lambda_release(original, latest)
+            else:
+                self.restore_release(self.state['approval'])
+
     def deploy(self, approval):
         self.verify_github(); self.verify_environment(); self.store.acquire(self.revision)
         require(self.state is not None and self.state['phase'] in ('prepared', 'deploying', 'verified'), 'RELEASE_NOT_PREPARED')
         self.hydrate()
         verify_binding(approval, self.manifest, (self.root/'release.tfplan').read_bytes())
+        require('rollback_apply' not in self.state['operations'], 'ROLLBACK_RECOVERY_REQUIRED')
+        if self.state.get('smoke_failed'):
+            require(self.state['operations'].get('apply', {}).get('status') == 'done',
+                    'SMOKE_RESUME_APPLY_UNCONFIRMED')
         require(self.state['approval'] == approval and self.manifest['ci_run'] == self.ci_run and
                 self.manifest['configuration_sha256'] == digest(encoded(self.config)), 'PREPARED_CONFIGURATION_CHANGED')
         for key in LAMBDAS:
@@ -866,9 +1188,8 @@ class Controller:
         for file,field in (('original.json','original_sha256'),('inputs.json','inputs_sha256'),('plan.json','plan_json_sha256')):
             require(digest((self.root/file).read_bytes())==self.manifest[field], 'APPROVED_PRIVATE_EVIDENCE_CHANGED')
         original = json.loads((self.root/'original.json').read_text())
-        if 'apply' not in self.state['operations'] and self.config.get('require_frontend_compatibility') is True:
-            require(self.manifest.get('frontend_compatibility'), 'PROSPECTIVE_EVIDENCE_MISSING')
-            self.frontend_compatibility(self.manifest['artifacts'], self.manifest['frontend_compatibility'])
+        if 'apply' not in self.state['operations']:
+            self.frontend_compatibility()
         self.stage_archives()
         self.initialize_tf()
         self.tf(['state', 'pull'], 'state-before.json')
@@ -880,8 +1201,8 @@ class Controller:
             self.verify_operational_state(original)
         if self.state['phase'] == 'verified':
             self.verify_live(original)
-            if self.config.get('publish_frontend_backend_receipt') is True:
-                self.verify_policies(json.loads((self.root/'state-before.json').read_text()))
+            self.verify_policies(json.loads((self.root/'state-before.json').read_text()))
+            self.post_deploy_smoke()
             self.finalize(approval,original,latest,latest_etag)
             return
         def reconcile_apply(op):
@@ -895,6 +1216,8 @@ class Controller:
             self.state['phase'] = 'deploying'; self.checkpoint()
             self.pause(original)
             if self.manifest['pending_migrations'] and not self.state.get('migration_verified'):
+                self.verify_frontend_fence()
+                self.irreversible_snapshot()
                 self.migrate(); self.state['migration_verified'] = True; self.checkpoint()
             if not self.state.get('acl_verified'):
                 required = self.manifest['acl_contract']
@@ -919,9 +1242,7 @@ class Controller:
                     if str(error)=='COMMAND_FAILED':
                         self.state['apply_failed_exit']=True; self.checkpoint()
                     raise
-                if self.manifest.get('frontend_fence'):
-                    require(self.frontend_fence()['mode'] == self.manifest['frontend_fence']['mode'],
-                            'FRONTEND_MODE_CHANGED_DURING_APPLY')
+                self.verify_frontend_fence()
                 return {'exit_code': 0}
             (self.root/'apply-before-live.json').write_bytes(encoded(self.refreshed_values('apply-before-refresh'))); self.upload('apply-before-live.json')
             self.operation('apply', apply, reconcile_apply)  # Never reissue an uncertain apply.
@@ -935,6 +1256,12 @@ class Controller:
         self.wait_restored(original)
         self.verify_live(original)
         self.verify_policies(deployed)
+        try:
+            self.post_deploy_smoke()
+        except Exception:
+            self.state['smoke_failed'] = True; self.checkpoint()
+            raise
+        self.state.pop('smoke_failed', None)
         self.state['baseline_before_finalization'] = latest if latest['revision'] != self.revision else self.state['baseline_before_finalization']
         self.state['phase'] = 'verified'; self.checkpoint()
         self.finalize(approval,original,latest,latest_etag)
@@ -1022,70 +1349,11 @@ class Controller:
             print('::warning::GITHUB_DEPLOYMENT_MARKER_UNCONFIRMED — production verified; see journal marker outcome')
         return result
 
-    def publish_frontend_backend_receipt(self, approval):
-        """Publish only the verified backend identity, while the shared lock is held."""
-        operations = self.state['operations']
-        name = 'frontend_backend_receipt'
-        intent = operations.get(name)
-        if self.config.get('publish_frontend_backend_receipt') is not True:
-            require(intent is None, 'FRONTEND_BACKEND_RECEIPT_DISABLED_WITH_INTENT')
-            return
-
-        active, lock_tag = self.store.json('active.json')
-        require(active and active['release'] == self.revision and lock_tag, 'LOCK_OWNER_MISMATCH')
-        require(self.state['phase'] == 'verified' and self.manifest['revision'] == self.revision
-                and self.state['approval'] == approval, 'PRODUCTION_NOT_VERIFIED')
-        verification = {
-            'status': 'verified_and_restored',
-            'revision': self.revision,
-            'ci_run': self.manifest['ci_run'],
-            'manifest_sha256': approval['manifest_sha256'],
-        }
-        receipt = {
-            'revision': self.revision,
-            'apiContract': FRONTEND_BACKEND_API_CONTRACT,
-            'verification': {
-                'key': self.store.prefix + self.remote('journal.json'),
-                'record': '/operations/frontend_backend_receipt/verification',
-                'sha256': digest(encoded(verification)),
-            },
-        }
-        key = 'frontend/backend.json'
-        desired = encoded(receipt)
-        observed, etag = self.store.get(key)
-        require((observed is None) == (etag is None), 'FRONTEND_BACKEND_RECEIPT_READ_UNCONFIRMED')
-        if intent is None:
-            intent = {'status': 'intent', 'prior_etag': etag, 'receipt': receipt, 'verification': verification}
-            operations[name] = intent
-            self.checkpoint()
-        require(intent['receipt'] == receipt and intent['verification'] == verification,
-                'FRONTEND_BACKEND_RECEIPT_INTENT_MISMATCH')
-        if intent['status'] == 'done':
-            require(observed == desired and etag == intent['result']['etag'],
-                    'FRONTEND_BACKEND_RECEIPT_CHANGED')
-            return
-
-        if observed != desired:
-            require(etag == intent['prior_etag'], 'FRONTEND_BACKEND_RECEIPT_CHANGED')
-            require(self.store.json('active.json') == (active, lock_tag), 'LOCK_OWNER_MISMATCH')
-            try:
-                self.store.put(key, desired, etag=etag, create=observed is None)
-            except Exception:
-                # A failed response can follow a committed write. Read before deciding.
-                pass
-            observed, etag = self.store.get(key)
-        require(observed == desired and etag, 'FRONTEND_BACKEND_RECEIPT_UNCONFIRMED')
-        require(self.store.json('active.json') == (active, lock_tag), 'LOCK_OWNER_MISMATCH')
-        intent.update(status='done', result={'etag': etag})
-        self.checkpoint()
-
     def finalize(self, approval, original, latest, latest_etag):
         # Reporting/retention failures resume here, without pausing, migrating or applying.
         prior = self.state['baseline_before_finalization']
         baseline = {k: self.manifest[k] for k in ('revision', 'image_digest', 'image_id', 'artifacts', 'migrations', 'acl_contract')}
         baseline['database_invariants'] = self.manifest['database_after']
-        if self.manifest.get('frontend_compatibility'):
-            baseline['frontend_package_sources'] = self.manifest['frontend_compatibility']['identity']['sources']
         if latest['revision'] != self.revision:
             self.store.put('last.json', encoded(baseline), latest_etag)
         marker=self.deployment_marker(approval)
@@ -1095,7 +1363,6 @@ class Controller:
                 for artifact in previous['artifacts'].values(): self.tag_completed(artifact['key'])
             self.store.put('previous.json', encoded(prior), previous_etag, create=previous is None)
         self.archive_evidence(completed=True)
-        self.publish_frontend_backend_receipt(approval)
         self.state['phase'] = 'complete'; self.checkpoint()
         self.store.finish(self.revision)
         self.summary({'revision': self.revision, 'image_digest': self.manifest['image_digest'], 'components': self.manifest['components'],
@@ -1176,7 +1443,7 @@ class Controller:
 
 
 def main():
-    parser = argparse.ArgumentParser(); parser.add_argument('stage', choices=('prepare', 'deploy', 'renew', 'abandon', 'inspect', 'restore-request', 'restore', 'stop-migration-request', 'stop-migration'))
+    parser = argparse.ArgumentParser(); parser.add_argument('stage', choices=('prepare', 'deploy', 'renew', 'abandon', 'inspect', 'restore-request', 'restore', 'stop-migration-request', 'stop-migration', 'accept-failed-request', 'accept-failed'))
     parser.add_argument('--revision', required=True); parser.add_argument('--ci-run', required=True, type=int)
     parser.add_argument('--manifest-hash'); parser.add_argument('--plan-hash')
     args = parser.parse_args(); controller = None
@@ -1187,13 +1454,22 @@ def main():
         elif args.stage == 'abandon': controller.abandon()
         elif args.stage == 'inspect': controller.inspect()
         elif args.stage == 'restore-request': controller.restore_request()
+        elif args.stage == 'accept-failed-request': controller.accept_failed_request()
+        elif args.stage == 'accept-failed':
+            controller.accept_failed_installation({'revision':args.revision,'manifest_sha256':args.manifest_hash,'plan_sha256':args.plan_hash})
         elif args.stage == 'stop-migration-request': controller.stop_migration_request()
         elif args.stage == 'stop-migration': controller.stop_migration({'revision':args.revision,'manifest_sha256':args.manifest_hash,'plan_sha256':args.plan_hash})
         elif args.stage == 'restore': controller.restore_release({'revision':args.revision,'manifest_sha256':args.manifest_hash,'plan_sha256':args.plan_hash})
         else: controller.deploy({'revision': args.revision, 'manifest_sha256': args.manifest_hash, 'plan_sha256': args.plan_hash})
     except Exception as error:
         reason=error_category(error)
-        if controller and args.stage != 'inspect': controller.preserve_failure(reason)
+        if controller and args.stage != 'inspect':
+            if args.stage in ('prepare', 'deploy'):
+                try:
+                    controller.automatic_recovery()
+                except Exception:
+                    pass  # The original intent/lock remains for emergency reconciliation.
+            controller.preserve_failure(reason)
         print('::error::'+reason+' — inspect the private operation journal; no automatic retry')
         raise SystemExit(1) from None
 
