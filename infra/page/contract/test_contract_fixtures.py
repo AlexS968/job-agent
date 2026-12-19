@@ -1,5 +1,8 @@
 """Verify real provider adapters used by the expanded browser scenario."""
 import json
+import io
+from contextlib import redirect_stderr
+import subprocess
 import os
 from pathlib import Path
 import sys
@@ -12,7 +15,7 @@ from infra.page import test_skills_handler as skills_fixture
 with patch.object(sys, "path", [str(Path("infra/page/session").resolve()), *sys.path]):
     import session_handler
 
-from infra.page.contract.probe import COOKIE, CSRF, EXPIRED_COOKIE, DataApi, SkillsFixture, check_report, session_service
+from infra.page.contract.probe import COOKIE, CSRF, EXPIRED_COOKIE, DataApi, SkillsFixture, check_report, session_service, run_browser, CHECKS
 
 
 class ExtendedProbeFixturesTest(unittest.TestCase):
@@ -123,3 +126,20 @@ class ExtendedProbeFixturesTest(unittest.TestCase):
         self.assertEqual(200, session.handle(req('/logout', 'POST'))['statusCode'])
         self.assertEqual('ENDED', json.loads(session.handle(req('/session'))['body'])['state'])
         self.assertFalse(session.handle(dict(req('/feedback', 'POST'), type='REQUEST'))['isAuthorized'])
+
+    def test_lifecycle_diagnostics_are_individually_allowlisted_without_raw_output(self):
+        codes = ('PROBE_LIFECYCLE_OWNER_ACTIVE', 'PROBE_LIFECYCLE_ACTIVE_CSRF',
+                 'PROBE_LIFECYCLE_EXPIRED_SESSION', 'PROBE_LIFECYCLE_OBSOLETE_CSRF',
+                 'PROBE_LIFECYCLE_LOGOUT_CONTROL', 'PROBE_LIFECYCLE_SIGNED_OUT',
+                 'PROBE_LIFECYCLE_LOGOUT_CONFIRMED', 'PROBE_LIFECYCLE_REVOKED_SESSION',
+                 'PROBE_LIFECYCLE_REVOKED_CSRF')
+        checks = dict.fromkeys(CHECKS, 'pass') | {'session-lifecycle': 'fail'}
+        stdout = json.dumps({'version': '1.2.3.4', 'checks': checks}).encode()
+        for code in codes:
+            with self.subTest(code=code):
+                result = subprocess.CompletedProcess([], 1, stdout, (code+'\nprivate-response-not-for-logs').encode())
+                with patch('infra.page.contract.probe.subprocess.run', return_value=result), redirect_stderr(io.StringIO()) as output:
+                    _, status = run_browser(Path('/tmp'), 'synthetic-chrome', 'node', 'http://127.0.0.1:8000', extended=True)
+                self.assertEqual(1, status)
+                diagnostic = json.loads(output.getvalue().removeprefix('COMPATIBILITY_DIAGNOSTIC '))
+                self.assertEqual({'category':'browser_check', 'phase':'react', 'checks':checks, 'code':code}, diagnostic)

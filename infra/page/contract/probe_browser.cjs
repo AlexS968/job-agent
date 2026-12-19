@@ -20,8 +20,53 @@ function selectInterestedDecision(documentRoot, ChangeEvent) {
   return false;
 }
 
+// A failed lifecycle assertion or transport read emits only its fixed step code.
+async function lifecycleStep(code, check) {
+  try {
+    await check();
+  } catch {
+    throw new Error(code);
+  }
+}
+
+async function checkSessionLifecycle({origin, cookie, click, waitFor, visible, request = fetch}) {
+  const header = {Cookie: '__Host-job-agent-session=' + cookie};
+  const sessionState = async headers => (await request(origin + '/session',
+    {headers, signal: AbortSignal.timeout(3000)})).json();
+  await lifecycleStep('PROBE_LIFECYCLE_OWNER_ACTIVE', async () => {
+    assert.equal((await sessionState(header)).state, 'ACTIVE');
+  });
+  await lifecycleStep('PROBE_LIFECYCLE_ACTIVE_CSRF', async () => {
+    const response = await request(origin + '/feedback', {method:'POST',
+      headers:{...header, Origin:origin}, body:'{}', signal:AbortSignal.timeout(3000)});
+    assert.equal(response.status, 403);
+  });
+  await lifecycleStep('PROBE_LIFECYCLE_EXPIRED_SESSION', async () => {
+    assert.equal((await sessionState({Cookie: '__Host-job-agent-session=' + 'b'.repeat(42) + 'Q'})).state, 'ENDED');
+  });
+  await lifecycleStep('PROBE_LIFECYCLE_OBSOLETE_CSRF', async () => {
+    const response = await request(origin + '/feedback', {method:'POST',
+      headers:{...header, Origin:origin, 'X-CSRF-Token':'obsolete'}, body:'{}', signal:AbortSignal.timeout(3000)});
+    assert.equal(response.status, 403);
+  });
+  await lifecycleStep('PROBE_LIFECYCLE_LOGOUT_CONTROL', () => click('Sign out'));
+  await lifecycleStep('PROBE_LIFECYCLE_SIGNED_OUT', () => waitFor(visible('Sign in'), 'PROBE_LIFECYCLE_SIGNED_OUT'));
+  // The local signed-out view appears before the awaited server logout finishes.
+  await lifecycleStep('PROBE_LIFECYCLE_LOGOUT_CONFIRMED', () => waitFor(
+    `document.querySelector('#auth-state')?.textContent.trim() === 'Signed out. Pending requests are retained.'`,
+    'PROBE_LIFECYCLE_LOGOUT_CONFIRMED'));
+  await lifecycleStep('PROBE_LIFECYCLE_REVOKED_SESSION', async () => {
+    assert.equal((await sessionState(header)).state, 'ENDED');
+  });
+  await lifecycleStep('PROBE_LIFECYCLE_REVOKED_CSRF', async () => {
+    const response = await request(origin + '/feedback', {method:'POST',
+      headers:{...header, Origin:origin, 'X-CSRF-Token':'synthetic-csrf'}, body:'{}', signal:AbortSignal.timeout(3000)});
+    assert.equal(response.status, 403);
+  });
+}
+
 if (require.main !== module) {
-  module.exports = {selectInterestedDecision};
+  module.exports = {selectInterestedDecision, checkSessionLifecycle};
   return;
 }
 
@@ -206,24 +251,7 @@ async function browserChecks() {
     pass();
 
     begin('session-lifecycle');
-    const header = {Cookie: '__Host-job-agent-session=' + cookie};
-    const sessionState = async (headers) => (await fetch(origin + '/session',
-      {headers, signal: AbortSignal.timeout(3000)})).json();
-    assert.equal((await sessionState(header)).state, 'ACTIVE', 'owner session refreshed');
-    const activeWithoutCsrf = await fetch(origin + '/feedback', {method:'POST',
-      headers:{...header, Origin:origin}, body:'{}', signal:AbortSignal.timeout(3000)});
-    assert.equal(activeWithoutCsrf.status, 403, 'missing CSRF on an active session');
-    assert.equal((await sessionState({Cookie: '__Host-job-agent-session=' + 'b'.repeat(42) + 'Q'})).state,
-      'ENDED', 'expired owner session');
-    const wrong = await fetch(origin + '/feedback', {method:'POST',
-      headers:{...header, Origin:origin, 'X-CSRF-Token':'obsolete'}, body:'{}', signal:AbortSignal.timeout(3000)});
-    assert.equal(wrong.status, 403, 'obsolete CSRF rejected');
-    await click('Sign out');
-    await waitFor(visible('Sign in'), 'PROBE_SIGNED_OUT');
-    assert.equal((await sessionState(header)).state, 'ENDED', 'previous session revoked by logout');
-    const after = await fetch(origin + '/feedback', {method:'POST',
-      headers:{...header, Origin:origin, 'X-CSRF-Token':'synthetic-csrf'}, body:'{}', signal:AbortSignal.timeout(3000)});
-    assert.equal(after.status, 403, 'logged-out CSRF rejected');
+    await checkSessionLifecycle({origin, cookie, click, waitFor, visible});
     pass();
   }
 
