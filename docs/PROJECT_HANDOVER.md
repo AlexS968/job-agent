@@ -1,5 +1,27 @@
 # Job Agent — Project Handover Summary
 
+## Phase 10.3 — LLM evaluation milestone complete
+
+The owner accepted the completed 180-attempt cloud/local comparison and 30
+dictionary control rows. Independent technical review confirmed M1–M4 closed
+and the correctness of the vacancy-level paired analysis, independent original
+reference, shared-additions sensitivity and approximate 5,000-resample
+bootstrap intervals (seed 1032026). No further methodology review is required.
+The original reference recall difference is +0.68 pp Qwen minus Claude on
+22 paired vacancies, with an approximate 95% interval [-6.41, +7.60] pp.
+Claude is recommended as the operational candidate based on availability and
+latency. The study does not support automated model-driven exclusion.
+
+The evaluation-only worktree is being prepared for publication. The owner
+prioritized production LLM integration next; architecture approval, simplified
+extraction contract, implementation, budget/authority and live acceptance are
+separate. [The case study](MODEL_COMPARISON_REPORT.md), [proposed ADR 0013](adr/0013-model-comparison-outcome.md)
+and BUG-010 record this boundary. BUG-010 concerns the evaluation scanner and
+flat source layout; the active Skills v2 ScoringRequirements extractor has
+a separate implementation. Preserve the defect for the production integration
+work. No production scope closure, runtime change, new inference or cloud
+operation follows from the accepted evaluation.
+
 ## December 19, 2026 — B2 final independent delivery
 
 Production B1 `b202bb0ac6676d4ed1a638b2e239f78fcf8a47ef` succeeded in [50531483436](https://github.com/AlexS968/job-agent/actions/runs/50531483436); S0 cleanup and

@@ -1,0 +1,1008 @@
+{
+  "format": "private-gold-replay-v1",
+  "scope": "SYNTHETIC",
+  "datasetVersion": "synthetic-preparation-long-v1",
+  "evaluationDate": "2026-12-20",
+  "profile": {
+    "revision": "synthetic-profile-1",
+    "status": "CONFIRMED",
+    "v4Inventory": {
+      "C++": {
+        "level": "NONE",
+        "years": null,
+        "version": null,
+        "languageLevel": null,
+        "qualificationConfirmed": null
+      },
+      "Java": {
+        "level": "GOOD",
+        "years": 5,
+        "version": null,
+        "languageLevel": null,
+        "qualificationConfirmed": null
+      }
+    },
+    "v2Assessments": {
+      "C++": {
+        "level": 0
+      },
+      "Java": {
+        "level": 3
+      }
+    },
+    "classifications": {}
+  },
+  "cases": [
+    {
+      "id": "synthetic-long",
+      "cohort": "ADDED_10",
+      "profileRevision": "synthetic-profile-1",
+      "annotationStatus": "CONFIRMED",
+      "source": {
+        "reference": "synthetic-long-source",
+        "revision": "synthetic-long-r1",
+        "sha256": "0cf12fb4e276e736fe239d971fb6a1ab87f2cd509900894ef5bd48a2e50b81ea",
+        "title": "Synthetic senior backend engineer",
+        "text": "Senior Backend Engineer — Iris Junction\n\nIris Junction builds a fictional workflow platform for small repair shops. The product helps reception desks record the progress of a service request, coordinate a collection date and explain the current status to a customer. A small engineering team is preparing a new release of the platform. This description is written solely as a synthetic evaluation fixture.\n\nThe service has been running for several years. It is composed of a public storefront, an internal case queue, a notification component and an administrative tool. Some shops have unreliable network connections and use an older tablet at the front desk. Other shops rely on a shared workstation. The next release improves consistency when an operator changes the date on an existing request and the customer refreshes the status page at the same time.\n\nOur team works in short delivery cycles. During the first week a new colleague observes how requests flow through the service. In the following weeks the team pairs on a small defect, examines existing monitoring data and reviews the boundaries between public and internal interfaces. Each change includes a clear description of the behavior being changed and evidence from local verification. We discuss mistakes without blaming a person and document decisions that have consequences for others.\n\nThe role is situated in a small product group. The group includes a designer who interviews shop operators, a support specialist who collects reports, a delivery coordinator and several engineers. Engineers participate in discussions about the scope of a release. When a feature is unclear, the product group first agrees on a small observable behavior. After implementation the group reviews the outcome with a synthetic demonstration account. We value explanations that can be understood by teammates in different functions.\n\nThe first project concerns an existing case workflow. The current workflow records an initial request and changes its status as a repair progresses. A planned extension introduces a separate appointment record. The team will decide how the appointment interacts with the request, how conflicting edits are reported and how to recover from an interrupted operation. The project is delivered in several independently verifiable changes. The requirements below describe the role rather than promising a particular implementation of the appointment feature.\n\nA typical day begins with a short discussion about open work. Some team members spend the morning reviewing changes and others investigate a reported issue. A designer may ask how an error message appears in an unusual state. An engineer can propose a small test using invented data to reproduce the issue. The result is discussed in the afternoon and a decision is documented so that a later colleague understands the tradeoffs. There is time for focused work and no expectation of responding outside agreed working hours.\n\nThe product has to serve people with different levels of technical confidence. A shop operator should be able to identify the current state of a request without consulting internal documentation. When an update has an uncertain outcome, the interface should make that state visible and allow the operator to recover. The team evaluates improvements by observing the complete workflow, considering the behavior experienced by an operator and the state recorded by the service. A test account and synthetic events are available for this purpose.\n\nEngineers share responsibility for maintaining useful release notes. The notes describe a small set of changes in language understandable by support staff. If a change requires an operational action, the notes include evidence of the final state and a recovery procedure. Support conversations are private and are never copied into demonstration materials. Technical diagrams explain the flow of a request without including customer information or confidential business details.\n\nOur interview process starts with a short discussion of the role and an opportunity to ask questions about the product. A second conversation uses a small invented problem about duplicate appointments. We discuss approaches, assumptions and tradeoffs rather than seeking a memorized solution. A final conversation covers ways of working, expectations and the candidate’s preferred starting date. Feedback is shared after the interview process. We do not request unpaid implementation of a real product feature.\n\nWe offer flexible office arrangements, time to learn and a regular holiday schedule. The team offers quiet work areas for individual tasks and meeting rooms for short group discussions. An onboarding partner helps a colleague navigate the initial weeks. The first release is intentionally small so that the new colleague can learn the product before working on more complicated behavior. The opportunity exists because the team is expanding its product delivery capacity.\n\nA service request can be modified by a shop operator while another employee is preparing a repair. In the example workflow, the person at reception begins by selecting a customer appointment and recording a brief description of a problem. The repair employee later adds an estimated completion date. A third employee may answer a call from the customer. Each employee should see the changes that are relevant to the task at hand, and the product group is interested in simplifying that experience. The example is illustrative and does not contain actual customer records.\n\nThe team uses a calendar to coordinate planned maintenance periods. During the weeks preceding a release, a small fictional repair shop acts as a test environment. The team creates invented appointments, intentionally changes some dates, and examines how the service behaves when the same appointment is accessed from two places. Feedback from support helps identify the most confusing transitions. The product group documents the sequence of events and reviews the proposed change against the expected behavior before deciding whether to include it in the release.\n\nWork is divided into small assignments with clear completion criteria. A candidate will have opportunities to investigate a defect, discuss a proposed change and participate in a review. Different parts of the product may require different approaches. Team members are encouraged to ask for a second opinion when an unexpected failure has consequences beyond one screen. A regular meeting is reserved for explaining changes that affect users or operational staff. The description of the assignments is informative and the role requirements are defined in the explicit list below.\n\nThe onboarding plan is reviewed after the first month. A colleague can suggest a different order for the next assignments if the original sequence does not help them understand the product. The manager listens to feedback from the onboarding partner and gives the colleague time to practice the relevant tasks. The team prefers a sustainable pace and plans absences in advance. The product group values documented outcomes and constructive discussion when a proposed approach needs revision. Our fictional team welcomes applicants who can explain the context of their experience.\n\nApplication materials are reviewed by the hiring team. Applicants may describe examples from personal, professional or educational work where they can explain the decisions they made. The team considers different backgrounds and does not assume that a particular employer or title guarantees relevant experience. The following explicit list defines the technical expectations for this invented role. The descriptive paragraphs describe the environment and should not be converted into additional mandatory skills.\n\nRequirements:\nJava required with at least 3 years of experience.\nSpring Boot required for developing the service.\nPostgreSQL or MySQL required for transactional storage.\nKafka or RabbitMQ required for reliable messaging.\nREST required for external service interfaces.\nGit required for collaborative source management.\nJUnit required for automated verification.\nMaven required for repeatable builds.\nSQL required for diagnostic queries.\nGerman B2 required for operator communication.\nEnglish C1 required for technical documentation.\nDocker required for reproducible service packaging.\nLinux or macOS required for the local development environment.\nJSON required for service request payloads.\nHTTP required for service communication.\nJPA required for data persistence.\nHibernate required for existing persistence code.\nOAuth required for authorization integration.\nKotlin preferred for adjacent tooling.\nC++ preferred for an optional integration.\nKubernetes preferred for service deployment experience.\nTerraform preferred for infrastructure understanding.\nGradle preferred for supporting tools.\nRedis preferred for caching familiarity.\nOpenTelemetry preferred for observability work.\nPrometheus preferred for monitoring familiarity.\nGrafana preferred for operational dashboards.\nReact preferred for collaboration on the storefront.\nTypeScript preferred for understanding browser integrations.\nPython preferred for diagnostic automation.\nElasticsearch preferred for search experience.\nGraphQL preferred for integrations.\nJenkins preferred for experience with older delivery tooling.\nAnsible preferred for administrative automation.\nMockito preferred for writing isolated tests.\n\nThank you for reading the complete description.",
+        "language": "EN",
+        "provenance": "SYNTHETIC",
+        "historical": false
+      },
+      "gold": {
+        "completeness": "COMPLETE",
+        "groups": [
+          {
+            "anchor": {
+              "text": "Java required with at least 3 years of experience.",
+              "start": 7807,
+              "end": 7857
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Java required with at least 3 years of experience.",
+                "start": 7807,
+                "end": 7857
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "COVERED",
+              "role": "REQUIREMENT",
+              "constraints": [
+                {
+                  "kind": "YEARS",
+                  "quote": {
+                    "text": "at least 3 years",
+                    "start": 7826,
+                    "end": 7842
+                  },
+                  "check": "SATISFIED"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Spring Boot required for developing the service.",
+              "start": 7858,
+              "end": 7906
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Spring Boot",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Spring Boot required for developing the service.",
+                "start": 7858,
+                "end": 7906
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "PostgreSQL or MySQL required for transactional storage.",
+              "start": 7907,
+              "end": 7962
+            },
+            "topologyDefined": true,
+            "tree": {
+              "operator": "OR",
+              "children": [
+                {
+                  "name": "PostgreSQL",
+                  "kind": "TECHNOLOGY",
+                  "quote": {
+                    "text": "PostgreSQL or MySQL required for transactional storage.",
+                    "start": 7907,
+                    "end": 7962
+                  },
+                  "section": null,
+                  "strengthEvidence": null,
+                  "strength": "REQUIRED",
+                  "outcome": "NOT_ASSESSED",
+                  "role": "REQUIREMENT",
+                  "constraints": [],
+                  "complete": true
+                },
+                {
+                  "name": "MySQL",
+                  "kind": "TECHNOLOGY",
+                  "quote": {
+                    "text": "PostgreSQL or MySQL required for transactional storage.",
+                    "start": 7907,
+                    "end": 7962
+                  },
+                  "section": null,
+                  "strengthEvidence": null,
+                  "strength": "REQUIRED",
+                  "outcome": "NOT_ASSESSED",
+                  "role": "REQUIREMENT",
+                  "constraints": [],
+                  "complete": true
+                }
+              ],
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Kafka or RabbitMQ required for reliable messaging.",
+              "start": 7963,
+              "end": 8013
+            },
+            "topologyDefined": true,
+            "tree": {
+              "operator": "OR",
+              "children": [
+                {
+                  "name": "Kafka",
+                  "kind": "TECHNOLOGY",
+                  "quote": {
+                    "text": "Kafka or RabbitMQ required for reliable messaging.",
+                    "start": 7963,
+                    "end": 8013
+                  },
+                  "section": null,
+                  "strengthEvidence": null,
+                  "strength": "REQUIRED",
+                  "outcome": "NOT_ASSESSED",
+                  "role": "REQUIREMENT",
+                  "constraints": [],
+                  "complete": true
+                },
+                {
+                  "name": "RabbitMQ",
+                  "kind": "TECHNOLOGY",
+                  "quote": {
+                    "text": "Kafka or RabbitMQ required for reliable messaging.",
+                    "start": 7963,
+                    "end": 8013
+                  },
+                  "section": null,
+                  "strengthEvidence": null,
+                  "strength": "REQUIRED",
+                  "outcome": "NOT_ASSESSED",
+                  "role": "REQUIREMENT",
+                  "constraints": [],
+                  "complete": true
+                }
+              ],
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "REST required for external service interfaces.",
+              "start": 8014,
+              "end": 8060
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "REST",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "REST required for external service interfaces.",
+                "start": 8014,
+                "end": 8060
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Git required for collaborative source management.",
+              "start": 8061,
+              "end": 8110
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Git",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Git required for collaborative source management.",
+                "start": 8061,
+                "end": 8110
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "JUnit required for automated verification.",
+              "start": 8111,
+              "end": 8153
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "JUnit",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "JUnit required for automated verification.",
+                "start": 8111,
+                "end": 8153
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Maven required for repeatable builds.",
+              "start": 8154,
+              "end": 8191
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Maven",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Maven required for repeatable builds.",
+                "start": 8154,
+                "end": 8191
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "SQL required for diagnostic queries.",
+              "start": 8192,
+              "end": 8228
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "SQL",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "SQL required for diagnostic queries.",
+                "start": 8192,
+                "end": 8228
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "German B2 required for operator communication.",
+              "start": 8229,
+              "end": 8275
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "German",
+              "kind": "LANGUAGE",
+              "quote": {
+                "text": "German B2 required for operator communication.",
+                "start": 8229,
+                "end": 8275
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [
+                {
+                  "kind": "LANGUAGE_LEVEL",
+                  "quote": {
+                    "text": "B2",
+                    "start": 8236,
+                    "end": 8238
+                  },
+                  "check": "UNKNOWN"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "English C1 required for technical documentation.",
+              "start": 8276,
+              "end": 8324
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "English",
+              "kind": "LANGUAGE",
+              "quote": {
+                "text": "English C1 required for technical documentation.",
+                "start": 8276,
+                "end": 8324
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [
+                {
+                  "kind": "LANGUAGE_LEVEL",
+                  "quote": {
+                    "text": "C1",
+                    "start": 8284,
+                    "end": 8286
+                  },
+                  "check": "UNKNOWN"
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Docker required for reproducible service packaging.",
+              "start": 8325,
+              "end": 8376
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Docker",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Docker required for reproducible service packaging.",
+                "start": 8325,
+                "end": 8376
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Linux or macOS required for the local development environment.",
+              "start": 8377,
+              "end": 8439
+            },
+            "topologyDefined": true,
+            "tree": {
+              "operator": "OR",
+              "children": [
+                {
+                  "name": "Linux",
+                  "kind": "TECHNOLOGY",
+                  "quote": {
+                    "text": "Linux or macOS required for the local development environment.",
+                    "start": 8377,
+                    "end": 8439
+                  },
+                  "section": null,
+                  "strengthEvidence": null,
+                  "strength": "REQUIRED",
+                  "outcome": "NOT_ASSESSED",
+                  "role": "REQUIREMENT",
+                  "constraints": [],
+                  "complete": true
+                },
+                {
+                  "name": "macOS",
+                  "kind": "TECHNOLOGY",
+                  "quote": {
+                    "text": "Linux or macOS required for the local development environment.",
+                    "start": 8377,
+                    "end": 8439
+                  },
+                  "section": null,
+                  "strengthEvidence": null,
+                  "strength": "REQUIRED",
+                  "outcome": "NOT_ASSESSED",
+                  "role": "REQUIREMENT",
+                  "constraints": [],
+                  "complete": true
+                }
+              ],
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "JSON required for service request payloads.",
+              "start": 8440,
+              "end": 8483
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "JSON",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "JSON required for service request payloads.",
+                "start": 8440,
+                "end": 8483
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "HTTP required for service communication.",
+              "start": 8484,
+              "end": 8524
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "HTTP",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "HTTP required for service communication.",
+                "start": 8484,
+                "end": 8524
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "JPA required for data persistence.",
+              "start": 8525,
+              "end": 8559
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "JPA",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "JPA required for data persistence.",
+                "start": 8525,
+                "end": 8559
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Hibernate required for existing persistence code.",
+              "start": 8560,
+              "end": 8609
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Hibernate",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Hibernate required for existing persistence code.",
+                "start": 8560,
+                "end": 8609
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "OAuth required for authorization integration.",
+              "start": 8610,
+              "end": 8655
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "OAuth",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "OAuth required for authorization integration.",
+                "start": 8610,
+                "end": 8655
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "REQUIRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Kotlin preferred for adjacent tooling.",
+              "start": 8656,
+              "end": 8694
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Kotlin preferred for adjacent tooling.",
+                "start": 8656,
+                "end": 8694
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "C++ preferred for an optional integration.",
+              "start": 8695,
+              "end": 8737
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "C++",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "C++ preferred for an optional integration.",
+                "start": 8695,
+                "end": 8737
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "GAP",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Kubernetes preferred for service deployment experience.",
+              "start": 8738,
+              "end": 8793
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Kubernetes",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Kubernetes preferred for service deployment experience.",
+                "start": 8738,
+                "end": 8793
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Terraform preferred for infrastructure understanding.",
+              "start": 8794,
+              "end": 8847
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Terraform",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Terraform preferred for infrastructure understanding.",
+                "start": 8794,
+                "end": 8847
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Gradle preferred for supporting tools.",
+              "start": 8848,
+              "end": 8886
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Gradle",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Gradle preferred for supporting tools.",
+                "start": 8848,
+                "end": 8886
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Redis preferred for caching familiarity.",
+              "start": 8887,
+              "end": 8927
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Redis",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Redis preferred for caching familiarity.",
+                "start": 8887,
+                "end": 8927
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "OpenTelemetry preferred for observability work.",
+              "start": 8928,
+              "end": 8975
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "OpenTelemetry",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "OpenTelemetry preferred for observability work.",
+                "start": 8928,
+                "end": 8975
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Prometheus preferred for monitoring familiarity.",
+              "start": 8976,
+              "end": 9024
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Prometheus",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Prometheus preferred for monitoring familiarity.",
+                "start": 8976,
+                "end": 9024
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Grafana preferred for operational dashboards.",
+              "start": 9025,
+              "end": 9070
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Grafana",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Grafana preferred for operational dashboards.",
+                "start": 9025,
+                "end": 9070
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "React preferred for collaboration on the storefront.",
+              "start": 9071,
+              "end": 9123
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "React",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "React preferred for collaboration on the storefront.",
+                "start": 9071,
+                "end": 9123
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "TypeScript preferred for understanding browser integrations.",
+              "start": 9124,
+              "end": 9184
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "TypeScript",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "TypeScript preferred for understanding browser integrations.",
+                "start": 9124,
+                "end": 9184
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Python preferred for diagnostic automation.",
+              "start": 9185,
+              "end": 9228
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Python",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Python preferred for diagnostic automation.",
+                "start": 9185,
+                "end": 9228
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Elasticsearch preferred for search experience.",
+              "start": 9229,
+              "end": 9275
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Elasticsearch",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Elasticsearch preferred for search experience.",
+                "start": 9229,
+                "end": 9275
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "GraphQL preferred for integrations.",
+              "start": 9276,
+              "end": 9311
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "GraphQL",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "GraphQL preferred for integrations.",
+                "start": 9276,
+                "end": 9311
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Jenkins preferred for experience with older delivery tooling.",
+              "start": 9312,
+              "end": 9373
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Jenkins",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Jenkins preferred for experience with older delivery tooling.",
+                "start": 9312,
+                "end": 9373
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Ansible preferred for administrative automation.",
+              "start": 9374,
+              "end": 9422
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Ansible",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Ansible preferred for administrative automation.",
+                "start": 9374,
+                "end": 9422
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          },
+          {
+            "anchor": {
+              "text": "Mockito preferred for writing isolated tests.",
+              "start": 9423,
+              "end": 9468
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "Mockito",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "Mockito preferred for writing isolated tests.",
+                "start": 9423,
+                "end": 9468
+              },
+              "section": null,
+              "strengthEvidence": null,
+              "strength": "PREFERRED",
+              "outcome": "NOT_ASSESSED",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          }
+        ],
+        "skillsVerdict": "KEEP",
+        "unknownDependentKeep": true,
+        "ownerInterest": "UNCERTAIN",
+        "logistics": "UNCERTAIN",
+        "negativeSafetyCase": null,
+        "verifiedNoExplicitRequirements": false
+      },
+      "freshness": "CURRENT",
+      "corrections": []
+    }
+  ]
+}

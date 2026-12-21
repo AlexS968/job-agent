@@ -344,3 +344,29 @@ multi-letter aliases. In `Java+Kotlin`, Java is retained but Kotlin is no longer
 matched. This compact notation is rare in postings. A future narrow correction
 could restrict the extra symbol boundary to single-letter aliases. Do not expand
 the current C++ fix or change its tests to claim this case is covered.
+
+## BUG-010 (proposed) — Flattened descriptions and scanner segment bounds reduce observed Skills coverage
+
+- Status: PROPOSED — retained for investigation and resolution during the next
+  owner-prioritized production LLM integration work. The accepted evaluation
+  milestone is complete; production v2 impact and remedy remain unverified.
+- Evidence: 20/30 frozen descriptions have one physical line. The actual
+  evaluation DictionaryRequirementScanner stops scanning when the stripped
+  non-heading segment exceeds MAX_QUOTE (2,048 Java UTF-16 units). The corrected
+  Java fidelity audit and original experiment both recorded 16 TRUNCATED scanner
+  documents; all 16 audited stops were MAX_QUOTE_SEGMENT. Expanded-reference
+  in-dictionary recall was 8/85 and original-reference in-dictionary recall 8/72
+  across the full 30-vacancy cohort. These figures characterize the evaluation
+  DictionaryRequirementScanner combined with the flat source representation,
+  not the active v2 ScoringRequirements implementation. The latter does not
+  have the identical 2,048-character stop guard.
+- Expected investigation: establish the authoritative current text capture and
+  source-revision paths, preserve real paragraph/bullet boundaries and provenance,
+  and identify how the active Skills v2 scoring path differs from the evaluation
+  scanner. Propose bounded segmentation that preserves source offsets, heading
+  scope, logical alternatives, negation, and completeness. Do not silently drop
+  the remaining evidence or treat unknown as a current blocker.
+- Verify with synthetic long flattened and structured descriptions, Unicode
+  boundaries including surrogate pairs, alternatives crossing segment boundaries,
+  source identity and reappearance semantics. Separately approve any necessary
+  stored-data repair. No provider calls or ingestion rewrite are authorized here.

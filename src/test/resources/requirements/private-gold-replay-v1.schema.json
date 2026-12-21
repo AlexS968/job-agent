@@ -1,0 +1,779 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private gold replay v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "scope",
+    "datasetVersion",
+    "evaluationDate",
+    "profile",
+    "cases"
+  ],
+  "properties": {
+    "format": {
+      "enum": [
+        "private-gold-replay-v1"
+      ]
+    },
+    "scope": {
+      "enum": [
+        "PRIVATE",
+        "SYNTHETIC"
+      ]
+    },
+    "datasetVersion": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "maxLength": 96
+    },
+    "evaluationDate": {
+      "type": "string",
+      "format": "date"
+    },
+    "profile": {
+      "$ref": "#/$defs/profile"
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/case"
+      },
+      "maxItems": 30,
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "quote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "start",
+        "end"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      }
+    },
+    "tree": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "kind",
+            "quote",
+            "section",
+            "strengthEvidence",
+            "strength",
+            "outcome",
+            "role",
+            "constraints",
+            "complete"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "kind": {
+              "enum": [
+                "TECHNOLOGY",
+                "COMPETENCY",
+                "LANGUAGE",
+                "EDUCATION",
+                "CERTIFICATION",
+                "EXPERIENCE",
+                "UNKNOWN"
+              ]
+            },
+            "quote": {
+              "$ref": "#/$defs/quote"
+            },
+            "section": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/quote"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "strengthEvidence": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/quote"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "strength": {
+              "enum": [
+                "REQUIRED",
+                "PREFERRED",
+                "UNKNOWN"
+              ]
+            },
+            "outcome": {
+              "enum": [
+                "COVERED",
+                "GAP",
+                "NOT_ASSESSED",
+                "RELATED_ONLY"
+              ]
+            },
+            "role": {
+              "enum": [
+                "REQUIREMENT",
+                "NEGATED",
+                "MENTION",
+                "DISPLAY_ONLY"
+              ]
+            },
+            "constraints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "quote",
+                  "check"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "LEVEL",
+                      "YEARS",
+                      "VERSION",
+                      "LANGUAGE_LEVEL",
+                      "QUALIFICATION"
+                    ]
+                  },
+                  "quote": {
+                    "$ref": "#/$defs/quote"
+                  },
+                  "check": {
+                    "enum": [
+                      "SATISFIED",
+                      "FAILED",
+                      "UNKNOWN"
+                    ]
+                  }
+                }
+              },
+              "maxItems": 8
+            },
+            "complete": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operator",
+            "children",
+            "strength",
+            "outcome",
+            "complete"
+          ],
+          "properties": {
+            "operator": {
+              "enum": [
+                "AND",
+                "OR"
+              ]
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/tree"
+              },
+              "maxItems": 16,
+              "minItems": 1
+            },
+            "strength": {
+              "enum": [
+                "REQUIRED",
+                "PREFERRED",
+                "UNKNOWN"
+              ]
+            },
+            "outcome": {
+              "enum": [
+                "COVERED",
+                "GAP",
+                "NOT_ASSESSED",
+                "RELATED_ONLY"
+              ]
+            },
+            "complete": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "status",
+        "v4Inventory",
+        "v2Assessments",
+        "classifications"
+      ],
+      "properties": {
+        "revision": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "maxLength": 96
+        },
+        "status": {
+          "enum": [
+            "CONFIRMED"
+          ]
+        },
+        "v4Inventory": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "level",
+              "years",
+              "version",
+              "languageLevel",
+              "qualificationConfirmed"
+            ],
+            "properties": {
+              "level": {
+                "enum": [
+                  "NOT_ASSESSED",
+                  "NONE",
+                  "BASIC",
+                  "GOOD",
+                  "EXCELLENT"
+                ]
+              },
+              "years": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "languageLevel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "qualificationConfirmed": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "v2Assessments": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "level"
+                ],
+                "properties": {
+                  "level": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "fact"
+                ],
+                "properties": {
+                  "fact": {
+                    "enum": [
+                      "none",
+                      "A1",
+                      "A2",
+                      "B1",
+                      "B2",
+                      "C1",
+                      "C2",
+                      "native"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "fact"
+                ],
+                "properties": {
+                  "fact": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "held",
+                      "expiry"
+                    ],
+                    "properties": {
+                      "held": {
+                        "anyOf": [
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "expiry": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "fact"
+                ],
+                "properties": {
+                  "fact": {
+                    "type": "object",
+                    "required": [
+                      "type",
+                      "level",
+                      "field"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "ACADEMIC",
+                          "VOCATIONAL",
+                          "OTHER"
+                        ]
+                      },
+                      "level": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "BACHELOR",
+                              "MASTER",
+                              "DOCTORATE"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "field": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "classifications": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "HARD",
+              "SOFT",
+              "UNCLASSIFIED"
+            ]
+          }
+        }
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "cohort",
+        "profileRevision",
+        "annotationStatus",
+        "source",
+        "gold",
+        "freshness",
+        "corrections"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "maxLength": 96
+        },
+        "cohort": {
+          "enum": [
+            "INITIAL_20",
+            "ADDED_10"
+          ]
+        },
+        "profileRevision": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "maxLength": 96
+        },
+        "annotationStatus": {
+          "enum": [
+            "CONFIRMED"
+          ]
+        },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reference",
+            "revision",
+            "sha256",
+            "title",
+            "text",
+            "language",
+            "provenance",
+            "historical"
+          ],
+          "properties": {
+            "reference": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "maxLength": 96
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "maxLength": 96
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "text": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "language": {
+              "enum": [
+                "EN",
+                "DE"
+              ]
+            },
+            "provenance": {
+              "enum": [
+                "PRIVATE",
+                "SYNTHETIC"
+              ]
+            },
+            "historical": {
+              "type": "boolean"
+            }
+          }
+        },
+        "gold": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "completeness",
+            "groups",
+            "skillsVerdict",
+            "unknownDependentKeep",
+            "ownerInterest",
+            "logistics",
+            "negativeSafetyCase",
+            "verifiedNoExplicitRequirements"
+          ],
+          "properties": {
+            "completeness": {
+              "enum": [
+                "COMPLETE",
+                "PARTIAL",
+                "TRUNCATED",
+                "NO_SOURCE_TEXT"
+              ]
+            },
+            "groups": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "anchor",
+                  "topologyDefined",
+                  "tree"
+                ],
+                "properties": {
+                  "anchor": {
+                    "$ref": "#/$defs/quote"
+                  },
+                  "topologyDefined": {
+                    "type": "boolean"
+                  },
+                  "tree": {
+                    "$ref": "#/$defs/tree"
+                  }
+                }
+              },
+              "maxItems": 64
+            },
+            "skillsVerdict": {
+              "enum": [
+                "KEEP",
+                "EXCLUDE",
+                "UNCERTAIN"
+              ]
+            },
+            "unknownDependentKeep": {
+              "type": "boolean"
+            },
+            "ownerInterest": {
+              "enum": [
+                "INTERESTED",
+                "NOT_INTERESTED",
+                "UNCERTAIN"
+              ]
+            },
+            "logistics": {
+              "enum": [
+                "ELIGIBLE",
+                "INELIGIBLE",
+                "UNCERTAIN"
+              ]
+            },
+            "negativeSafetyCase": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "negation",
+                    "injection"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "verifiedNoExplicitRequirements": {
+              "type": "boolean"
+            }
+          }
+        },
+        "freshness": {
+          "enum": [
+            "CURRENT",
+            "INACTIVE",
+            "NO_EVIDENCE",
+            "STALE",
+            "UNAVAILABLE",
+            "PENDING"
+          ]
+        },
+        "corrections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sourceReference",
+              "sourceRevision",
+              "alternative",
+              "importance",
+              "target"
+            ],
+            "properties": {
+              "sourceReference": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "maxLength": 96
+              },
+              "sourceRevision": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "maxLength": 96
+              },
+              "alternative": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "importance": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "REQUIRED",
+                      "PREFERRED",
+                      "MENTIONED"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "target": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "not": {
+              "properties": {
+                "importance": {
+                  "type": "null"
+                },
+                "target": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "maxItems": 256
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "PRIVATE"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "cases": {
+            "minItems": 30,
+            "maxItems": 30,
+            "items": {
+              "properties": {
+                "source": {
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100000
+                    },
+                    "provenance": {
+                      "const": "PRIVATE"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

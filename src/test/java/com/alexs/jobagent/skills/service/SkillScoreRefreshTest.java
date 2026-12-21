@@ -79,13 +79,14 @@ class SkillScoreRefreshTest {
             }
             return 1;
         }
-        SkillScoreRefresh service() {
+        SkillDictionary dictionary() {
             var dictionary = ProposedSkillDictionary.create();
             var definitions = new ArrayList<>(dictionary.aliases().values().stream().distinct().map(dictionary::definition).toList());
             definitions.add(new SkillDictionary.DefinitionDTO(SkillId.parse(EDUCATION), Kind.EDUCATION,
                 List.of("Bachelor","Master","Doctorate","Degree"),"synthetic-qualification"));
-            return new SkillScoreRefresh(this, JSON, new SkillDictionary("synthetic",definitions,List.of()),CLOCK);
+            return new SkillDictionary("synthetic",definitions,List.of());
         }
+        SkillScoreRefresh service() { return new SkillScoreRefresh(this, JSON, dictionary(),CLOCK); }
         JsonNode run() {
             assertTrue(service().next("owner","alex-de",ignored -> {}).saved());
             return JSON.readTree((String)saved[9]);
@@ -96,6 +97,32 @@ class SkillScoreRefreshTest {
             payload.set("fact",JSON.valueToTree(fact)); owner.put(id,JSON.writeValueAsString(payload));
         }
         void level(String id, int value) { owner.put(id,"{\"level\":"+value+"}"); }
+    }
+
+    @Test void offlineComparisonReplaysActualRefreshGroupEligibilityAndCorrection() {
+        var f = new Fixture();
+        var replay = new com.alexs.jobagent.evaluation.requirements.comparison.SkillsReplay(f.dictionary());
+        f.level(JAVA,0); f.level(KOTLIN,3);
+        for(var text:List.of("Java required","Java preferred","Java or Kotlin required","Kotlin required")) {
+            f.text=text;var actual=f.run();
+            var owner=new LinkedHashMap<String,JsonNode>();f.owner.forEach((id,value)->owner.put(id,JSON.readTree(value)));
+            var frozen=new com.alexs.jobagent.evaluation.requirements.comparison.SkillsReplay.Frozen("Synthetic role",text,owner,f.classifications,
+                f.edits.stream().map(JSON::readTree).toList(),LocalDate.of(2026,12,12),com.alexs.jobagent.evaluation.requirements.comparison.SkillsReplay.Freshness.CURRENT);
+            var result=replay.control(frozen);int blockers=0;
+            for(var item:actual.path("items"))if(item.path("importance").asText().equals("REQUIRED")&&item.path("eligibility").asText().equals("BLOCKER"))blockers++;
+            assertEquals(blockers,result.blockers(),text);
+            assertEquals(actual.path("items").size(),result.calculation().items().size(),text);
+            for(int i=0;i<actual.path("items").size();i++) {
+                var expected=actual.path("items").get(i);var got=result.calculation().items().get(i);
+                assertEquals(expected.path("importance").asText(),got.requirement().importance().name());
+                assertEquals(expected.path("eligibility").isNull()?null:expected.path("eligibility").asText(),got.eligibility()==null?null:got.eligibility().name());
+            }
+        }
+        f.text="Java required";f.edits.add("{\"alternative\":\""+JAVA+"\",\"importance\":\"PREFERRED\"}");
+        var actual=f.run();var owner=new LinkedHashMap<String,JsonNode>();f.owner.forEach((id,value)->owner.put(id,JSON.readTree(value)));
+        var frozen=new com.alexs.jobagent.evaluation.requirements.comparison.SkillsReplay.Frozen("Synthetic role",f.text,owner,f.classifications,
+            f.edits.stream().map(JSON::readTree).toList(),LocalDate.of(2026,12,12),com.alexs.jobagent.evaluation.requirements.comparison.SkillsReplay.Freshness.CURRENT);
+        assertEquals("PREFERRED",actual.at("/items/0/importance").asString());assertEquals(0,replay.control(frozen).blockers());
     }
 
     @Test void certificateExpiryBoundsAreRetainedWithoutInventingLevels() {

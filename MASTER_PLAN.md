@@ -1,5 +1,19 @@
 # Job Agent: Complete delivery plan
 
+## Phase 10.3 — completed experimental evaluation
+
+The owner accepted the bilingual cloud/local model comparison and independent
+review confirmed M1–M4 closed. The corrected [case study](docs/MODEL_COMPARISON_REPORT.md)
+uses 22 matched vacancies rather than repeated trials for primary inference.
+No general discovery-quality winner is established; Claude Haiku 5.5 is the
+recommended operational candidate. The owner prioritizes real production LLM
+integration next, with separate architecture approval pending in
+[proposed ADR 0013](docs/adr/0013-model-comparison-outcome.md). Resolve the
+source-fidelity/evaluation-scanner investigation (BUG-010) in that work. The
+simplified extraction contract and production acceptance remain separate.
+Automatic LLM-driven exclusion is unsupported. This closes the experimental
+evaluation milestone, not the full Skills/LLM production scope.
+
 ## December 19, 2026 — independent delivery transition
 
 Owner-approved D1/D2 replaces manual frontend promotion and routine backend release

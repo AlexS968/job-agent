@@ -33,12 +33,14 @@ public final class DictionaryBaselineHarness {
     public record MeasurementDTO(Map<String,Long> counts,Map<String,Object> metrics,List<Map<String,Object>> differences) { }
 
     public List<CaseDTO> load(Path root) throws Exception {
-        var corpus=json.readTree(Files.readString(root.resolve(CORPUS)));
+        return loadCorpus(json.readTree(Files.readString(root.resolve(CORPUS))));
+    }
+    public List<CaseDTO> loadCorpus(JsonNode corpus) {
         var cases=new ArrayList<CaseDTO>();var seen=new HashSet<String>();
         for(var labels:corpus.path("cases")) {
             String id=labels.path("id").asText();if(!seen.add(id))throw new IllegalArgumentException("DUPLICATE_FIXTURE_ID");
             String text=labels.path("text").isNull()?null:labels.path("text").asText();
-            var source=new SourceDTO("synthetic-baseline:"+id,"synthetic-b-v1",text);
+            var source=new SourceDTO("synthetic-baseline:"+id,labels.path("sourceRevision").asText("synthetic-b-v1"),text);
             var inventory=inventory(labels.path("inventory"),id);
             var nodes=new ArrayList<NodeDTO>();var leaves=new ArrayList<LeafDTO>();var roots=new ArrayList<RootDTO>();
             for(var group:labels.path("groups")) {
@@ -74,7 +76,8 @@ public final class DictionaryBaselineHarness {
         var constraints=new ArrayList<RequirementDocumentDTO.ConstraintDTO>();
         for(var item:node.path("constraints"))constraints.add(new RequirementDocumentDTO.ConstraintDTO(ConstraintKind.valueOf(item.path("kind").asText()),quote(source,item.path("quote").asText())));
         return new RequirementDocumentDTO.LeafDTO(Kind.valueOf(node.path("kind").asText()),node.path("name").asText(),quote(source,node.path("quote").asText()),
-            node.path("section").isNull()?null:quote(source,node.path("section").asText()),null,constraints,node.path("complete").asBoolean());
+            node.path("section").isNull()?null:quote(source,node.path("section").asText()),
+            node.path("strengthEvidence").isString()?quote(source,node.path("strengthEvidence").asText()):null,constraints,node.path("complete").asBoolean());
     }
     private void expectedLeaves(JsonNode node,SourceDTO source,List<LeafDTO> output) {
         if(node.has("operator")){for(var child:node.path("children"))expectedLeaves(child,source,output);return;}
