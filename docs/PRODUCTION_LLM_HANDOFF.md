@@ -1,0 +1,199 @@
+# Phase 10.3 | Production LLM advisory skills and dynamic dictionary
+
+**December 21 consolidated correction:** D1–D3 and F1–F10 were implemented and focused checks passed. See [the correction handoff](PRODUCTION_LLM_CORRECTIONS.md) for the current queue, authoritative owner/alias decisions, stale evidence, provider failure and pricing contracts, focused evidence and pending gates. The implementation and evidence below record the earlier reviewed snapshot. In particular its activation cutoff, no-retry, high-tier-settlement and stale-comparison descriptions are superseded by the correction handoff.
+
+Status: uncommitted implementation for independent review. Offline focused
+results are recorded below. Paid extraction remains disabled. No deployment,
+AWS action, provider inference, owner activation, or historical replay occurred.
+The evaluation publication remains separate.
+
+## Approved boundaries and implementation
+
+- V61 adds a durable public source queue in the same capture transaction. Its
+  initial source ceiling excludes existing source IDs. Only current, eligible
+  sources in an activated authorized Skills scope can reserve a paid call;
+  explicit NOT_CANDIDATE is never admitted. The legacy v3 pilot is unchanged.
+- The paid path sends only the retained public description after masking
+  contact lines, email addresses, phone numbers and URLs. The mask preserves
+  UTF-16 indices. It is a bounded heuristic, so privacy review of the production
+  public input contract remains part of activation. No owner profile, CV,
+  private assessments, decisions or account information enter the request.
+- Claude Haiku 5.5 uses single-attempt Messages API, standard-only service,
+  disabled thinking, medium effort, 8,192 output tokens, maximum 24,000 request
+  bytes and 256,000 response bytes. A 25-second end-to-end request timeout
+  cancels the HTTP attempt. Source, digest, version, effective configuration
+  fingerprint, safe provider request identity, usage, latency and observed
+  micro-USD are retained; raw provider output is not stored or logged.
+- Java validates independently supported groups, unique exact quotes, original
+  full heading lines, constraints, original offsets and explicit OR branches.
+  Unknown, negated, incomplete and unsupported evidence cannot produce a
+  deterministic exclusion. A partial response retains only independently
+  validated groups. The advisory comparison uses existing Skills v2 evaluation
+  of numeric and qualification evidence and preserves AND/OR and unknown
+  alternatives. It is isolated from ranking, stored v2 calculations, feedback
+  and owner decisions.
+- A transaction advisory lock serializes reservation, settlement and dictionary
+  approval. Berlin day/month totals include outstanding reservations. Caps are
+  $0.30/day, $3/month and $0.05/request; price review expiry and unknown usage
+  fail closed. No paid retries or automatic historical re-extraction occur.
+  A expired claim becomes UNCERTAIN with its reservation retained. A confirmed
+  response settles to observed cost. A cost-bound discrepancy stops new paid
+  admission. The worker has a 120-second sub-budget with a 30-second admission
+  envelope and leaves at least 60 seconds of the primary batch deadline for
+  existing Skills refresh/digest. There is no permanent item-count cap.
+- Existing primary LinkedIn normalized description and content identity remain
+  unchanged. Supplementary capture receives structural HTML or original plain
+  text for future sources. Historical facts and deterministic calculation
+  rows are not rewritten. This corrects the confirmed flattening location
+  relevant to BUG-010. The 2,048-character evaluation scanner stop guard is
+  separate from active `ScoringRequirements`; the existing deterministic
+  dictionary version and formula are pinned. The new advisory contract has
+  bounded evidence quotes, without a whole-flat-line skip rule.
+- The advisory dictionary has its own revision. Approved new IDs and aliases
+  appear in existing Skills inventory without deployment, and are reused by
+  later advisory comparisons. Alias collisions and category mismatch fail
+  closed. The immutable decision journal supports exact UUID/JSON retries.
+  Rejections are scoped to namespace and normalized name; another account may
+  approve a globally shared alias without removing the original rejection.
+  The original owner sees REJECTED until explicit resolution. Assessments and
+  owner decisions remain account-local. No automatic dictionary writes occur.
+- The ordinary weekday batch recomputes stored authorized advisory comparisons
+  from the existing accepted evidence following inventory or dictionary changes,
+  without paid calls. Until that batch completes, the reader reports
+  PENDING_COMPARISON. Expiring certificate evidence also invalidates freshness.
+  This is asynchronous; an owner dictionary action does not call Claude.
+
+## Owner API and UI
+
+Protected `GET /vacancies?view=skills&action=llm_card&profile=alex-de&vacancyId=...&sourceId=...&offset=0&limit=20`
+uses the actual session owner, profile grant, current source context, separate
+advisory dictionary revision, inventory revision and bounded evidence page.
+States include NO_EVIDENCE, PENDING, CLAIMED, FAILED, UNCERTAIN, INELIGIBLE,
+PENDING_COMPARISON and CURRENT. CURRENT includes `extractionState` READY/PARTIAL,
+`extractionId` decimal string, source identity/revision, dictionary/inventory
+revisions, group importance/operator/match state, alternatives, source quotes,
+known skill ID, owner assessment and NEW/KNOWN/REJECTED suggestion state.
+The separate read may be unavailable while existing vacancy browsing remains
+operational. Stale source identity is denied and error responses are explicit.
+
+Use the existing protected `/feedback` write and retained request slot:
+
+```json
+{"action":"skills_llm_dictionary","profile":"alex-de","requestId":"11111111-1111-4111-8111-111111111111","expectedRevision":"22222222-2222-4222-8222-222222222222","payload":{"vacancyId":8,"sourceId":99,"extractionId":"123","nameKey":"synthetic skill","decision":"LINK","targetSkillId":"33333333-3333-4333-8333-333333333333"}}
+```
+
+ACCEPT and REJECT require `targetSkillId:null`. The owner must use an existing
+active same-kind skill for LINK. The complete request is fenced by dictionary
+revision and accepted source evidence; retries return the stored request,
+revision and `replayed`. React shows source quotes, required/preferred/unknown,
+AND/OR, match state and partial/error states. Accept, link, reject, assessment
+navigation via the existing Skills editor and exact retained replay are present.
+The protected write feature flag remains required. A saved dictionary change
+may need the next batch before advisory evidence displays its current comparison.
+
+## Focused evidence (offline synthetic)
+
+- Java initial focused run: 34/34. Final affected run: 18/18, including the
+  PostgreSQL 17.11 `AdvisoryPipelineIT` under the actual application role.
+  It proves activation off, one mock call, dynamic accept/link/reject and exact
+  replay, actual Skills v2 assessment, no additional provider call for free
+  comparison refresh, next-source reuse, controlled first-attempt limit,
+  two concurrent admissions competing for one remaining reservation, and
+  retained reservation after interrupted claim. Earlier Java IT 1/1 also passed.
+- SQL: first run discovered 21 existing exclusion tests, all passed; the two
+  new tests rejected a fixture that duplicated the base C++ alias. The corrected
+  fixture ran only the two new V61 tests, 2/2 PASS. It proves no historical
+  enrollment, disabled default, role boundary, all three owner actions and
+  replay with unchanged deterministic dictionary pin.
+- Python: 7/7 handler/ACL unit tests and 3/3 handler/connected fixture tests.
+  The prior local venv had missing wheel files, so the exact cached wheels were
+  restored to a temporary directory, offline. Earlier failed logs are retained.
+- Frontend: 138/139 initial focused tests passed; the remaining existing SSR
+  test loader lacked the new TSX file. The corrected single test passed. The
+  new dictionary operation replay regression passed among the 138. Final
+  TypeScript and 12/12 browser journey unit checks passed, with JS syntax and
+  whitespace checked. The connected Chromium journey now exercises advisory
+  read and lost-response dictionary reject/replay through the actual handler
+  and synthetic provider; browser execution itself remains a separate broad
+  verification gate. No production acceptance is claimed.
+- Terraform formatting passes. No Terraform initialization, plan, apply or
+  actual IAM installation was performed. Full CI/Sonar/security scan remains
+  required for the exact release artifacts.
+
+## Release and D2 (authorization required separately)
+
+1. Review both uncommitted branches and the source receipts. Run the approved
+   broad command set once after review. Publish backend first, then frontend
+   against the actual deployed V61 backend. The old frontend remains compatible
+   with the additive backend. The frontend's new connected journey requires
+   the new backend API, so frontend publication depends on backend success.
+2. With the owner, identify an exact Secrets Manager secret ARN and region
+   (existing or separately authorized creation) containing the Anthropic key.
+   The proposed D2 authority change is only to the existing
+   `aws_iam_role_policy.batch_pipeline[0]` task role policy: append
+   `Effect:Allow, Action:[secretsmanager:GetSecretValue], Resource:<exact ARN>`
+   to the existing SQS statement. Use an AWS-managed secret encryption key;
+   a custom KMS grant is outside this proposal. Set private Terraform input
+   `llm_secret_arn` to that exact ARN; never include the secret value in the
+   environment, Git, logs or Terraform inputs. The task environment receives
+   the ARN only, and the lazy credential reader catches unavailable credentials.
+   Missing optional secret cannot block normal ECS startup.
+3. Source-level D2 proposed fingerprint (relative to reviewed backend baseline):
+   `f329bc3656709f1e3ec9120f5a89564859b22a034566bcf0b0d52430299fb62a`.
+   Recompute from the exact published diff before setting the temporary
+   `RELEASE_AUTHORITY_APPROVAL`. The unchanged saved-plan guard rejects changes
+   to the batch task policy during an ordinary release. Therefore the exact
+   approved D2 policy must be installed separately, read back and reconciled
+   with the private Terraform input before the ordinary plan. Require the
+   installed policy to be a no-op in the plan. Preserve all existing SQS
+   permissions. If a changed policy remains in the plan, stop; no allowlist
+   widening or guard bypass. Remove the D2 approval variable after completion.
+4. Install V61 before the new page/Java consumers through the normal guarded
+   release. The declaration is `compatible` and pinned to the file hash. Verify
+   disabled settings, source ceiling, ACLs, schema, old browsing and delivery.
+   One Java image build/push and one ordinary Terraform plan/apply are targeted;
+   frontend publication is separate and uses the existing mechanism.
+5. After separate activation approval and a current official pricing review,
+   use the migrator/authorized operator to acquire the admission lock and set
+   `enabled=true`, `price_reviewed_through` to the explicitly reviewed validity
+   date, and `validation_attempt_limit=3` from an empty attempts ledger. Keep
+   daily/monthly/request ceilings at or below approved values. First controlled
+   execution must not exceed three reservations, including uncertain calls.
+   Observe a genuine new eligible source through an ordinary weekday batch.
+   Verify the source revision, exact validated groups, usage/cost and advisory
+   UI. Exercise accept/link/reject, actual assessment and the free comparison
+   refresh. Verify the provider attempts count does not change during the
+   dictionary or profile update. If no eligible vacancy arrives, live
+   acceptance remains pending. Clear the controlled attempt limit only with
+   the owner's explicit regular-operation acceptance.
+
+Estimated provider spend ceiling: $0.30/day and $3/month. Controlled initial
+validation is at most $0.15 in reservations. Actual spend is measured by the
+ledger. Secret storage/API and ordinary release running costs require the
+separate D2/live proposal. No additional inference was performed locally.
+
+### Disable and recover
+
+Acquire `pg_advisory_xact_lock(61003001)` in a transaction and update the
+singleton `enabled=false`. A request already reserved before disable may
+finish; no further admission occurs. An expired or ambiguous attempt remains
+UNCERTAIN, charged against its reservation, and is never replayed automatically.
+Resolve provider billing separately using request identity and safe usage data;
+no manual deletion of work, dictionary events or owner decisions. The compatible
+migration can remain after a rollback of the runtime packages and previous
+frontend immutable artifact. Pause paid admission before any fallback. Existing
+collection, deterministic Skills refresh and stored advisory comparisons remain
+independent of paid activation or secret accessibility.
+
+## Independent review and next verification
+
+Review exact SQL authorization and grants, advisory dictionary/global alias
+scope, rejection isolation, source and expiry freshness, partial OR protection,
+privacy masking, price/token bounds, concurrent budget and uncertain outcomes,
+owner retained replay and stale context, and unchanged deterministic exclusion.
+Only after review and owner approval: one offline Maven `clean verify`, full
+page/SQL and release-controller discovery, frontend typecheck/tests/build and
+artifact verification, offline Terraform static validation and isolated Linux
+connected browser check using exact reviewed sources and the existing Chromium
+sandbox. Confirm real CI and Sonar on both PRs and scan the final Java image.
+A separate staged D2 and controlled live acceptance still gate completion.

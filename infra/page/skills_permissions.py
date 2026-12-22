@@ -93,14 +93,43 @@ EXECUTION_CONTRACT = (
  ('public.skills_digest_resolve(uuid,uuid,uuid,text,text,bigint)', None))
 
 
+ADVISORY_EXECUTION_CONTRACT = (
+    ("public.skill_llm_normalize(text)","job_agent_app"),
+    ("public.skill_llm_resolve(text)","job_agent_app"),
+    ("public.skill_llm_queue_state(bigint)","job_agent_app"),
+    ("public.skill_llm_activation_fence()",None),
+    ("public.skill_llm_enqueue()",None),
+    ("public.skill_llm_current_source(text,text,bigint,bigint)",None),
+    ("public.skill_llm_effective_extraction(bigint,bigint)","job_agent_app"),
+    ("public.skill_llm_read(text,text,text,bigint,bigint,integer,integer)","job_agent_page_reader"),
+    ("public.skill_llm_dictionary_write(text,text,jsonb)","job_agent_feedback_writer"),
+)
+ADVISORY_APP_GRANTS = (
+    'GRANT SELECT (created_at) ON public.source_items TO job_agent_app;',
+    'GRANT SELECT (source_item_id,policy_version,decision) ON public.vacancy_candidate_assessments TO job_agent_app;',
+    'GRANT SELECT (singleton,enabled,source_ceiling,price_reviewed_through,daily_micro_usd,monthly_micro_usd,request_micro_usd,dictionary_revision,validation_attempt_limit,first_activated_at,provider_resume_at) ON public.skill_llm_settings TO job_agent_app;',
+    'GRANT SELECT (id,source_id,source_revision,source_digest,configuration,status,reason,claim,lease_until,retry_after,document,created_at,finished_at) ON public.skill_llm_work TO job_agent_app;',
+    'GRANT SELECT (period,reserved_micro_usd,estimated_micro_usd) ON public.skill_llm_budget TO job_agent_app;',
+    'GRANT SELECT (claim,work_id,day_period,month_period,reserved_micro_usd,outcome,reason,estimated_micro_usd,input_tokens,output_tokens,provider_request_id,latency_millis,started_at,finished_at) ON public.skill_llm_attempts TO job_agent_app;',
+    'GRANT SELECT (namespace,profile_id,work_id,dictionary_revision,inventory_revision,result,context_source_id,context_source_revision,context_title,computed_at) ON public.skill_llm_comparisons TO job_agent_app;',
+    'GRANT UPDATE (configuration,status,reason,claim,lease_until,retry_after,document,finished_at) ON public.skill_llm_work TO job_agent_app;',
+    'GRANT INSERT (period) ON public.skill_llm_budget TO job_agent_app;',
+    'GRANT UPDATE (reserved_micro_usd,estimated_micro_usd) ON public.skill_llm_budget TO job_agent_app;',
+    'GRANT INSERT (claim,work_id,day_period,month_period,reserved_micro_usd) ON public.skill_llm_attempts TO job_agent_app;',
+    'GRANT UPDATE (outcome,reason,estimated_micro_usd,input_tokens,output_tokens,provider_request_id,latency_millis,finished_at) ON public.skill_llm_attempts TO job_agent_app;',
+    'GRANT INSERT (namespace,profile_id,work_id,dictionary_revision,inventory_revision,result,context_source_id,context_source_revision,context_title) ON public.skill_llm_comparisons TO job_agent_app;',
+    'GRANT UPDATE (dictionary_revision,inventory_revision,result,context_source_id,context_source_revision,context_title,computed_at) ON public.skill_llm_comparisons TO job_agent_app;',
+)
+
+
 def execution_boundary_sql():
     """Reject direct/PUBLIC and effective inherited access beyond the reviewed callers."""
     rows = ",".join("('%s',%s)" % (signature, "'%s'" % caller if caller else "NULL::text")
-                    for signature, caller in EXECUTION_CONTRACT)
+                    for signature, caller in EXECUTION_CONTRACT + ADVISORY_EXECUTION_CONTRACT)
     return """WITH expected(signature,caller) AS (VALUES """ + rows + """),
     functions AS (SELECT e.*,p.oid,p.proowner,p.proacl FROM expected e
       LEFT JOIN pg_proc p ON p.oid=to_regprocedure(e.signature))
-    SELECT NOT EXISTS(SELECT FROM functions f WHERE f.oid IS NULL OR
+    SELECT NOT EXISTS(SELECT FROM functions f WHERE (f.oid IS NULL AND (f.signature NOT LIKE 'public.skill_llm_%' OR to_regclass('public.skill_llm_settings') IS NOT NULL)) OR
       EXISTS(SELECT FROM aclexplode(coalesce(f.proacl,acldefault('f',f.proowner))) a
        WHERE a.privilege_type='EXECUTE' AND a.grantee<>f.proowner
        AND (f.caller IS NULL OR a.grantee IS DISTINCT FROM to_regrole(f.caller) OR a.is_grantable)) OR

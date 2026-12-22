@@ -49,7 +49,7 @@ class ScheduledBatchServiceTest {
     private final LoadedProfileDTO de = profile("alex-de", "DE");
     private final LoadedProfileDTO at = profile("alex-at", "AT");
     private final ScheduledBatchService service = new ScheduledBatchService(
-            repository, pipeline, evaluations, gmail, Clock.fixed(START, ZoneOffset.UTC), enrichment, skills, digest);
+            repository, pipeline, evaluations, gmail, Clock.fixed(START, ZoneOffset.UTC), enrichment, skills, digest, mock(com.alexs.jobagent.skills.llm.AdvisoryRefreshService.class));
 
     private static LoadedProfileDTO profile(String id, String country) {
         return new LoadedProfileDTO(new SearchProfileDTO(id, "v1", country,

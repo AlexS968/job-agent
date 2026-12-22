@@ -261,6 +261,23 @@ checkpoint C: exact texts/hash, maximum calls/attempts including retries, numeri
 USD ceiling/expiry and private response storage/access/retention. The required
 dictionary-versus-cloud comparison cannot be produced without those authorized
 calls or verified equivalent retained responses (none claimed today).
+**December 21 owner disposition for C.** The experimental model comparison is
+complete. Claude Haiku 5.5 is the approved operational advisory candidate with
+no LLM-driven exclusion or ranking. Production implementation requires the
+complete dynamic dictionary loop in the backend and independent React PR.
+The deterministic v2 dictionary and policy remain pinned. Use a single bounded
+paid attempt per eligible future source, with no automatic uncertain retry and
+no permanent three-item cap. The three-attempt maximum applies only to initial
+controlled validation. The reviewed implementation and release gates are in
+[Production LLM handoff](docs/PRODUCTION_LLM_HANDOFF.md). Owner-approved
+D1–D3: single-owner shared dictionary; immutable first-activation cutoff,
+seven Berlin calendar days and newest eligible work first; no paid work for
+manual owner rejection or baseline ineligibility. Controlled attempts count
+all outcomes, and bounded retry applies only to proven non-billable transient
+rejections. See [the correction handoff](docs/PRODUCTION_LLM_CORRECTIONS.md).
+The earlier C planning
+paragraphs below are dated proposals where they differ from this disposition.
+
 Use existing infrastructure where feasible and the automated pipeline; C adds
 reviewed secret/container/IAM wiring. Phase 10.3 has exactly
 two implementation PRs: A+B dictionary-first with provider calls disabled, then C

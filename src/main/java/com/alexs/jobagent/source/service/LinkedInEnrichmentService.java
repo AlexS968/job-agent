@@ -259,7 +259,7 @@ public class LinkedInEnrichmentService {
                 observations.recordObservation(snapshot);
                 vacancies.enrichLinkedIn(item.vacancyId(),p.jobId(),sourceId,p.title(),p.location(),p.description(),digest);
                 if (salaryEligible) salaryFacts.storeNew(sourceId,node.toString());
-                skills.captureNew(sourceId,p.description());
+                skills.captureInput(sourceId,p.skillsCaptureInput());
                 candidates.assessObservation(sourceId,item.vacancyId(),p.title(),p.description());
                 work.evidence(batch.id(),item.vacancyId(),sourceId,p,acquiredAt);
                 work.outcome(batch.id(),item.vacancyId(),"ACQUIRED",null,acquiredAt);

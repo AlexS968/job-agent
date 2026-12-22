@@ -1,0 +1,309 @@
+"""V61 is additive, owner-scoped and disabled; no network or model calls."""
+import json
+import unittest
+from infra.page import test_sql_integration as harness
+from infra.page import test_skills_exclusion_sql as exclusion
+
+ACTOR, JAVA = exclusion.ACTOR, exclusion.JAVA
+
+
+class AdvisorySqlTest(unittest.TestCase):
+    migration_ceiling = 60
+    setUpClass = classmethod(harness.SqlIntegrationTest.setUpClass.__func__)
+    tearDownClass = classmethod(harness.SqlIntegrationTest.tearDownClass.__func__)
+    sql = classmethod(harness.SqlIntegrationTest.sql.__func__)
+    c1_fixture = exclusion.SkillsExclusionSqlTest.c1_fixture
+    c1_vacancies = exclusion.SkillsExclusionSqlTest.c1_vacancies
+    skills_fixture = exclusion.SkillsExclusionSqlTest.skills_fixture
+    match_fixture = exclusion.SkillsExclusionSqlTest.match_fixture
+    fixture = exclusion.SkillsExclusionSqlTest.fixture
+    assessments = exclusion.SkillsExclusionSqlTest.assessments
+
+    @staticmethod
+    def migration():
+        return next((harness.ROOT/'src/main/resources/db/migration').glob('V61__*.sql')).read_text()
+
+    def test_existing_sources_are_not_enrolled_and_roles_are_bound(self):
+        from infra.page import skills_permissions as permissions
+        rows = self.sql(self.match_fixture()+self.migration()+f"""
+SELECT enabled,source_ceiling,validation_attempt_limit IS NULL FROM skill_llm_settings;
+SELECT count(*) FROM skill_llm_work;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skill_llm_read({ACTOR},'alex-de',88001,88001,0,20)->>'state';
+RESET ROLE;
+SELECT has_function_privilege('job_agent_page_reader','public.skill_llm_dictionary_write(text,text,jsonb)','EXECUTE'),
+ has_function_privilege('job_agent_feedback_writer','public.skill_llm_read(text,text,text,bigint,bigint,integer,integer)','EXECUTE'),
+ has_column_privilege('job_agent_app','skill_llm_settings','enabled','UPDATE');
+{permissions.execution_boundary_sql()};
+ROLLBACK;
+""")
+        self.assertEqual(['f|88002|t','0','NO_EVIDENCE','f|f|f','t'],rows)
+
+    def test_accept_link_reject_replay_and_original_dictionary_pin(self):
+        source = self.match_fixture()+self.migration()+"""
+INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,document)
+ SELECT source_id,source_revision,source_digest,'READY',
+ '{"groups":[{"operator":"SINGLE","terms":[{"name":"TestDB","kind":"TECHNOLOGY"}]},{"operator":"SINGLE","terms":[{"name":"SynonymJava","kind":"TECHNOLOGY"}]},{"operator":"SINGLE","terms":[{"name":"Unwanted","kind":"TECHNOLOGY"}]}]}'::jsonb
+ FROM skill_public_requirements WHERE source_id=88001;
+"""
+        # Source evidence is synthetic; SQL accepts only names in the validated immutable document.
+        source+=f"""
+DO $$ DECLARE req jsonb; first jsonb; replay jsonb; skill uuid; key text; decision text; target uuid; BEGIN
+ FOR key,decision,target IN SELECT 'testdb','ACCEPT',NULL::uuid UNION ALL SELECT 'synonymjava','LINK','{JAVA}'::uuid UNION ALL SELECT 'unwanted','REJECT',NULL::uuid LOOP
+  req:=jsonb_build_object('action','skills_llm_dictionary','profile','alex-de','requestId',gen_random_uuid(),
+   'expectedRevision',(SELECT dictionary_revision FROM skill_llm_settings),'payload',jsonb_build_object('vacancyId',88001,'sourceId',88001,
+   'extractionId',(SELECT id::text FROM skill_llm_work WHERE source_id=88001),'nameKey',key,'decision',decision,'targetSkillId',target));
+  SET LOCAL ROLE job_agent_feedback_writer;
+  first:=skill_llm_dictionary_write({ACTOR},req);
+  replay:=skill_llm_dictionary_write({ACTOR},req);
+  RESET ROLE;
+  IF first->>'saved'<>'true' OR replay->>'replayed'<>'true' OR first->>'revision'<>replay->>'revision' THEN RAISE EXCEPTION 'test receipt mismatch';END IF;
+ END LOOP;
+END $$;
+SELECT count(*) FROM skill_llm_dictionary_events;
+SELECT count(*) FROM skill_llm_aliases WHERE name_key='testdb';
+SELECT skill_id FROM skill_llm_aliases WHERE name_key='synonymjava';
+SELECT namespace,name_key FROM skill_llm_rejections;
+SELECT dictionary_version FROM skills_config;
+SELECT count(*) FROM skill_llm_attempts;
+ROLLBACK;
+"""
+        self.assertEqual(['3','1',JAVA,'c1-owner|unwanted','dictionary-b-v1','0'],self.sql(source))
+
+    def test_owner_binding_version_collisions_and_stale_suggestions_across_cards(self):
+        rows=self.sql(self.match_fixture()+self.migration()+f"""
+INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,document)
+ SELECT source_id,source_revision,source_digest,'READY',jsonb_build_object('groups',jsonb_build_array(
+ jsonb_build_object('operator','SINGLE','terms',jsonb_build_array(jsonb_build_object('name','Übersetzung','kind','TECHNOLOGY'))),
+ jsonb_build_object('operator','SINGLE','terms',jsonb_build_array(jsonb_build_object('name','AnotherDB','kind','TECHNOLOGY'))),
+ jsonb_build_object('operator','SINGLE','terms',jsonb_build_array(jsonb_build_object('name','Java 17','kind','TECHNOLOGY'))),
+ jsonb_build_object('operator','SINGLE','terms',jsonb_build_array(jsonb_build_object('name','Spring Boot 3','kind','TECHNOLOGY'))),
+ jsonb_build_object('operator','SINGLE','terms',jsonb_build_array(jsonb_build_object('name','C++17','kind','TECHNOLOGY'))))) FROM skill_public_requirements;
+INSERT INTO skill_llm_comparisons(namespace,profile_id,work_id,dictionary_revision,inventory_revision,result,context_source_id,context_source_revision,context_title)
+ SELECT 'c1-owner','alex-de',w.id,cfg.dictionary_revision,h.revision,jsonb_build_object('items',jsonb_build_array(
+ jsonb_build_object('operator','SINGLE','matchState','MET','alternatives',jsonb_build_array(jsonb_build_object('name','Übersetzung','nameKey','übersetzung','skillId',null,'matchState','MET','assessment',3))),
+ jsonb_build_object('operator','SINGLE','matchState','MET','alternatives',jsonb_build_array(jsonb_build_object('name','AnotherDB','nameKey','anotherdb','skillId',null,'matchState','MET'))))),w.source_id,w.source_revision,v.title
+ FROM skill_llm_work w JOIN vacancies v ON v.id=w.source_id CROSS JOIN skill_llm_settings cfg CROSS JOIN skill_match_accounts h;
+SELECT skill_llm_normalize('ÜBERSETZUNG')=skill_llm_normalize(U&'U\\0308bersetzung'),skill_llm_resolve('Java 17')='{JAVA}'::uuid,
+ skill_llm_resolve('Spring Boot 3') IS NOT NULL,skill_llm_resolve('C++17') IS NOT NULL,skill_llm_resolve('Java 17000') IS NULL;
+INSERT INTO agent_accounts(role,feedback_namespace) VALUES('TESTER','tester-advisory');
+INSERT INTO account_external_identities(account_id,provider,issuer,subject)
+ SELECT id,'COGNITO','https://cognito-idp.us-east-1.amazonaws.com/synthetic','tester-advisory' FROM agent_accounts WHERE feedback_namespace='tester-advisory';
+INSERT INTO account_profile_grants(account_id,profile_id,can_browse,can_decide,expires_at) SELECT id,'alex-de',true,true,created_at+interval '1 day' FROM agent_accounts WHERE feedback_namespace='tester-advisory';
+DO $$ DECLARE req jsonb; rev uuid; k text; BEGIN
+ SELECT dictionary_revision INTO rev FROM skill_llm_settings;
+ req:=jsonb_build_object('action','skills_llm_dictionary','profile','alex-de','requestId',gen_random_uuid(),'expectedRevision',rev,
+ 'payload',jsonb_build_object('vacancyId',88001,'sourceId',88001,'extractionId',(SELECT id::text FROM skill_llm_work WHERE source_id=88001),
+ 'nameKey','übersetzung','decision','ACCEPT','targetSkillId',null));
+ BEGIN
+  PERFORM skill_llm_dictionary_write('https://cognito-idp.us-east-1.amazonaws.com/synthetic','tester-advisory',req);
+  RAISE EXCEPTION 'TESTER_WRITE_ACCEPTED';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_ACTOR_DENIED' THEN RAISE;END IF; END;
+ IF rev<>(SELECT dictionary_revision FROM skill_llm_settings) THEN RAISE EXCEPTION 'TESTER_CHANGED_REVISION';END IF;
+ PERFORM skill_llm_dictionary_write({ACTOR},req);
+ FOREACH k IN ARRAY ARRAY['java 17','spring boot 3','c++17'] LOOP
+  req:=jsonb_set(jsonb_set(jsonb_set(req,'{{requestId}}',to_jsonb(gen_random_uuid())),'{{expectedRevision}}',to_jsonb((SELECT dictionary_revision FROM skill_llm_settings))),'{{payload,nameKey}}',to_jsonb(k));
+  BEGIN PERFORM skill_llm_dictionary_write({ACTOR},req);RAISE EXCEPTION 'DUPLICATE_ACCEPTED';
+  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_CONFLICT' THEN RAISE;END IF;END;
+  req:=jsonb_set(jsonb_set(req,'{{payload,decision}}','"LINK"'::jsonb),'{{payload,targetSkillId}}',to_jsonb('{JAVA}'::text));
+  BEGIN PERFORM skill_llm_dictionary_write({ACTOR},req);RAISE EXCEPTION 'DUPLICATE_LINKED';
+  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_CONFLICT' THEN RAISE;END IF;END;
+  req:=jsonb_set(jsonb_set(req,'{{payload,decision}}','"ACCEPT"'::jsonb),'{{payload,targetSkillId}}','null'::jsonb);
+ END LOOP;
+END $$;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT skill_llm_read({ACTOR},'alex-de',88002,88002,0,20)->>'comparisonStale',
+ skill_llm_read({ACTOR},'alex-de',88002,88002,0,20)#>>'{{items,0,alternatives,0,suggestionState}}',
+ skill_llm_read({ACTOR},'alex-de',88002,88002,0,20)#>>'{{items,0,alternatives,0,matchState}}',
+ (skill_llm_read({ACTOR},'alex-de',88002,88002,0,20)#>'{{items,0,alternatives,0}}')?'assessment';
+RESET ROLE;
+SELECT skill_llm_dictionary_write({ACTOR},jsonb_build_object('action','skills_llm_dictionary','profile','alex-de','requestId',gen_random_uuid(),
+ 'expectedRevision',(SELECT dictionary_revision FROM skill_llm_settings),'payload',jsonb_build_object('vacancyId',88002,'sourceId',88002,
+ 'extractionId',(SELECT id::text FROM skill_llm_work WHERE source_id=88002),'nameKey','anotherdb','decision','ACCEPT','targetSkillId',null)))->>'saved';
+SELECT count(*) FROM skill_llm_dictionary_events;
+ROLLBACK;
+""")
+        self.assertEqual(['t|t|t|t|t','true|KNOWN|PENDING_REFRESH|f','true','2'],rows)
+
+    def test_cutoff_age_reenable_and_manual_decision_are_rechecked(self):
+        rows=self.sql(self.match_fixture()+self.migration()+f"""
+INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,reason)
+ SELECT source_id,source_revision,source_digest,'PENDING','DETERMINISTIC_ADMITTED' FROM skill_public_requirements;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work ORDER BY source_id;
+UPDATE skill_llm_settings SET enabled=true,price_reviewed_through=current_date+1;
+CREATE TEMP TABLE cutoff AS SELECT first_activated_at FROM skill_llm_settings;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work ORDER BY source_id;
+UPDATE source_items SET created_at=(SELECT first_activated_at FROM cutoff) WHERE id=88001;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88001;
+UPDATE skill_llm_settings SET enabled=false;
+UPDATE skill_llm_settings SET enabled=true;
+SELECT first_activated_at=(SELECT first_activated_at FROM cutoff) FROM skill_llm_settings;
+INSERT INTO review_feedback(request_id,vacancy_id,profile_id,owner_subject,owner_decision,owner_reason,
+ source_item_id,context_version,context_hash,review_context,evaluation_id,profile_version,vacancy_revision)
+ SELECT gen_random_uuid(),88001,'alex-de','c1-owner','NOT_INTERESTED','ROLE_MISMATCH',
+ (card#>>'{{reviewContext,source}}')::bigint,'review-v1',card->>'contextHash',card->'reviewContext',
+ (card#>>'{{reviewContext,evaluation}}')::bigint,card#>>'{{reviewContext,profileVersion}}',card#>>'{{reviewContext,revision}}'
+ FROM (SELECT public.telegram_review_card('alex-de','c1-owner',9223372036854775807,NULL,88001,'ALL') card)c;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88001;
+-- The fixture changes intake time only to exercise the exact calendar boundary with a synthetic source.
+ALTER TABLE skill_llm_settings DISABLE TRIGGER skill_llm_activation_fence;
+UPDATE skill_llm_settings SET first_activated_at=statement_timestamp()-interval '8 days';
+ALTER TABLE skill_llm_settings ENABLE TRIGGER skill_llm_activation_fence;
+UPDATE source_items SET created_at=statement_timestamp()-interval '7 days' WHERE id=88002;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88002;
+SELECT count(*) FROM skill_llm_attempts;
+ROLLBACK;
+""")
+        self.assertEqual(['DISABLED','DISABLED','PRE_ACTIVATION','PRE_ACTIVATION','PENDING','t','REJECTED','EXPIRED','0'],rows)
+
+    def test_interested_skills_excluded_baseline_rejection_and_unchanged_source(self):
+        calculation=exclusion.SkillsExclusionSqlTest.calculation(self,alternatives=[dict(id=JAVA,name='Java',target=3,floor=2)])
+        rows=self.sql(self.match_fixture()+calculation+"""
+CREATE TEMP TABLE historical AS SELECT to_jsonb(c) original FROM skill_match_calculations c;
+"""+self.migration()+f"""
+SELECT count(*) FROM skill_match_calculations c JOIN historical h ON to_jsonb(c)=h.original;
+UPDATE skill_llm_settings SET enabled=true,price_reviewed_through=current_date+1;
+UPDATE source_items SET created_at=(SELECT first_activated_at FROM skill_llm_settings) WHERE id IN(88001,88002);
+INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,reason)
+ SELECT source_id,source_revision,source_digest,'PENDING','DETERMINISTIC_ADMITTED' FROM skill_public_requirements;
+INSERT INTO review_feedback(request_id,vacancy_id,profile_id,owner_subject,owner_decision,owner_reason,
+ source_item_id,context_version,context_hash,review_context,evaluation_id,profile_version,vacancy_revision)
+ SELECT gen_random_uuid(),88001,'alex-de','c1-owner','INTERESTED',NULL,
+ (card#>>'{{reviewContext,source}}')::bigint,'review-v1',card->>'contextHash',card->'reviewContext',
+ (card#>>'{{reviewContext,evaluation}}')::bigint,card#>>'{{reviewContext,profileVersion}}',card#>>'{{reviewContext,revision}}'
+ FROM (SELECT public.telegram_review_card('alex-de','c1-owner',9223372036854775807,NULL,88001,'ALL') card)c;
+SELECT public.skills_vacancy_exclusion('c1-owner','alex-de',88001)->>'excluded',skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88001;
+INSERT INTO vacancy_candidate_assessments(vacancy_id,source_item_id,policy_version,decision,reason)
+ VALUES(88002,88002,'himalayas-java-backend-v1','NOT_CANDIDATE','OTHER_ROLE_TITLE');
+SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88002;
+SELECT count(*) FROM skill_llm_attempts;
+-- Simulate previously settled unchanged evidence and a later current observation of the same vacancy.
+INSERT INTO skill_llm_attempts(claim,work_id,day_period,month_period,reserved_micro_usd,outcome,estimated_micro_usd)
+ SELECT gen_random_uuid(),id,'day:synthetic','month:synthetic',100,'READY',7 FROM skill_llm_work WHERE source_id=88001;
+UPDATE skill_llm_work SET status='READY' WHERE source_id=88001;
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest,created_at)
+ OVERRIDING SYSTEM VALUE SELECT 88003,source_namespace,'synthetic-later',listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest,statement_timestamp()
+ FROM source_items WHERE id=88001;
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(88001,88003);
+INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version)
+ SELECT 88003,source_revision,source_text,source_digest,'PENDING',extractor_version FROM skill_public_requirements WHERE source_id=88001;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88003;
+SELECT count(*) FROM skill_llm_attempts;
+SELECT count(*) FROM skill_match_calculations c JOIN historical h ON to_jsonb(c)=h.original;
+ROLLBACK;
+""")
+        self.assertEqual(['1','true|PENDING','INELIGIBLE','0','DUPLICATE','1','1'],rows)
+
+    def test_effective_extraction_fences_recapture_and_deterministic_selection(self):
+        rows=self.sql(self.match_fixture()+self.migration()+f"""
+UPDATE skill_llm_settings SET enabled=true,price_reviewed_through=current_date+1;
+INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,finished_at,document)
+ SELECT source_id,source_revision,source_digest,'READY',statement_timestamp()-interval '1 hour',
+ '{{"groups":[{{"operator":"SINGLE","terms":[{{"name":"NewDB","kind":"TECHNOLOGY"}}]}},{{"operator":"SINGLE","terms":[{{"name":"OtherDB","kind":"TECHNOLOGY"}}]}},{{"operator":"SINGLE","terms":[{{"name":"NewJava","kind":"TECHNOLOGY"}}]}}]}}'::jsonb
+ FROM skill_public_requirements WHERE source_id=88001;
+CREATE TEMP TABLE original AS SELECT id FROM skill_llm_work WHERE source_id=88001;
+INSERT INTO skill_llm_attempts(claim,work_id,day_period,month_period,reserved_micro_usd,outcome,estimated_micro_usd)
+ SELECT gen_random_uuid(),id,'day:synthetic','month:synthetic',100,'READY',7 FROM original;
+INSERT INTO skill_llm_budget(period,reserved_micro_usd,estimated_micro_usd) VALUES('day:synthetic',7,7),('month:synthetic',7,7);
+CREATE TEMP TABLE saved_attempts AS SELECT to_jsonb(a) row FROM skill_llm_attempts a;
+CREATE TEMP TABLE saved_budget AS SELECT to_jsonb(b) row FROM skill_llm_budget b;
+INSERT INTO skill_llm_comparisons(namespace,profile_id,work_id,dictionary_revision,inventory_revision,result,context_source_id,context_source_revision,context_title)
+ SELECT 'c1-owner','alex-de',w.id,cfg.dictionary_revision,h.revision,
+ '{{"items":[{{"operator":"SINGLE","matchState":"MET","alternatives":[{{"name":"NewDB","nameKey":"newdb","matchState":"MET","assessment":4}}]}}]}}'::jsonb,w.source_id,w.source_revision,v.title
+ FROM skill_llm_work w JOIN vacancies v ON v.id=w.source_id CROSS JOIN skill_llm_settings cfg CROSS JOIN skill_match_accounts h;
+-- B is a genuine new current revision of the same vacancy, with identical capture text.
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest,created_at)
+ OVERRIDING SYSTEM VALUE SELECT 88003,source_namespace,'synthetic-recapture',listing_namespace,listing_id,original_url,statement_timestamp(),raw_payload,input_version,normalization_version,input_digest,repeat('b',64),statement_timestamp()
+ FROM source_items WHERE id=88001;
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(88001,88003);
+UPDATE vacancies SET content_digest=repeat('b',64),title='Changed title' WHERE id=88001;
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url) VALUES(88001,88003,repeat('b',64),'https://example.test/1');
+INSERT INTO vacancy_evaluations(vacancy_id,source_item_id,vacancy_revision,profile_id,profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy)
+ SELECT vacancy_id,88003,repeat('b',64),profile_id,profile_version,criteria_hash,policy_version,decision,preference_rank,role_classification,reasons,unknowns,evidence,original_url,country_eligibility,country_evidence_policy
+ FROM vacancy_evaluations WHERE vacancy_id=88001 AND source_item_id=88001;
+INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version)
+ SELECT 88003,repeat('b',64),source_text,source_digest,'PENDING',extractor_version FROM skill_public_requirements WHERE source_id=88001;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88003;
+SET LOCAL ROLE job_agent_app;
+SELECT public.skill_llm_effective_extraction(88001,88003) IS NOT NULL;
+RESET ROLE;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT card->>'state',card->>'sourceId',card->>'sourceRevision',card->>'extractionId',card->>'comparisonStale',card#>>'{{items,0,alternatives,0,matchState}}',
+ (card#>'{{items,0,alternatives,0}}')?'assessment'
+ FROM (SELECT skill_llm_read({ACTOR},'alex-de',88001,88003,0,20) card)c;
+RESET ROLE;
+SELECT id FROM original;
+DO $$ DECLARE req jsonb; result jsonb; key text; decision text; target uuid; effective bigint; wrong bigint; BEGIN
+ SELECT id INTO effective FROM original;SELECT id INTO wrong FROM skill_llm_work WHERE source_id=88003;
+ FOR key,decision,target IN SELECT 'newdb','ACCEPT',NULL::uuid UNION ALL SELECT 'otherdb','REJECT',NULL::uuid UNION ALL SELECT 'newjava','LINK','{JAVA}'::uuid LOOP
+  req:=jsonb_build_object('action','skills_llm_dictionary','profile','alex-de','requestId',gen_random_uuid(),'expectedRevision',(SELECT dictionary_revision FROM skill_llm_settings),
+   'payload',jsonb_build_object('vacancyId',88001,'sourceId',88003,'extractionId',effective::text,'nameKey',key,'decision',decision,'targetSkillId',target));
+  SET LOCAL ROLE job_agent_feedback_writer;
+  result:=skill_llm_dictionary_write({ACTOR},req);
+  IF result->>'saved'<>'true' OR skill_llm_dictionary_write({ACTOR},req)->>'replayed'<>'true' THEN RAISE EXCEPTION 'N1_REPLAY_FAILED';END IF;
+  RESET ROLE;
+ END LOOP;
+ req:=jsonb_set(jsonb_set(jsonb_set(req,'{{requestId}}',to_jsonb(gen_random_uuid())),'{{expectedRevision}}',to_jsonb((SELECT dictionary_revision FROM skill_llm_settings))),'{{payload,extractionId}}',to_jsonb(wrong::text));
+ SET LOCAL ROLE job_agent_feedback_writer;
+ BEGIN PERFORM skill_llm_dictionary_write({ACTOR},req);RAISE EXCEPTION 'WRONG_ID_ACCEPTED';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_CONFLICT' THEN RAISE;END IF;END;
+ RESET ROLE;
+END $$;
+SELECT count(*) FROM skill_llm_dictionary_events;
+-- Latest finished_at wins; when equal the greater work ID wins.
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT old.id,source_namespace,'older-'||old.id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest
+ FROM source_items CROSS JOIN (VALUES(87998),(87999)) old(id) WHERE source_items.id=88001;
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(88001,87998),(88001,87999);
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url) VALUES(88001,88003,repeat('b',64),'https://example.test/1');
+INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,finished_at,document)
+ SELECT 87998,source_revision,source_digest,'PARTIAL',statement_timestamp(),document FROM skill_llm_work WHERE source_id=88001;
+INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,finished_at,document)
+ SELECT 87999,source_revision,source_digest,'READY',(SELECT finished_at FROM skill_llm_work WHERE source_id=87998),document FROM skill_llm_work WHERE source_id=88001;
+SELECT public.skill_llm_effective_extraction(88001,88003)=(SELECT id FROM skill_llm_work WHERE source_id=87999);
+UPDATE skill_llm_work SET finished_at=statement_timestamp()+interval '1 second' WHERE source_id=87998;
+SELECT public.skill_llm_effective_extraction(88001,88003)=(SELECT id FROM skill_llm_work WHERE source_id=87998);
+UPDATE skill_llm_work SET status='READY',document=(SELECT document FROM skill_llm_work WHERE source_id=88001),finished_at=statement_timestamp()-interval '1 day' WHERE source_id=88003;
+SELECT public.skill_llm_effective_extraction(88001,88003)=(SELECT id FROM skill_llm_work WHERE source_id=88003);
+SELECT NOT EXISTS(SELECT row FROM saved_attempts EXCEPT SELECT to_jsonb(a) FROM skill_llm_attempts a),
+ NOT EXISTS(SELECT to_jsonb(a) FROM skill_llm_attempts a EXCEPT SELECT row FROM saved_attempts),
+ NOT EXISTS(SELECT row FROM saved_budget EXCEPT SELECT to_jsonb(b) FROM skill_llm_budget b),
+ NOT EXISTS(SELECT to_jsonb(b) FROM skill_llm_budget b EXCEPT SELECT row FROM saved_budget);
+ROLLBACK;
+""")
+        self.assertEqual('DUPLICATE',rows[0]);self.assertEqual('t',rows[1])
+        self.assertEqual(f"CURRENT|88003|{'b'*64}|{rows[3]}|true|PENDING_REFRESH|f",rows[2])
+        self.assertEqual(['3','t','t','t','t|t|t|t'],rows[4:])
+
+    def test_duplicate_without_reusable_evidence_and_different_digest(self):
+        rows=self.sql(self.match_fixture()+self.migration()+f"""
+-- Current source has an explicit duplicate; older attempts are uncertain/failed or different text.
+INSERT INTO source_items(id,source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+ OVERRIDING SYSTEM VALUE SELECT old.id,source_namespace,'older-'||old.id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest
+ FROM source_items CROSS JOIN (VALUES(87995),(87996),(87997)) old(id) WHERE source_items.id=88002;
+INSERT INTO vacancy_sources(vacancy_id,source_item_id) VALUES(88002,87995),(88002,87996),(88002,87997);
+INSERT INTO vacancy_evaluation_inputs(vacancy_id,source_item_id,input_fingerprint,original_url) VALUES(88002,88002,repeat('a',64),'https://example.test/2');
+INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,document)
+ VALUES(87995,repeat('a',64),repeat('f',64),'UNCERTAIN',NULL),(87996,repeat('a',64),repeat('f',64),'FAILED',NULL),
+ (87997,repeat('a',64),repeat('e',64),'READY','{{"groups":[{{"terms":[{{"name":"DifferentDB","kind":"TECHNOLOGY"}}]}}]}}'),
+ (88002,repeat('a',64),repeat('f',64),'DUPLICATE',NULL),
+ (88001,repeat('a',64),repeat('f',64),'READY','{{"groups":[]}}');
+INSERT INTO skill_llm_attempts(claim,work_id,day_period,month_period,reserved_micro_usd,outcome,estimated_micro_usd)
+ SELECT gen_random_uuid(),id,'day:synthetic','month:synthetic',100,status,CASE WHEN status='UNCERTAIN' THEN NULL ELSE 7 END FROM skill_llm_work WHERE source_id<88002;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT card->>'state',jsonb_array_length(card->'items'),card->'extractionId' IS NULL OR card->'extractionId'='null'::jsonb
+ FROM (SELECT public.skill_llm_read({ACTOR},'alex-de',88002,88002,0,20) card)c;
+RESET ROLE;
+DO $$ DECLARE req jsonb; wrong bigint; BEGIN
+ SELECT id INTO wrong FROM skill_llm_work WHERE source_id=87997;
+ req:=jsonb_build_object('action','skills_llm_dictionary','profile','alex-de','requestId',gen_random_uuid(),'expectedRevision',(SELECT dictionary_revision FROM skill_llm_settings),
+ 'payload',jsonb_build_object('vacancyId',88002,'sourceId',88002,'extractionId',wrong::text,'nameKey','differentdb','decision','ACCEPT','targetSkillId',null));
+ SET LOCAL ROLE job_agent_feedback_writer;
+ BEGIN PERFORM skill_llm_dictionary_write({ACTOR},req);RAISE EXCEPTION 'DIFFERENT_TEXT_ACCEPTED';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'SKILLS_CONFLICT' THEN RAISE;END IF;END;
+ RESET ROLE;
+END $$;
+SELECT count(*) FROM skill_llm_dictionary_events;
+ROLLBACK;
+""")
+        self.assertEqual(['DUPLICATE|0|t','0'],rows)

@@ -130,7 +130,7 @@ class SqsEvaluationIT {
         when(gmail.runUntil(org.mockito.ArgumentMatchers.any())).thenReturn(
                 new GmailCutoverService.Result(true, false, false, 0, 0, 0, 0));
         var repository = new ScheduledBatchRepository(jdbc);
-        var scheduled = new ScheduledBatchService(repository, pipeline, evaluations, gmail, clock, mock(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class), mock(com.alexs.jobagent.skills.service.SkillsRefreshService.class), mock(com.alexs.jobagent.skills.service.SkillsDigestService.class));
+        var scheduled = new ScheduledBatchService(repository, pipeline, evaluations, gmail, clock, mock(com.alexs.jobagent.source.service.LinkedInEnrichmentService.class), mock(com.alexs.jobagent.skills.service.SkillsRefreshService.class), mock(com.alexs.jobagent.skills.service.SkillsDigestService.class), mock(com.alexs.jobagent.skills.llm.AdvisoryRefreshService.class));
 
         scheduled.run(List.of(scheduledProfile("DE"), scheduledProfile("AT")));
 

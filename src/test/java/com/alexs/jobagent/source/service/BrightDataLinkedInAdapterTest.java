@@ -210,4 +210,23 @@ class BrightDataLinkedInAdapterTest {
         assertThrows(LinkedInEnrichmentException.class,()->adapter.progress("../unsafe",BUDGET));
     }
 
+    @Test void structuralSkillsCapturePreservesHeadingAndLongPlainLinesWithoutScripts() {
+        var html=tools.jackson.databind.node.JsonNodeFactory.instance.stringNode("<h3>Requirements:</h3><ul><li>Java required</li></ul><script>hidden secret</script>");
+        var captured=BrightDataLinkedInAdapter.structuredCapture(html);
+        String text=com.alexs.jobagent.skills.service.SkillCaptureService.publicText(captured.content());
+        assertTrue(text.lines().anyMatch(line->line.strip().equals("Requirements:")));
+        assertTrue(text.contains("Java required"));assertFalse(text.contains("hidden secret"));
+        String plain="X".repeat(3000)+"\nPreferred skills:\nDocker";
+        assertEquals(plain,BrightDataLinkedInAdapter.structuredCapture(tools.jackson.databind.node.JsonNodeFactory.instance.stringNode(plain)).content());
+    }
+    @Test void structuredAboutYouProducesTheExpectedMandatoryCppBlocker() {
+        var html=tools.jackson.databind.node.JsonNodeFactory.instance.stringNode("<h3>About You</h3><ul><li>7+ years of C++14 or newer</li></ul>");
+        String text=com.alexs.jobagent.skills.service.SkillCaptureService.publicText(BrightDataLinkedInAdapter.structuredCapture(html).content());
+        var dictionary=new com.alexs.jobagent.skills.config.SkillDictionaryConfiguration().reviewedSkillDictionary();
+        var extracted=new com.alexs.jobagent.skills.scoring.ScoringRequirements(dictionary).extract("Software engineer",text,java.util.Map.of());
+        var group=extracted.groups().stream().filter(g->g.alternatives().stream().anyMatch(a->a.name().equals("C++"))).findFirst().orElseThrow();
+        assertEquals(com.alexs.jobagent.skills.scoring.SkillMatchCalculator.Importance.REQUIRED,group.importance());
+        var term=group.alternatives().getFirst();
+        assertEquals(com.alexs.jobagent.skills.scoring.SkillMatchCalculator.State.BLOCKER,com.alexs.jobagent.skills.scoring.SkillMatchCalculator.Alternative.numeric(term.id(),0,term.target(),term.floor()).state());
+    }
 }

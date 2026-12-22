@@ -373,6 +373,10 @@ class SkillsPipelineIT {
             String correction=new String(java.util.Objects.requireNonNull(stream).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
             jdbc.execute(correction.substring(correction.indexOf("DO $batch_grants$"),correction.indexOf("END $batch_grants$;")+"END $batch_grants$;".length()));
         }
+        try(var stream=getClass().getResourceAsStream("/db/migration/V61__advisory_llm_skills.sql")) {
+            String advisory=new String(java.util.Objects.requireNonNull(stream).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+            jdbc.execute(advisory.substring(advisory.indexOf("DO $grants$")));
+        }
     }
 
     @Test void actualApplicationRoleCapturesAndRefreshesWithOnlyTheAdditiveContract() throws Exception {
