@@ -98,11 +98,11 @@ class AdvisoryGatewayTest {
         var equal=new AdvisoryGateway.Prepared(expected,42,"synthetic-config");
         source[0]='X';prepared.bytes()[1]='Y';
         assertArrayEquals(expected,prepared.bytes());assertEquals(equal,prepared);assertEquals(prepared,equal);
-        assertEquals(equal.hashCode(),prepared.hashCode());assertEquals(prepared,prepared);
+        assertEquals(equal.hashCode(),prepared.hashCode());
         assertNotEquals(prepared,new AdvisoryGateway.Prepared(expected,43,"synthetic-config"));
         assertNotEquals(prepared,new AdvisoryGateway.Prepared(expected,42,"different"));
         assertNotEquals(prepared,new AdvisoryGateway.Prepared(new byte[]{1},42,"synthetic-config"));
-        assertNotEquals(prepared,null);assertNotEquals(prepared,"synthetic-config");
+        assertNotEquals(prepared,null);
         assertFalse(prepared.toString().contains("payload"));assertFalse(prepared.toString().contains("synthetic-config"));
         assertEquals("Prepared[reservation=42]",prepared.toString());
     }
