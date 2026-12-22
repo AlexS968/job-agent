@@ -114,4 +114,53 @@ class AdvisoryContractTest {
         when(client.sendAsync(any(HttpRequest.class),any(HttpResponse.BodyHandler.class))).thenReturn(CompletableFuture.failedFuture(new java.net.http.HttpTimeoutException("synthetic")));
         assertNull(gateway.send(prepared,"synthetic-key").estimatedCost());
     }
+
+    @Test void embeddedVersionsPreservePrefixBoundariesAndOffsets() {
+        for(var item:java.util.Map.of("C++14","14","c++17+","17+","Java 17","17","Java v17","17",
+                "Java VERSION 17.0.2+","17.0.2+","Java  version17","17").entrySet()) {
+            var version=AdvisoryContract.embeddedVersion(item.getKey());
+            assertNotNull(version,item.getKey());assertEquals(item.getValue(),version.text());
+            assertEquals(item.getValue(),item.getKey().substring(version.start(),version.end()));
+            assertEquals(item.getKey().length(),version.end());
+        }
+        for(String name:java.util.List.of("Java17","C#17","C++1234","prefix C++17","Java 1.2.3.4","Java 1234",
+                "Java 17x","Java version","Java v17 extra","Java\t17","Java 17\n","17")) {
+            assertNull(AdvisoryContract.embeddedVersion(name),name);
+        }
+        var source=new SourceDTO("1","rev","C++17 required\nJava version 21.0.2+ preferred");
+        var decoded=contract.decode(extraction(group("SINGLE",term("C++17","C++17 required")),
+            group("SINGLE",term("Java version 21.0.2+","Java version 21.0.2+ preferred"))),source,dictionary);
+        assertTrue(decoded.complete());
+        for(var leaf:decoded.groups().stream().flatMap(g->g.terms().stream()).toList()) {
+            var version=leaf.constraints().stream().filter(c->c.kind()==com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.ConstraintKind.VERSION).findFirst().orElseThrow().evidence();
+            assertEquals(version.text(),source.text().substring(version.start(),version.end()));
+        }
+    }
+    @Test void versionSuffixScanningIsBoundedForLongNearMisses() {
+        String spaces=" ".repeat(100_000);
+        assertTimeout(java.time.Duration.ofSeconds(2),()->{
+            assertNull(AdvisoryContract.embeddedVersion("Java"+spaces+"version x"));
+            assertNull(AdvisoryContract.embeddedVersion("Java"+spaces+"123456"));
+            var version=AdvisoryContract.embeddedVersion("Java"+spaces+"v17.2+");
+            assertNotNull(version);assertEquals("17.2+",version.text());assertEquals(100_005,version.start());
+        });
+    }
+    @Test void rejectsInvalidRootAndIndependentMalformedGroupsWithoutLosingValidEvidence() {
+        var source=new SourceDTO("1","rev","Requirements:\r\nJava required required. Docker preferred. C++ required.\nContact: synthetic@example.invalid");
+        for(String invalid:java.util.List.of("{}","[]","{\"complete\":\"true\",\"groups\":[]}","{\"complete\":true,\"groups\":{}}",
+                "x".repeat(AdvisoryContract.MAX_RESPONSE_BYTES+1),extraction(java.util.Collections.nCopies(65,group("SINGLE",term("Docker","Docker preferred"))).toArray(String[]::new)))) {
+            assertThrows(RuntimeException.class,()->contract.decode(invalid,source,dictionary));
+        }
+        assertFalse(contract.decode(extraction(),source,dictionary).complete());
+        assertFalse(contract.decode(extraction(group("SINGLE",term("Docker","Docker preferred"))).replace("true","false"),source,dictionary).complete());
+        var repeatedCue=term("Java","Java required required").replace("\"cue\":null","\"cue\":\"required\"");
+        var wrongCue=term("Docker","Docker preferred").replace("\"cue\":null","\"cue\":\"missing\"");
+        var invalidName=term(" Docker","Docker preferred");
+        var badKind=term("Docker","Docker preferred").replace("TECHNOLOGY","UNKNOWN");
+        var contact=term("synthetic","Contact: synthetic@example.invalid");
+        var decoded=contract.decode(extraction(group("SINGLE",repeatedCue),group("SINGLE",wrongCue),group("SINGLE",invalidName),
+            group("SINGLE",badKind),group("SINGLE",contact),group("SINGLE",term("C++","C++ required"))),source,dictionary);
+        assertEquals(1,decoded.groups().size());assertFalse(decoded.complete());
+        assertEquals(java.util.List.of("CUE_INVALID","CUE_INVALID","NAME_INVALID","KIND_INVALID","QUOTE_NOT_UNIQUE_OR_EXACT"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
+    }
 }

@@ -12,8 +12,10 @@ import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -36,7 +38,23 @@ public class AdvisoryGateway {
             URI.create("https://api.anthropic.com/v1/messages"));
     }
     AdvisoryGateway(JsonMapper json,HttpClient client,URI endpoint) {this.json=json;this.client=client;this.endpoint=endpoint;}
-    public record Prepared(byte[] bytes,long reservation,String configuration) {}
+    public record Prepared(byte[] bytes,long reservation,String configuration) {
+        public Prepared {
+            bytes=bytes.clone();
+        }
+        @Override public byte[] bytes(){return bytes.clone();}
+        @Override public boolean equals(Object other) {
+            if(this==other)return true;
+            return other instanceof Prepared prepared&&reservation==prepared.reservation
+                &&Objects.equals(configuration,prepared.configuration)&&Arrays.equals(bytes,prepared.bytes);
+        }
+        @Override public int hashCode() {
+            int hash=Arrays.hashCode(bytes);
+            hash=31*hash+Long.hashCode(reservation);
+            return 31*hash+Objects.hashCode(configuration);
+        }
+        @Override public String toString(){return "Prepared[reservation="+reservation+"]";}
+    }
     record RetryAfter(long delaySeconds,Instant notBefore) {}
     public record Result(String content,String reason,Long estimatedCost,Integer inputTokens,Integer outputTokens,String requestId,long latencyMillis,RetryAfter retryAfter) {
         boolean rateLimitRejected(){return "RATE_LIMIT_REJECTED".equals(reason)&&Long.valueOf(0).equals(estimatedCost);}

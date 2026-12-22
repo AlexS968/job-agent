@@ -44,7 +44,7 @@ public final class AdvisoryContract {
     private static final Pattern ALTERNATIVE=Pattern.compile("(?iu)and/or|und/oder|\\b(?:or|oder)\\b");
     // Sentence/list and independent conjunction boundaries, preserving decimal/version dots and and/or.
     private static final Pattern CLAUSE_BOUNDARY=Pattern.compile("(?iu)[;:\\n\\r•]|\\.(?=\\s|$)|\\b(?:and|und)\\b(?!/)");
-    private static final Pattern NAME_VERSION=Pattern.compile("(?iu)(?:^c\\+\\+| +(?:v(?:ersion)? *)?)([0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}\\+?)$");
+    private static final Pattern NAME_VERSION=Pattern.compile("[0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}\\+?\\z");
     private static final Set<String> KINDS=Set.of("TECHNOLOGY","COMPETENCY","LANGUAGE","EDUCATION","CERTIFICATION");
     private final JsonMapper json;
 
@@ -114,10 +114,10 @@ public final class AdvisoryContract {
             QuoteDTO section=precedingSection(source.text(),masked,evidence.start());
             var constraints=new ArrayList<>(lexicons.scanConstraints(evidence,Kind.valueOf(kind),name));
             // Do not lose a version embedded in a model name. Resolution still requires a reviewed base alias.
-            var version=NAME_VERSION.matcher(name);
-            if(kind.equals("TECHNOLOGY")&&version.find()&&constraints.stream().noneMatch(c->c.kind()==ConstraintKind.VERSION)) {
-                int start=evidence.start()+evidence.text().indexOf(name)+version.start(1);
-                constraints.add(new ConstraintDTO(ConstraintKind.VERSION,new QuoteDTO(start,start+version.group(1).length(),version.group(1))));
+            var version=kind.equals("TECHNOLOGY")?embeddedVersion(name):null;
+            if(version!=null&&constraints.stream().noneMatch(c->c.kind()==ConstraintKind.VERSION)) {
+                int start=evidence.start()+evidence.text().indexOf(name)+version.start();
+                constraints.add(new ConstraintDTO(ConstraintKind.VERSION,new QuoteDTO(start,start+version.text().length(),version.text())));
             }
             var leaf=new LeafDTO(Kind.valueOf(kind),name,evidence,section,cue,constraints,true);
             leaves.add(leaf);terms.add(new Term(name,kind,evidence,section,cue,constraints));
@@ -127,6 +127,16 @@ public final class AdvisoryContract {
             source.digest(),Status.PARTIAL,List.of(node)),source);
         validateConnectors(operator,terms,source.text());
         return new Group(operator,List.copyOf(terms));
+    }
+    /** Return the version suffix and its offsets within a skill name, without scanning variable-length prefixes. */
+    static QuoteDTO embeddedVersion(String name) {
+        var version=NAME_VERSION.matcher(name);
+        if(!version.find())return null;
+        String prefix=name.substring(0,version.start());
+        if(!prefix.equalsIgnoreCase("c++")&&!prefix.endsWith(" ")
+                &&!prefix.regionMatches(true,prefix.length()-2," v",0,2)
+                &&!prefix.regionMatches(true,prefix.length()-8," version",0,8))return null;
+        return new QuoteDTO(version.start(),version.end(),version.group());
     }
     private record Position(int start,int end) {}
     private static void validateConnectors(String operator,List<Term> terms,String text) {

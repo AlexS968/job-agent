@@ -90,4 +90,65 @@ class AdvisoryGatewayTest {
             assertTrue(result.rateLimitRejected());assertFalse(result.transientRejection());assertEquals(0L,result.estimatedCost());
         }
     }
+
+    @Test void preparedUsesImmutableContentValueSemanticsAndRedactsPayload() {
+        byte[] source="synthetic private payload".getBytes(StandardCharsets.UTF_8);
+        byte[] expected=source.clone();
+        var prepared=new AdvisoryGateway.Prepared(source,42,"synthetic-config");
+        var equal=new AdvisoryGateway.Prepared(expected,42,"synthetic-config");
+        source[0]='X';prepared.bytes()[1]='Y';
+        assertArrayEquals(expected,prepared.bytes());assertEquals(equal,prepared);assertEquals(prepared,equal);
+        assertEquals(equal.hashCode(),prepared.hashCode());assertEquals(prepared,prepared);
+        assertNotEquals(prepared,new AdvisoryGateway.Prepared(expected,43,"synthetic-config"));
+        assertNotEquals(prepared,new AdvisoryGateway.Prepared(expected,42,"different"));
+        assertNotEquals(prepared,new AdvisoryGateway.Prepared(new byte[]{1},42,"synthetic-config"));
+        assertNotEquals(prepared,null);assertNotEquals(prepared,"synthetic-config");
+        assertFalse(prepared.toString().contains("payload"));assertFalse(prepared.toString().contains("synthetic-config"));
+        assertEquals("Prepared[reservation=42]",prepared.toString());
+    }
+    @Test void confirmedProviderErrorsReleaseOnlyTheExpectedTypedEnvelope() {
+        for(var item:Map.of(400,"invalid_request_error",401,"authentication_error",403,"permission_error",404,"not_found_error",413,"request_too_large",422,"invalid_request_error").entrySet()) {
+            String envelope=BILLING.replace("billing_error",item.getValue());
+            var result=reject(json,item.getKey(),envelope,Map.of());
+            assertTrue(result.configurationFailure());assertEquals(0L,result.estimatedCost());
+            var mismatch=reject(json,item.getKey(),BILLING,Map.of());
+            assertTrue(mismatch.configurationFailure());assertNull(mismatch.estimatedCost());
+        }
+        for(String body:List.of(RATE_LIMIT.replace("synthetic rate limit"," "),RATE_LIMIT.replace("\"message\":\"synthetic rate limit\"","\"message\":1"),
+                RATE_LIMIT.replace("\"message\":\"synthetic rate limit\"","\"message\":\"synthetic\",\"details\":[]"),
+                RATE_LIMIT.replace("\"message\":\"synthetic rate limit\"","\"message\":\"synthetic\",\"details\":{\"error_code\":1}"),
+                RATE_LIMIT.replace("\"message\":\"synthetic rate limit\"","\"message\":\"synthetic\",\"usage\":{}"),
+                RATE_LIMIT.replace("\"message\":\"synthetic rate limit\"","\"message\":\"synthetic\",\"details\":{\"usage\":{}}"))) {
+            var result=reject(json,429,body,Map.of());
+            assertNull(result.estimatedCost());assertFalse(result.transientRejection());
+        }
+    }
+    @Test void invalidSuccessfulResponseKeepsKnownCostButNoExtraction() {
+        String valid="""
+            {"model":"claude-haiku-5-5","stop_reason":"end_turn","usage":{"input_tokens":20,"output_tokens":10,"service_tier":"standard"},"content":[{"type":"text","text":"{}"}]}
+            """;
+        for(String invalid:List.of(valid.replace("claude-haiku-5-5","unexpected"),valid.replace("standard","priority"),
+                valid.replace("end_turn","max_tokens"),valid.replace("\"output_tokens\":10","\"output_tokens\":8193"),
+                valid.replace("[{\"type\":\"text\",\"text\":\"{}\"}]","[]"),valid.replace("[{\"type\":\"text\",\"text\":\"{}\"}]","{}"),
+                valid.replace("\"type\":\"text\"","\"type\":\"tool_use\""),valid.replace("\"text\":\"{}\"","\"text\":123"))) {
+            var result=reject(json,200,invalid,Map.of());assertEquals("INVALID_RESPONSE",result.reason());
+            assertNull(result.content());assertNotNull(result.estimatedCost());assertFalse(result.providerFailure());
+        }
+        for(String invalid:List.of(valid.replace("\"input_tokens\":20","\"input_tokens\":-1"),valid.replace("\"input_tokens\":20","\"input_tokens\":1000001"),valid.replace("\"input_tokens\":20","\"input_tokens\":\"20\""))) {
+            var result=reject(json,200,invalid,Map.of());assertEquals("RESPONSE_UNCONFIRMED",result.reason());assertNull(result.estimatedCost());
+        }
+        var noTier=reject(json,200,valid.replace(",\"service_tier\":\"standard\"",",\"cache_read_input_tokens\":null"),Map.of());
+        assertEquals("{}",noTier.content());assertEquals(7L,noTier.estimatedCost());
+    }
+    @Test @SuppressWarnings("unchecked") void interruptedRequestCancelsAndRetainsUnconfirmedReservation() {
+        HttpClient client=mock(HttpClient.class);var future=new CompletableFuture<HttpResponse<byte[]>>();
+        when(client.sendAsync(any(HttpRequest.class),any(HttpResponse.BodyHandler.class))).thenReturn(future);
+        var gateway=new AdvisoryGateway(json,client,URI.create("https://example.invalid/v1/messages"));
+        Thread.currentThread().interrupt();
+        try {
+            var result=gateway.send(gateway.prepare("Java required"),"synthetic-key");
+            assertEquals("INTERRUPTED",result.reason());assertNull(result.estimatedCost());assertTrue(future.isCancelled());
+            assertTrue(Thread.currentThread().isInterrupted());verify(client).sendAsync(any(HttpRequest.class),any(HttpResponse.BodyHandler.class));
+        }finally{Thread.interrupted();}
+    }
 }
