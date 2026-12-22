@@ -32,10 +32,12 @@ public class ScheduledBatchService {
     private final com.alexs.jobagent.skills.service.SkillsRefreshService skills;
     private final com.alexs.jobagent.skills.service.SkillsDigestService digest;
     private final com.alexs.jobagent.source.service.LinkedInEnrichmentService enrichment;
+    private final com.alexs.jobagent.skills.llm.AdvisoryRefreshService advisory;
 
     public ScheduledBatchService(ScheduledBatchRepository repository, BatchPipelineService pipeline,
                                  EvaluationService evaluations, GmailCutoverService gmail, Clock clock,
-                                 com.alexs.jobagent.source.service.LinkedInEnrichmentService enrichment, com.alexs.jobagent.skills.service.SkillsRefreshService skills, com.alexs.jobagent.skills.service.SkillsDigestService digest) {
+                                 com.alexs.jobagent.source.service.LinkedInEnrichmentService enrichment, com.alexs.jobagent.skills.service.SkillsRefreshService skills, com.alexs.jobagent.skills.service.SkillsDigestService digest,
+                                 com.alexs.jobagent.skills.llm.AdvisoryRefreshService advisory) {
         this.repository = repository;
         this.pipeline = pipeline;
         this.evaluations = evaluations;
@@ -44,6 +46,7 @@ public class ScheduledBatchService {
         this.enrichment = enrichment;
         this.skills = skills;
         this.digest = digest;
+        this.advisory = advisory;
     }
 
     /** One Berlin-date slot for collection and both profile sweeps. */
@@ -79,6 +82,9 @@ public class ScheduledBatchService {
             throw failure;
         }
         // Primary work is durably complete before supplementary work starts.
+        // Preserve at least one minute for existing Skills refresh and digest work.
+        try { LOGGER.info("Advisory refresh: {}",advisory.refreshUntil(deadline.minusSeconds(60))); }
+        catch(RuntimeException failure) { preserveCancellation(failure);LOGGER.warn("ADVISORY_REFRESH_DEFERRED"); }
         try { LOGGER.info("Skills refresh: {}",skills.refreshUntil(deadline)); }
         catch(RuntimeException failure) { preserveCancellation(failure);LOGGER.warn("SKILLS_REFRESH_DEFERRED"); }
         try { LOGGER.info("Skills digest: {}",digest.afterBatch(deadline)); }

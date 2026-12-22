@@ -495,3 +495,13 @@ variable "frontend_bucket_policy_stage" {
     error_message = "The frontend bucket policy stage must be staged or final."
   }
 }
+
+variable "llm_secret_arn" {
+  description = "Optional exact Secrets Manager ARN for advisory extraction, installed under separately reviewed D2 authority."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.llm_secret_arn == null ? true : can(regex("^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$", var.llm_secret_arn))
+    error_message = "An exact Secrets Manager secret ARN is required."
+  }
+}

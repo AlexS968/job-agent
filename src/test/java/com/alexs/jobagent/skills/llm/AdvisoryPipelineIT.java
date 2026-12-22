@@ -1,0 +1,290 @@
+package com.alexs.jobagent.skills.llm;
+
+import com.alexs.jobagent.evaluation.dto.SearchProfileDTO;
+import com.alexs.jobagent.evaluation.service.EvaluationService;
+import com.alexs.jobagent.evaluation.service.ProfileFileService;
+import com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy;
+import com.alexs.jobagent.skills.config.SkillDictionaryConfiguration;
+import com.alexs.jobagent.skills.service.SkillScoreRefresh;
+import com.alexs.jobagent.source.dto.GreenhouseBoardDTO;
+import com.alexs.jobagent.source.dto.GreenhouseListingDTO;
+import com.alexs.jobagent.source.service.GreenhouseIngestionService;
+import com.alexs.jobagent.vacancy.service.CandidateAssessmentPolicy;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@SpringBootTest
+class AdvisoryPipelineIT {
+    private static final PostgreSQLContainer POSTGRES=new PostgreSQLContainer("postgres:17.11-alpine")
+        .withDatabaseName("advisory_test").withUsername("test_user").withPassword("synthetic_test_secret_123");
+    static {POSTGRES.start();}
+    @DynamicPropertySource static void database(DynamicPropertyRegistry r) {
+        r.add("spring.datasource.url",POSTGRES::getJdbcUrl);r.add("spring.datasource.username",POSTGRES::getUsername);r.add("spring.datasource.password",POSTGRES::getPassword);
+    }
+    private static final String ISSUER="https://cognito-idp.us-east-1.amazonaws.com/synthetic";
+    private static final String SUBJECT="advisory-owner";
+    private static final String JAVA="78efb7c7-e1dd-4cfe-ae1f-a886914b2138";
+    @Autowired JdbcTemplate db;
+    @Autowired JsonMapper json;
+    @Autowired GreenhouseIngestionService greenhouse;
+    @Autowired EvaluationService evaluations;
+    @Autowired ProfileFileService profiles;
+    @Autowired CandidateAssessmentPolicy candidate;
+    private void ingest(String id,String text) {ingest(id,text,"Java backend engineer");}
+    private void ingest(String id,String text,String title) {
+        var observed=Instant.now();
+        greenhouse.ingest(new GreenhouseBoardDTO("test-board","Synthetic employer"),new GreenhouseListingDTO(id,title,"Germany",text,
+          "https://boards.greenhouse.io/test-board/jobs/"+id,observed,json.createObjectNode().put("id",id).put("content",text).put("title",title)),observed);
+        var profile=new SearchProfileDTO("alex-de","advisory-fixture-v1","DE",List.of("Java"),List.of("engineer"),List.of(),List.of(),List.of(),false,null);
+        evaluations.evaluate(profiles.loadJson(json.writeValueAsString(profile)),0,100,RuleEvaluationPolicy.VERSION);
+    }
+    private String scalar(String sql){return db.queryForObject(sql,String.class);}
+    private long count(String table){return db.queryForObject("SELECT count(*) FROM "+table,Long.class);}
+    private JsonNode get(long vacancy,long source) {
+        return new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(db.getDataSource())).execute(tx->{
+            db.execute("SET LOCAL ROLE job_agent_page_reader");
+            return json.readTree(db.queryForObject("SELECT skill_llm_read(?,?,'alex-de',?,?,0,20)::text",String.class,ISSUER,SUBJECT,vacancy,source));
+        });
+    }
+    private JsonNode decide(long vacancy,long source,String name,String action,String target) {
+        var request=json.createObjectNode().put("action","skills_llm_dictionary").put("profile","alex-de").put("requestId",UUID.randomUUID().toString())
+          .put("expectedRevision",scalar("SELECT dictionary_revision::text FROM skill_llm_settings"));
+        request.putObject("payload").put("vacancyId",vacancy).put("sourceId",source).put("extractionId",get(vacancy,source).path("extractionId").asString())
+          .put("nameKey",name).put("decision",action).put("targetSkillId",target);
+        return new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(db.getDataSource())).execute(tx->{
+            db.execute("SET LOCAL ROLE job_agent_feedback_writer");
+            var first=json.readTree(db.queryForObject("SELECT skill_llm_dictionary_write(?,?,?::jsonb)::text",String.class,ISSUER,SUBJECT,request.toString()));
+            var again=json.readTree(db.queryForObject("SELECT skill_llm_dictionary_write(?,?,?::jsonb)::text",String.class,ISSUER,SUBJECT,request.toString()));
+            assertTrue(first.path("saved").asBoolean());assertTrue(again.path("replayed").asBoolean());assertEquals(first.path("revision"),again.path("revision"));return first;
+        });
+    }
+    private void installRuntimeRole() throws Exception {
+        db.execute("CREATE ROLE job_agent_app LOGIN PASSWORD 'synthetic_app_secret_123';CREATE ROLE job_agent_page_reader;CREATE ROLE job_agent_feedback_writer;GRANT USAGE ON SCHEMA public TO job_agent_app,job_agent_page_reader,job_agent_feedback_writer");
+        for(String filename:List.of("V50__dictionary_skill_inventory.sql","V57__versioned_skill_assessments.sql","V58__scoped_skill_comparison_dependencies.sql","V61__advisory_llm_skills.sql")) {
+            String anchor=filename.startsWith("V57")||filename.startsWith("V58")?"$batch_grants$":"$grants$";
+            try(var stream=getClass().getResourceAsStream("/db/migration/"+filename)) {
+                String migration=new String(java.util.Objects.requireNonNull(stream).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                db.execute(migration.substring(migration.indexOf("DO "+anchor),migration.indexOf("END "+anchor+";")+anchor.length()+5));
+            }
+        }
+    }
+    @Test void boundedBatchDiscoveryAndReassessmentUseStoredEvidence() throws Exception {
+        db.queryForObject("SELECT bootstrap_owner_account(?,?)",UUID.class,ISSUER,SUBJECT);
+        db.execute("SELECT telegram_start_corrected_intake()");
+        db.update("UPDATE skills_config SET source_ceiling=0");
+        db.update("INSERT INTO skill_match_accounts(namespace,activated_at) SELECT DISTINCT namespace,statement_timestamp() FROM skills_refresh_scopes()");
+        String description="Requirements:\nJava required\nNewDB required\nNewJava preferred\nOtherDB preferred";
+        ingest("0",description+"\nPre-activation source.");
+        long historical=db.queryForObject("SELECT id FROM source_items",Long.class);
+        assertEquals(1,count("skill_llm_work"));
+        var gateway=mock(AdvisoryGateway.class);var real=new AdvisoryGateway(json);
+        when(gateway.prepare(anyString())).thenAnswer(call->real.prepare(call.getArgument(0)));
+        String content="""
+            {"complete":true,"groups":[
+             {"operator":"SINGLE","terms":[{"name":"Java","kind":"TECHNOLOGY","quote":"Java required","cue":"required"}]},
+             {"operator":"SINGLE","terms":[{"name":"NewDB","kind":"TECHNOLOGY","quote":"NewDB required","cue":"required"}]},
+             {"operator":"SINGLE","terms":[{"name":"NewJava","kind":"TECHNOLOGY","quote":"NewJava preferred","cue":"preferred"}]},
+             {"operator":"SINGLE","terms":[{"name":"OtherDB","kind":"TECHNOLOGY","quote":"OtherDB preferred","cue":"preferred"}]}]}
+            """;
+        when(gateway.send(any(),anyString())).thenReturn(new AdvisoryGateway.Result(content,null,7L,20,10,"req_synthetic",1,null));
+        var credential=mock(AdvisoryCredential.class);when(credential.availableKey()).thenReturn("synthetic-key");
+        installRuntimeRole();
+        try(var datasource=new SingleConnectionDataSource(POSTGRES.getJdbcUrl(),"job_agent_app","synthetic_app_secret_123",true)) {
+        var runtimeJdbc=new JdbcTemplate(datasource);
+        var repository=new AdvisoryRepository(runtimeJdbc,new DataSourceTransactionManager(datasource),json,candidate);
+        var scoring=new SkillScoreRefresh(runtimeJdbc,json,new SkillDictionaryConfiguration().reviewedSkillDictionary(),Clock.systemUTC());
+        var service=new AdvisoryRefreshService(repository,gateway,credential,new AdvisoryComparison(scoring,json),Clock.systemUTC());
+        assertEquals(0,service.refreshUntil(Instant.now().plusSeconds(90)).attempts());verifyNoInteractions(credential);
+        // An intake transaction begun before activation may deliver its capture after the cutoff.
+        var inserted=new java.util.concurrent.CountDownLatch(1);var activated=new java.util.concurrent.CountDownLatch(1);
+        try(var concurrency=java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var delayed=concurrency.submit(()->new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(db.getDataSource())).execute(tx->{
+                long delayedSource=db.queryForObject("""
+                    INSERT INTO source_items(source_namespace,source_item_id,listing_namespace,listing_id,original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest)
+                    SELECT source_namespace,source_item_id||'-delayed',listing_namespace,listing_id||'-delayed',original_url,fetched_at,raw_payload,input_version,normalization_version,input_digest,content_digest
+                    FROM source_items WHERE id=? RETURNING id
+                    """,Long.class,historical);
+                inserted.countDown();
+                try {if(!activated.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("Fixture activation timeout");}
+                catch(InterruptedException error){Thread.currentThread().interrupt();throw new IllegalStateException(error);}
+                db.update("INSERT INTO skill_public_requirements(source_id,source_revision,source_text,source_digest,status,extractor_version) SELECT id,content_digest,'Java required',?,'PENDING','synthetic' FROM source_items WHERE id=?",AdvisoryContract.sha("Java required"),delayedSource);
+                return delayedSource;
+            }));
+            try {
+                assertTrue(inserted.await(10,java.util.concurrent.TimeUnit.SECONDS));
+                db.update("UPDATE skill_llm_settings SET enabled=true,price_reviewed_through=current_date+1,validation_attempt_limit=1");
+            } finally {activated.countDown();}
+            assertEquals("PRE_ACTIVATION",scalar("SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id="+delayed.get(15,java.util.concurrent.TimeUnit.SECONDS)));
+        }
+        ingest("1",description);
+        long source=db.queryForObject("SELECT max(id) FROM source_items",Long.class),vacancy=db.queryForObject("SELECT max(id) FROM vacancies",Long.class);
+        assertEquals(1,service.refreshUntil(Instant.now().plusSeconds(90)).attempts());
+        assertEquals("PRE_ACTIVATION",scalar("SELECT status FROM skill_llm_work WHERE source_id="+historical));
+        assertEquals("CURRENT",get(vacancy,source).path("state").asString());
+        assertEquals(1,count("skill_llm_attempts"));
+        var evidenceA=get(vacancy,source);String extraction=evidenceA.path("extractionId").asString();
+        String attemptsBefore=scalar("SELECT jsonb_agg(to_jsonb(a) ORDER BY claim)::text FROM skill_llm_attempts a");
+        String budgetBefore=scalar("SELECT jsonb_agg(to_jsonb(b) ORDER BY period)::text FROM skill_llm_budget b");
+        String newTitle="Senior Java backend engineer";
+        ingest("1",description,newTitle);
+        long recaptured=db.queryForObject("SELECT max(id) FROM source_items",Long.class);
+        assertNotEquals(source,recaptured);assertEquals(vacancy,db.queryForObject("SELECT vacancy_id FROM vacancy_sources WHERE source_item_id=?",Long.class,recaptured));
+        assertEquals("DUPLICATE",scalar("SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id="+recaptured));
+        var evidenceB=get(vacancy,recaptured);assertEquals("CURRENT",evidenceB.path("state").asString());
+        assertEquals(extraction,evidenceB.path("extractionId").asString());assertEquals(recaptured,evidenceB.path("sourceId").asLong());
+        assertNotEquals(evidenceA.path("sourceRevision"),evidenceB.path("sourceRevision"));assertTrue(evidenceB.path("comparisonStale").asBoolean());
+        assertEquals("PENDING_REFRESH",evidenceB.path("items").get(0).path("matchState").asString());
+        source=recaptured;
+        String newId=decide(vacancy,source,"newdb","ACCEPT",null).path("skillId").asString();
+        decide(vacancy,source,"newjava","LINK",JAVA);decide(vacancy,source,"otherdb","REJECT",null);
+        assertEquals("dictionary-b-v1",scalar("SELECT dictionary_version FROM skills_config"));
+        var assessment=json.createObjectNode().put("action","skills_v2_assess").put("profile","alex-de").put("skillId",newId)
+          .put("requestId",UUID.randomUUID().toString()).put("expectedRevision",scalar("SELECT revision::text FROM skill_match_accounts"));
+        var payload=assessment.putObject("payload").put("scale","v2.0").put("level",3).put("source","self").put("dictionaryVersion","dictionary-b-v1");
+        payload.putNull("classification").putNull("fact").putArray("from");
+        assertEquals("true",db.queryForObject("SELECT skills_match_write(?,?,?::jsonb)->>'saved'",String.class,ISSUER,SUBJECT,assessment.toString()));
+        var stale=get(vacancy,source);assertEquals("CURRENT",stale.path("state").asString());assertTrue(stale.path("comparisonStale").asBoolean());
+        assertEquals("PENDING_REFRESH",stale.path("items").get(1).path("matchState").asString());
+        assertEquals(newId,stale.path("items").get(1).path("alternatives").get(0).path("skillId").asString());
+        assertEquals(0,service.refreshUntil(Instant.now().plusSeconds(90)).attempts());
+        var compared=get(vacancy,source);assertEquals("CURRENT",compared.path("state").asString());assertFalse(compared.path("comparisonStale").asBoolean());
+        assertEquals(recaptured,db.queryForObject("SELECT context_source_id FROM skill_llm_comparisons WHERE profile_id='alex-de' AND work_id=?::bigint",Long.class,extraction));
+        assertEquals(newTitle,db.queryForObject("SELECT context_title FROM skill_llm_comparisons WHERE profile_id='alex-de' AND work_id=?::bigint",String.class,extraction));
+        assertEquals(compared.path("sourceRevision").asString(),db.queryForObject("SELECT context_source_revision FROM skill_llm_comparisons WHERE profile_id='alex-de' AND work_id=?::bigint",String.class,extraction));
+        assertEquals(attemptsBefore,scalar("SELECT jsonb_agg(to_jsonb(a) ORDER BY claim)::text FROM skill_llm_attempts a"));
+        assertEquals(budgetBefore,scalar("SELECT jsonb_agg(to_jsonb(b) ORDER BY period)::text FROM skill_llm_budget b"));
+        assertEquals("DUPLICATE",scalar("SELECT status FROM skill_llm_work WHERE source_id="+recaptured));
+        var terms=compared.path("items");assertEquals(newId,terms.get(1).path("alternatives").get(0).path("skillId").asString());
+        assertEquals("MET",terms.get(1).path("alternatives").get(0).path("matchState").asString());
+        assertEquals(JAVA,terms.get(2).path("alternatives").get(0).path("skillId").asString());
+        assertEquals("REJECTED",terms.get(3).path("alternatives").get(0).path("suggestionState").asString());
+        verify(gateway,times(1)).send(any(),anyString());
+        ingest("2",description+"\nA second synthetic vacancy.");
+        assertEquals(0,service.refreshUntil(Instant.now().plusSeconds(90)).attempts());
+        assertEquals(1,count("skill_llm_work WHERE status='PENDING'"));
+        db.update("UPDATE skill_llm_settings SET validation_attempt_limit=NULL");
+        assertEquals(1,service.refreshUntil(Instant.now().plusSeconds(90)).attempts());
+        assertEquals(2,count("skill_llm_attempts"));
+        assertEquals(2,count("skill_llm_work WHERE status='READY'"));
+        assertEquals("14",scalar("SELECT estimated_micro_usd::text FROM skill_llm_budget WHERE period LIKE 'day:%'"));
+        verify(gateway,times(2)).send(any(),anyString());
+        ingest("3",description+"\nThird synthetic vacancy.");ingest("4",description+"\nFourth synthetic vacancy.");
+        while(repository.screenNext()) { }
+        long reservation=real.prepare(description+"\nFourth synthetic vacancy.").reservation();
+        db.update("UPDATE skill_llm_settings SET daily_micro_usd=?",14+reservation);
+        var day=java.time.LocalDate.now(java.time.ZoneId.of("Europe/Berlin"));
+        var secondDataSource=new org.springframework.jdbc.datasource.DriverManagerDataSource(POSTGRES.getJdbcUrl(),"job_agent_app","synthetic_app_secret_123");
+        var secondRepo=new AdvisoryRepository(new JdbcTemplate(secondDataSource),new DataSourceTransactionManager(secondDataSource),json,candidate);
+        try(var concurrency=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var start=new java.util.concurrent.CountDownLatch(1);
+            var a=concurrency.submit(()->{start.await();return repository.claim(day,gateway);});
+            var b=concurrency.submit(()->{start.await();return secondRepo.claim(day,gateway);});
+            start.countDown();
+            int admitted=(a.get(15,java.util.concurrent.TimeUnit.SECONDS)!=null?1:0)+(b.get(15,java.util.concurrent.TimeUnit.SECONDS)!=null?1:0);
+            assertEquals(1,admitted);
+        }
+        assertEquals(3,count("skill_llm_attempts"));
+        assertEquals(1,count("skill_llm_work WHERE status='CLAIMED'"));
+        db.update("UPDATE skill_llm_work SET lease_until=statement_timestamp()-interval '1 second' WHERE status='CLAIMED'");
+        repository.expire();
+        assertEquals(1,count("skill_llm_work WHERE status='UNCERTAIN'"));
+        assertEquals(Long.toString(14+reservation),scalar("SELECT reserved_micro_usd::text FROM skill_llm_budget WHERE period LIKE 'day:%'"));
+        assertNull(repository.claim(day,gateway));
+        db.update("UPDATE skill_llm_settings SET daily_micro_usd=300000");
+        db.update("UPDATE skill_llm_settings SET validation_attempt_limit=3");
+        assertNull(repository.claim(day,gateway));
+        db.update("UPDATE skill_llm_settings SET validation_attempt_limit=NULL");
+        var retryClaim=repository.claim(day,gateway);assertNotNull(retryClaim);
+        long work=retryClaim.source().workId();
+        var before=db.queryForObject("SELECT clock_timestamp()",java.sql.Timestamp.class).toInstant();
+        finishRejection(repository,retryClaim,AdvisoryGatewayTest.reject(json,429,AdvisoryGatewayTest.RATE_LIMIT,Map.of("retry-after",List.of("7200"))),true);
+        assertEquals("PROVIDER_REJECTED",scalar("SELECT outcome FROM skill_llm_attempts WHERE claim='"+retryClaim.token()+"'"));
+        assertFalse(db.queryForObject("SELECT retry_after FROM skill_llm_work WHERE id=?",java.sql.Timestamp.class,work).toInstant().isBefore(before.plusSeconds(7200)));
+        assertNull(repository.claim(day,gateway));
+        makeRetryDue(work);
+        var secondRetry=repository.claim(day,gateway);assertNotNull(secondRetry);assertEquals(work,secondRetry.source().workId());
+        before=db.queryForObject("SELECT clock_timestamp()",java.sql.Timestamp.class).toInstant();
+        finishRejection(repository,secondRetry,AdvisoryGatewayTest.reject(json,429,AdvisoryGatewayTest.RATE_LIMIT,Map.of("retry-after",List.of("later"))),true);
+        assertFalse(db.queryForObject("SELECT retry_after FROM skill_llm_work WHERE id=?",java.sql.Timestamp.class,work).toInstant().isBefore(before.plusSeconds(3600)));
+        assertNull(repository.claim(day,gateway));
+        makeRetryDue(work);
+        var finalRetry=repository.claim(day,gateway);assertNotNull(finalRetry);assertEquals(work,finalRetry.source().workId());
+        finishRejection(repository,finalRetry,AdvisoryGatewayTest.reject(json,429,AdvisoryGatewayTest.RATE_LIMIT,Map.of()),true);
+        assertEquals(3L,db.queryForObject("SELECT count(*) FROM skill_llm_attempts WHERE work_id=?",Long.class,work));
+        assertTerminalRejection(finalRetry,"PROVIDER_REJECTED");assertNull(repository.claim(day,gateway));
+
+        ingest("5",description+"\nSynthetic confirmed billing rejection.");
+        while(repository.screenNext()) { }
+        var billingClaim=repository.claim(day,gateway);assertNotNull(billingClaim);
+        finishRejection(repository,billingClaim,AdvisoryGatewayTest.reject(json,402,AdvisoryGatewayTest.BILLING,Map.of()),true);
+        assertTerminalRejection(billingClaim,"CONFIGURATION_FAILED");
+        ingest("6",description+"\nSynthetic ambiguous billing rejection.");
+        while(repository.screenNext()) { }
+        assertFalse(repository.enabled(day));assertNull(repository.claim(day,gateway));
+        db.update("UPDATE skill_llm_settings SET provider_resume_at=clock_timestamp()");
+        var ambiguousClaim=repository.claim(day,gateway);assertNotNull(ambiguousClaim);
+        finishRejection(repository,ambiguousClaim,AdvisoryGatewayTest.reject(json,402,"{}",Map.of()),false);
+        assertTerminalRejection(ambiguousClaim,"CONFIGURATION_FAILED");assertFalse(repository.enabled(day));
+        ingest("7",description+"\nSynthetic provider spending limit.");
+        while(repository.screenNext()) { }
+        assertNull(repository.claim(day,gateway));
+        db.update("UPDATE skill_llm_settings SET provider_resume_at=clock_timestamp()");
+        var spendClaim=repository.claim(day,gateway);assertNotNull(spendClaim);
+        finishRejection(repository,spendClaim,AdvisoryGatewayTest.reject(json,429,AdvisoryGatewayTest.SPEND_LIMIT,Map.of("retry-after",List.of("10"))),true);
+        assertTerminalRejection(spendClaim,"CONFIGURATION_FAILED");assertFalse(repository.enabled(day));
+        ingest("8",description+"\nSynthetic provider retry veto.");
+        while(repository.screenNext()) { }
+        assertNull(repository.claim(day,gateway));
+        db.update("UPDATE skill_llm_settings SET provider_resume_at=clock_timestamp()");
+        var vetoClaim=repository.claim(day,gateway);assertNotNull(vetoClaim);
+        finishRejection(repository,vetoClaim,AdvisoryGatewayTest.reject(json,429,AdvisoryGatewayTest.RATE_LIMIT,Map.of("x-should-retry",List.of("false"))),true);
+        assertTerminalRejection(vetoClaim,"PROVIDER_REJECTED");assertTrue(repository.enabled(day));assertNull(repository.claim(day,gateway));
+
+        ingest("9",description+"\nSynthetic date based delay.");
+        while(repository.screenNext()) { }
+        var dateClaim=repository.claim(day,gateway);assertNotNull(dateClaim);
+        var requested=Instant.now().plusSeconds(7200).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        String date=java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(requested.atZone(java.time.ZoneOffset.UTC));
+        finishRejection(repository,dateClaim,AdvisoryGatewayTest.reject(json,429,AdvisoryGatewayTest.RATE_LIMIT,Map.of("retry-after",List.of(date))),true);
+        assertFalse(db.queryForObject("SELECT retry_after FROM skill_llm_work WHERE id=?",java.sql.Timestamp.class,dateClaim.source().workId()).toInstant().isBefore(requested));
+        assertNull(repository.claim(day,gateway));
+        verify(gateway,times(2)).send(any(),anyString());
+        }
+    }
+
+    private void makeRetryDue(long work) {
+        db.update("UPDATE skill_llm_work SET retry_after=statement_timestamp()-interval '1 second' WHERE id=?",work);
+    }
+    private void finishRejection(AdvisoryRepository repository,AdvisoryRepository.Claim claim,AdvisoryGateway.Result result,boolean release) {
+        long dayReserved=db.queryForObject("SELECT reserved_micro_usd FROM skill_llm_budget WHERE period=?",Long.class,claim.day());
+        long monthReserved=db.queryForObject("SELECT reserved_micro_usd FROM skill_llm_budget WHERE period=?",Long.class,claim.month());
+        var ledgerBefore=db.queryForList("SELECT estimated_micro_usd FROM skill_llm_budget WHERE period IN(?,?) ORDER BY period",Long.class,claim.day(),claim.month());
+        repository.finish(claim,result,null);
+        long released=release?claim.request().reservation():0;
+        assertEquals(dayReserved-released,db.queryForObject("SELECT reserved_micro_usd FROM skill_llm_budget WHERE period=?",Long.class,claim.day()));
+        assertEquals(monthReserved-released,db.queryForObject("SELECT reserved_micro_usd FROM skill_llm_budget WHERE period=?",Long.class,claim.month()));
+        assertEquals(ledgerBefore,db.queryForList("SELECT estimated_micro_usd FROM skill_llm_budget WHERE period IN(?,?) ORDER BY period",Long.class,claim.day(),claim.month()));
+        assertEquals(release?0L:null,db.queryForObject("SELECT estimated_micro_usd FROM skill_llm_attempts WHERE claim=?",Long.class,claim.token()));
+    }
+    private void assertTerminalRejection(AdvisoryRepository.Claim claim,String outcome) {
+        assertEquals(outcome,db.queryForObject("SELECT outcome FROM skill_llm_attempts WHERE claim=?",String.class,claim.token()));
+        assertEquals("FAILED",db.queryForObject("SELECT status FROM skill_llm_work WHERE id=?",String.class,claim.source().workId()));
+        assertNull(db.queryForObject("SELECT retry_after FROM skill_llm_work WHERE id=?",java.sql.Timestamp.class,claim.source().workId()));
+    }
+}

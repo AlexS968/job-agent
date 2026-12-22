@@ -25,7 +25,9 @@ import com.alexs.jobagent.source.service.SourceVerificationService;
 import com.alexs.jobagent.source.service.DiscoveryLeadPolicy;
 import com.alexs.jobagent.vacancy.service.CandidateAssessmentService;
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -97,7 +99,7 @@ class SourceDiscoveryIT {
             search.recordCandidate(attempt, url, kind.name(), kind.priority());
         }
         var claims = new org.springframework.transaction.support.TransactionTemplate(manager)
-                .execute(status -> new SourceRegistryRepository(jdbc).claimDiscoveryBatch(Clock.systemUTC().instant(), 5));
+                .execute(status -> new SourceRegistryRepository(jdbc).claimDiscoveryBatch(databaseNow(), 5));
         assertEquals(List.of(ATS, "https://jobs.lever.co/acme/42",
                         "https://acme.example/roles/42", "https://careers.greenhouse.com.example/jobs"),
                 claims.stream().map(com.alexs.jobagent.source.dto.DiscoveryClaimDTO::candidateUrl).toList());
@@ -491,7 +493,7 @@ class SourceDiscoveryIT {
         com.alexs.jobagent.source.dto.DiscoveryClaimDTO stale = null;
         for (int i = 0; i < 3; i++) {
             var claims = new org.springframework.transaction.support.TransactionTemplate(manager)
-                    .execute(status -> repository.claimDiscoveryBatch(clock.instant(), 1));
+                    .execute(status -> repository.claimDiscoveryBatch(databaseNow(), 1));
             assertEquals(1, claims.size());
             if (stale == null) {
                 stale = claims.getFirst();
@@ -500,7 +502,7 @@ class SourceDiscoveryIT {
                     + "WHERE id = ?", claims.getFirst().id());
         }
         var noFourth = new org.springframework.transaction.support.TransactionTemplate(manager)
-                .execute(status -> repository.claimDiscoveryBatch(clock.instant(), 1));
+                .execute(status -> repository.claimDiscoveryBatch(databaseNow(), 1));
         assertTrue(noFourth.isEmpty());
         assertEquals("RETRY_EXHAUSTED", jdbc.queryForObject("SELECT verification_reason "
                 + "FROM source_discovery_candidates WHERE id = ?", String.class, stale.id()));
@@ -508,6 +510,11 @@ class SourceDiscoveryIT {
         var oldClaim = stale;
         assertThrows(IllegalStateException.class, () -> verifier.verifyAutomatic(oldClaim));
         assertEquals(1, count("verified_source_registry"));
+    }
+
+    private Instant databaseNow() {
+        // Claim readiness is based on timestamps assigned by PostgreSQL.
+        return jdbc.queryForObject("SELECT clock_timestamp()", Timestamp.class).toInstant();
     }
 
     private SourceDiscoveryService discovery(SourceVerificationService verifier, Clock clock) {

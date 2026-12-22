@@ -344,3 +344,22 @@ multi-letter aliases. In `Java+Kotlin`, Java is retained but Kotlin is no longer
 matched. This compact notation is rare in postings. A future narrow correction
 could restrict the extra symbol boundary to single-letter aliases. Do not expand
 the current C++ fix or change its tests to claim this case is covered.
+
+
+## BUG-010 — Flat vacancy representation can reduce skill evidence
+
+Status: focused correction prepared locally; release and real-source acceptance
+pending. The LinkedIn Bright Data adapter formerly passed `.text()` into both
+primary storage and supplementary capture, losing headings and line structure.
+The new supplementary capture preserves public HTML structure or original plain
+lines, while the existing primary description identity and previously stored
+source revisions remain unchanged. `DictionaryRequirementScanner` has a distinct
+2,048-character evaluation line guard; active production `ScoringRequirements`
+does not share that guard. The evaluation scanner result cannot be attributed to
+the active v2 algorithm. No historical recapture or real vacancy was processed.
+The focused correction proved structured About You/C++14 evidence is
+REQUIRED and yields a BLOCKER at owner level zero under active ScoringRequirements.
+The isolated SQL regression preserved historical calculation rows. Future
+source exclusions can change as a consequence of the intended structural
+correction. Live capture acceptance remains pending. See
+[production LLM correction handoff](PRODUCTION_LLM_CORRECTIONS.md).

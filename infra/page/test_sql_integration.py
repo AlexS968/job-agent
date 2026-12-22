@@ -4291,6 +4291,8 @@ CREATE FUNCTION public.skills_acl_unrelated_probe() RETURNS integer LANGUAGE sql
         statements += "RESET ROLE;"
         # Execute the actual release grant list and its post-install boundary query.
         entries = contracts()
+        if sql("SELECT to_regclass('public.skill_llm_settings') IS NOT NULL;") == ['f']:
+            entries = [entry for entry in entries if 'skill_llm_' not in entry['grant']]
         for entry in entries:
             statements += entry['grant'] + ";"
         statements += query(entries) + ";"

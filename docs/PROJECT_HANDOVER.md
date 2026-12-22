@@ -1,5 +1,17 @@
 # Job Agent — Project Handover Summary
 
+## December 21, 2026 — Production LLM advisory implementation (local review)
+
+The owner approved advisory Claude Haiku 5.5 extraction and dynamic dictionary
+expansion with the deterministic v2 dictionary pinned. The backend V61 and
+React implementation are prepared on separate branches for independent review.
+Focused offline and isolated PostgreSQL results are in [the handoff](PRODUCTION_LLM_HANDOFF.md).
+The consolidated D1–D3/F1–F10 correction and focused checks are in
+[the targeted re-review handoff](PRODUCTION_LLM_CORRECTIONS.md).
+Production activation, D2 IAM installation, connected browser verification, normal
+CI/CD and owner acceptance remain pending. The completed model comparison and
+its publication are separate from production integration.
+
 ## December 19, 2026 — B2 final independent delivery
 
 Production B1 `b202bb0ac6676d4ed1a638b2e239f78fcf8a47ef` succeeded in [50531483436](https://github.com/AlexS968/job-agent/actions/runs/50531483436); S0 cleanup and

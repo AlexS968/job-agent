@@ -1752,6 +1752,7 @@ def read_feedback_history(event, client):
 
 # These exact parameterized statements are also executed by the runtime-role SQL tests.
 SKILLS_READ_SQL = """SELECT public.skills_read(:issuer,:subject,:scope,:action,CAST(:args AS jsonb),:legacy_owner)::text"""
+LLM_CARD_READ_SQL = "SELECT public.skill_llm_read(:issuer,:subject,:scope,:vacancy,:source,:offset,:limit)::text"
 SKILLS_WRITE_SQL = """SELECT public.skills_inventory_write(:issuer,:subject,:scope,CAST(:request AS uuid),
  CAST(:expected AS uuid),CAST(:skill AS uuid),CAST(:payload AS jsonb))::text"""
 SKILL_LEVELS = ("NOT_ASSESSED", "NONE", "BASIC", "GOOD", "EXCELLENT")
@@ -1869,18 +1870,19 @@ def read_skills(event, client):
             raise ValueError("Invalid query fields")
         scope = query.get("profile", "alex-de")
         action = query.get("action", "inventory")
-        if scope not in SKILL_SCOPES or action not in ("inventory", "demand", "assessment", "history", "card", "priorities"):
+        if scope not in SKILL_SCOPES or action not in ("inventory", "demand", "assessment", "history", "card", "priorities", "llm_card"):
             raise ValueError("Invalid scope or action")
-        args = {"offset": integer(query.get("offset", "0"), 0, 1024 if action == "card" else MAX_OFFSET), "limit": integer(query.get("limit", "20"), 1, MAX_PAGE)}
+        args = {"offset": integer(query.get("offset", "0"), 0, 1024 if action in ("card", "llm_card") else MAX_OFFSET), "limit": integer(query.get("limit", "20"), 1, MAX_PAGE)}
         if action in ("assessment", "history"):
             args["skillId"] = skills_uuid(query["skillId"])
         elif "skillId" in query:
             raise ValueError("Unexpected skill identity")
-        if action == "card":
+        if action in ("card", "llm_card"):
             if scope == "ALL": raise ValueError("Comparison requires one profile")
             args["vacancyId"] = integer(query["vacancyId"], 1, 9007199254740991)
             args["sourceId"] = integer(query["sourceId"], 1, 9007199254740991)
             if "expectedCalculationId" in query:
+                if action != "card": raise ValueError("Unexpected calculation identity")
                 integer(query["expectedCalculationId"],1,9007199254740991)
                 args["expectedCalculationId"]=query["expectedCalculationId"]
         elif "vacancyId" in query or "sourceId" in query or "expectedCalculationId" in query:
@@ -1889,9 +1891,10 @@ def read_skills(event, client):
         return response(400, {"code": "SKILLS_INVALID", "error": "Choose a supported skills scope, action and page."})
     try:
         records = client.execute_statement(resourceArn=os.environ["DB_CLUSTER_ARN"], secretArn=os.environ["DB_READER_SECRET_ARN"],
-            database="job_agent", sql=SKILLS_READ_SQL, parameters=[parameter("issuer", session_context(event)["issuer"]),
-                parameter("subject", owner_subject(event)), parameter("scope", scope), parameter("action", action),
-                parameter("args", json.dumps(args)), parameter("legacy_owner", os.environ.get("LEGACY_FEEDBACK_OWNER_SUB", ""))]).get("records", [])
+            database="job_agent", sql=(LLM_CARD_READ_SQL if action == "llm_card" else SKILLS_READ_SQL),
+            parameters=[parameter("issuer", session_context(event)["issuer"]), parameter("subject", owner_subject(event)), parameter("scope", scope)] + (
+                [parameter("vacancy", args["vacancyId"]), parameter("source", args["sourceId"]), parameter("offset", args["offset"]), parameter("limit", args["limit"])] if action == "llm_card" else
+                [parameter("action", action), parameter("args", json.dumps(args)), parameter("legacy_owner", os.environ.get("LEGACY_FEEDBACK_OWNER_SUB", ""))])).get("records", [])
         if len(records) != 1:
             raise ValueError("Missing skills result")
         body = json.loads(cell_value(records[0][0]))
@@ -1934,6 +1937,7 @@ def write_skills(event, client):
 
 
 SKILLS_V2_WRITE_SQL = """SELECT public.skills_match_write(:issuer,:subject,CAST(:request AS jsonb))::text"""
+LLM_DICTIONARY_WRITE_SQL = "SELECT public.skill_llm_dictionary_write(:issuer,:subject,CAST(:request AS jsonb))::text"
 
 
 def write_skills_v2(event, client, data):
@@ -1948,11 +1952,26 @@ def write_skills_v2(event, client, data):
             raise ValueError("Invalid assessment")
         skills_uuid(data["requestId"], request=True)
         skills_uuid(data["expectedRevision"])
+        if data["action"] == "skills_llm_dictionary":
+            payload = data["payload"]
+            if data["profile"] == "ALL" or set(payload) != {"vacancyId", "sourceId", "extractionId", "nameKey", "decision", "targetSkillId"}:
+                raise ValueError("Invalid discovery decision")
+            for field in ("vacancyId", "sourceId"):
+                if type(payload[field]) is not int or not 1 <= payload[field] <= 9007199254740991:
+                    raise ValueError("Invalid source identity")
+            integer(payload["extractionId"], 1, 9007199254740991)
+            if not isinstance(payload["nameKey"], str) or not 1 <= len(payload["nameKey"]) <= 80 or payload["decision"] not in ("ACCEPT", "LINK", "REJECT"):
+                raise ValueError("Invalid suggestion")
+            if payload["decision"] == "LINK":
+                skills_uuid(payload["targetSkillId"])
+            elif payload["targetSkillId"] is not None:
+                raise ValueError("Unexpected link identity")
     except (ValueError, KeyError, TypeError):
         return response(400, {"code": "SKILLS_INVALID", "error": "Invalid assessment request."})
     try:
         records = client.execute_statement(resourceArn=os.environ["DB_CLUSTER_ARN"],
-            secretArn=os.environ["DB_FEEDBACK_SECRET_ARN"], database="job_agent", sql=SKILLS_V2_WRITE_SQL,
+            secretArn=os.environ["DB_FEEDBACK_SECRET_ARN"], database="job_agent",
+            sql=(LLM_DICTIONARY_WRITE_SQL if data["action"] == "skills_llm_dictionary" else SKILLS_V2_WRITE_SQL),
             parameters=[parameter("issuer", session_context(event)["issuer"]), parameter("subject", owner_subject(event)),
                         parameter("request", json.dumps(data))]).get("records", [])
         if len(records) != 1:
@@ -1973,7 +1992,7 @@ def write_page_request(event, client):
             data = skills_json(body)
             if isinstance(data, dict) and data.get("action") == "skills_inventory":
                 return write_skills(event, client)
-            if isinstance(data, dict) and data.get("action") in ("skills_v2_assess", "skills_v2_activate", "skills_v2_override", "skills_v2_classify"):
+            if isinstance(data, dict) and data.get("action") in ("skills_v2_assess", "skills_v2_activate", "skills_v2_override", "skills_v2_classify", "skills_llm_dictionary"):
                 return write_skills_v2(event, client, data)
     except (ValueError, TypeError, UnicodeError):
         return response(400, {"error": "Invalid request fields"})

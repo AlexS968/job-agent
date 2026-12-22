@@ -1,1 +1,6 @@
-{}
+{
+  "V61__advisory_llm_skills.sql": {
+    "sha256": "dabe660c9b0c401e4c8327f72482eaa42e2384286ab1f7373578cf84b632555f",
+    "mode": "compatible"
+  }
+}
