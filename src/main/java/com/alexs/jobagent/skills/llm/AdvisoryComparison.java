@@ -33,7 +33,7 @@ public class AdvisoryComparison {
             List<Map<String,Object>> terms=new ArrayList<>();
             for(var leaf:group.terms()) {
                 var parsed=new LeafDTO(Kind.valueOf(leaf.kind()),leaf.name(),leaf.evidence(),leaf.section(),leaf.strengthEvidence(),leaf.constraints(),true);
-                var strength=lexicons.strength(parsed,context);
+                var strength=lexicons.advisoryStrength(parsed,context);
                 var resolution=java.util.Objects.requireNonNull(resolved.get(leaf.name()));
                 String normalized=resolution.key(),id=resolution.id();
                 var row=new LinkedHashMap<String,Object>();

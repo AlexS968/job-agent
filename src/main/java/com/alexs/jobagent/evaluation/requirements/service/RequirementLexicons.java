@@ -20,6 +20,8 @@ public final class RequirementLexicons {
     private static final Pattern NEGATION = Pattern.compile("(?:isn't required|not strictly required|not necessarily required|nicht unbedingt erforderlich|nicht zwingend erforderlich|no longer required|not a must|not required|not mandatory|nicht erforderlich|nicht notwendig|keine? [^.;\n]{0,80}erforderlich|no experience[^.;\n]{0,80}required)");
     private static final Pattern REQUIRED = Pattern.compile("(?U)(?:^|\\W)(?:required|must|mandatory|erforderlich|vorausgesetzt)(?:$|\\W)");
     private static final Pattern PREFERRED = Pattern.compile("(?U)(?:preferred|nice[- ]to[- ]have|wünschenswert|von vorteil)");
+    private static final Pattern ADVISORY_PREFERRED = Pattern.compile(PREFERRED.pattern() + "|(?U:\\b(?:erwünscht|ideally|preferably|idealerweise|vorzugsweise)\\b)");
+    private static final Pattern ADVISORY_NEGATION = Pattern.compile(NEGATION.pattern() + "|(?U:\\b(?:nicht erwünscht|unerwünscht|not preferred|not preferably|not ideally|not nice[- ]to[- ]have|nicht idealerweise|nicht vorzugsweise|nicht wünschenswert)\\b)");
     private static final Map<String, Level> LEVELS = Map.ofEntries(Map.entry("expert", Level.EXCELLENT),
             Map.entry("expertenkenntnisse", Level.EXCELLENT), Map.entry("advanced", Level.GOOD),
             Map.entry("profound knowledge", Level.GOOD), Map.entry("fundierte kenntnisse", Level.GOOD),
@@ -188,6 +190,31 @@ public final class RequirementLexicons {
     }
     private static String wording(String text) { return normalized(text).replace('’', '\''); }
     public StrengthDTO strength(LeafDTO leaf, SourceDTO source) {
+        return strength(leaf,source,PREFERRED,NEGATION);
+    }
+    public StrengthDTO advisoryStrength(LeafDTO leaf, SourceDTO source) {
+        StrengthDTO result = strength(leaf,source,ADVISORY_PREFERRED,ADVISORY_NEGATION);
+        if (result.strength() != Strength.UNKNOWN && omittedAdvisoryModifier(leaf.evidence(), source.text())) {
+            return new StrengthDTO(Strength.UNKNOWN, false);
+        }
+        return result;
+    }
+    // A clipped quote must not turn a local preference or negation into inherited mandatory evidence.
+    private static boolean omittedAdvisoryModifier(QuoteDTO evidence, String source) {
+        int start = 0, end = source.length();
+        var boundaries = CLAUSE_BOUNDARY.matcher(source);
+        while (boundaries.find()) {
+            if (boundaries.end() <= evidence.start()) start = boundaries.end();
+            else if (boundaries.start() >= evidence.end()) { end = boundaries.start(); break; }
+        }
+        return advisoryModifier(source.substring(start, evidence.start()))
+                || advisoryModifier(source.substring(evidence.end(), end));
+    }
+    private static boolean advisoryModifier(String text) {
+        String normalized = wording(text);
+        return ADVISORY_PREFERRED.matcher(normalized).find() || ADVISORY_NEGATION.matcher(normalized).find();
+    }
+    private StrengthDTO strength(LeafDTO leaf, SourceDTO source,Pattern preferredPattern,Pattern negationPattern) {
         var own = clauses(leaf.evidence()).stream().filter(c -> termIn(c.text(), leaf.name())).toList();
         if (own.isEmpty()) return new StrengthDTO(Strength.UNKNOWN, false);
         var derived = new ArrayList<StrengthDTO>();
@@ -197,16 +224,16 @@ public final class RequirementLexicons {
                 derived.add(new StrengthDTO(Strength.UNKNOWN, false)); continue;
             }
             String text = wording(clause.text());
-            if (NEGATION.matcher(text).find()) { derived.add(new StrengthDTO(Strength.UNKNOWN, true)); continue; }
+            if (negationPattern.matcher(text).find()) { derived.add(new StrengthDTO(Strength.UNKNOWN, true)); continue; }
             if (anotherSkill(clause.text(), leaf.name()) && !text.matches(".*\\b(?:or|oder|und/oder)\\b.*")) {
                 derived.add(new StrengthDTO(Strength.UNKNOWN, false)); continue;
             }
-            boolean required = REQUIRED.matcher(text).find(), preferred = PREFERRED.matcher(text).find();
+            boolean required = REQUIRED.matcher(text).find(), preferred = preferredPattern.matcher(text).find();
             if (required || preferred) {
                 derived.add(new StrengthDTO(required == preferred ? Strength.UNKNOWN : required ? Strength.REQUIRED : Strength.PREFERRED, false));
                 continue;
             }
-            Strength inline = inlineStrength(source.text(), clause.start(), leaf.name());
+            Strength inline = inlineStrength(source.text(),clause.start(),leaf.name(),preferredPattern,negationPattern);
             if (inline != Strength.UNKNOWN) { derived.add(new StrengthDTO(inline, false)); continue; }
             Strength inherited = leaf.section() != null && activeSection(leaf.section(), leaf.evidence(), source.text())
                     ? section(leaf.section().text()) : Strength.UNKNOWN;
@@ -216,13 +243,13 @@ public final class RequirementLexicons {
         var values = derived.stream().map(StrengthDTO::strength).distinct().toList();
         return new StrengthDTO(negated || values.size() != 1 ? Strength.UNKNOWN : values.getFirst(), negated);
     }
-    private Strength inlineStrength(String source, int at, String term) {
+    private Strength inlineStrength(String source,int at,String term,Pattern preferredPattern,Pattern negationPattern) {
         int start = source.lastIndexOf('\n', Math.max(0, at - 1)) + 1;
         int end = source.indexOf('\n', at); if (end < 0) end = source.length();
         String line = source.substring(start, end); int colon = line.indexOf(':');
         if (colon < 0 || colon > 160 || !termIn(line.substring(colon + 1), term)) return Strength.UNKNOWN;
         String body = wording(line.substring(colon + 1));
-        if (NEGATION.matcher(body).find() || REQUIRED.matcher(body).find() && PREFERRED.matcher(body).find()) return Strength.UNKNOWN;
+        if (negationPattern.matcher(body).find() || REQUIRED.matcher(body).find() && preferredPattern.matcher(body).find()) return Strength.UNKNOWN;
         return section(line.substring(0, colon));
     }
     public boolean sourceMention(LeafDTO leaf, SourceDTO source) {

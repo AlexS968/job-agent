@@ -46,6 +46,30 @@ class AdvisoryPipelineIT {
     @Autowired EvaluationService evaluations;
     @Autowired ProfileFileService profiles;
     @Autowired CandidateAssessmentPolicy candidate;
+    public record PreviousDiagnostic(int groupIndex,String reason) {}
+    public record PreviousDecoded(List<AdvisoryContract.Group> groups,boolean complete,int rejectedGroups,List<PreviousDiagnostic> diagnostics) {}
+
+    @Test void previousDocumentShapeReadsExtendedDiagnosticsWithApplicationMapper() {
+        String text="Java required.";
+        var source=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO("1","rev",text);
+        String providerOutput="""
+            {"complete":true,"groups":[
+             {"operator":"SINGLE","terms":[{"name":"Java","kind":"TECHNOLOGY","quote":"Java required.","cue":"required"}]},
+             {"operator":"SINGLE","terms":[{"name":"invented","kind":"TECHNOLOGY","quote":"invented requirement","cue":null}]}]}
+            """;
+        var current=new AdvisoryContract().decode(providerOutput,source,new SkillDictionaryConfiguration().reviewedSkillDictionary());
+        assertEquals(1,current.groups().size());assertFalse(current.complete());assertEquals(1,current.rejectedGroups());
+        String stored=json.writeValueAsString(current);
+        var diagnostic=json.readTree(stored).at("/diagnostics/0");
+        assertEquals(1,diagnostic.path("groupIndex").asInt());assertEquals(0,diagnostic.path("termIndex").asInt());
+        assertEquals("QUOTE_NOT_EXACT",diagnostic.path("reason").asString());assertEquals("SINGLE",diagnostic.path("operator").asString());
+        assertEquals(1,diagnostic.path("termCount").asInt());
+        var previous=json.readValue(stored,PreviousDecoded.class);
+        assertEquals(current.groups(),previous.groups());assertEquals(text,previous.groups().getFirst().terms().getFirst().evidence().text());
+        assertEquals(current.complete(),previous.complete());assertEquals(current.rejectedGroups(),previous.rejectedGroups());
+        assertEquals(List.of(new PreviousDiagnostic(1,"QUOTE_NOT_EXACT")),previous.diagnostics());
+    }
+
     private void ingest(String id,String text) {ingest(id,text,"Java backend engineer");}
     private void ingest(String id,String text,String title) {
         var observed=Instant.now();
@@ -84,7 +108,16 @@ class AdvisoryPipelineIT {
             }
         }
     }
-    @Test void boundedBatchDiscoveryAndReassessmentUseStoredEvidence() throws Exception {
+    @Test void boundedBatchDiscoveryAndReassessmentUseStoredEvidence(@org.junit.jupiter.api.io.TempDir java.nio.file.Path previousMigrations) throws Exception {
+        // Validate the deployed V61 migration set against the current V62 database using the old startup contract.
+        try(var files=java.nio.file.Files.list(java.nio.file.Path.of("src/main/resources/db/migration"))) {
+            for(var migration:files.filter(path->path.getFileName().toString().startsWith("V")
+                    &&!path.getFileName().toString().startsWith("V62__")).toList()) {
+                java.nio.file.Files.copy(migration,previousMigrations.resolve(migration.getFileName()));
+            }
+        }
+        org.flywaydb.core.Flyway.configure().dataSource(POSTGRES.getJdbcUrl(),POSTGRES.getUsername(),POSTGRES.getPassword())
+            .locations("filesystem:"+previousMigrations).load().validate();
         db.queryForObject("SELECT bootstrap_owner_account(?,?)",UUID.class,ISSUER,SUBJECT);
         db.execute("SELECT telegram_start_corrected_intake()");
         db.update("UPDATE skills_config SET source_ceiling=0");
@@ -209,15 +242,20 @@ class AdvisoryPipelineIT {
         db.update("UPDATE skill_llm_settings SET daily_micro_usd=300000");
         db.update("UPDATE skill_llm_settings SET validation_attempt_limit=3");
         assertNull(repository.claim(day,gateway));
-        db.update("UPDATE skill_llm_settings SET validation_attempt_limit=NULL");
+        db.update("UPDATE skill_llm_settings SET validation_attempt_limit=4");
         var retryClaim=repository.claim(day,gateway);assertNotNull(retryClaim);
+        assertEquals(4,count("skill_llm_attempts"));
+        assertNull(secondRepo.claim(day,gateway));
         long work=retryClaim.source().workId();
         var before=db.queryForObject("SELECT clock_timestamp()",java.sql.Timestamp.class).toInstant();
         finishRejection(repository,retryClaim,AdvisoryGatewayTest.reject(json,429,AdvisoryGatewayTest.RATE_LIMIT,Map.of("retry-after",List.of("7200"))),true);
         assertEquals("PROVIDER_REJECTED",scalar("SELECT outcome FROM skill_llm_attempts WHERE claim='"+retryClaim.token()+"'"));
         assertFalse(db.queryForObject("SELECT retry_after FROM skill_llm_work WHERE id=?",java.sql.Timestamp.class,work).toInstant().isBefore(before.plusSeconds(7200)));
-        assertNull(repository.claim(day,gateway));
+        assertEquals("VALIDATION_LIMIT",runtimeJdbc.queryForObject("SELECT skill_llm_queue_state(?)",String.class,work));
         makeRetryDue(work);
+        assertNull(repository.claim(day,gateway));
+        // The separate synthetic retry scenarios below deliberately exercise the pre-existing nullable test configuration.
+        db.update("UPDATE skill_llm_settings SET validation_attempt_limit=NULL");
         var secondRetry=repository.claim(day,gateway);assertNotNull(secondRetry);assertEquals(work,secondRetry.source().workId());
         before=db.queryForObject("SELECT clock_timestamp()",java.sql.Timestamp.class).toInstant();
         finishRejection(repository,secondRetry,AdvisoryGatewayTest.reject(json,429,AdvisoryGatewayTest.RATE_LIMIT,Map.of("retry-after",List.of("later"))),true);
@@ -264,6 +302,28 @@ class AdvisoryPipelineIT {
         finishRejection(repository,dateClaim,AdvisoryGatewayTest.reject(json,429,AdvisoryGatewayTest.RATE_LIMIT,Map.of("retry-after",List.of(date))),true);
         assertFalse(db.queryForObject("SELECT retry_after FROM skill_llm_work WHERE id=?",java.sql.Timestamp.class,dateClaim.source().workId()).toInstant().isBefore(requested));
         assertNull(repository.claim(day,gateway));
+        verify(gateway,times(2)).send(any(),anyString());
+
+        // Initialize an old-format PARTIAL document in the isolated fixture, retaining its accepted evidence.
+        db.update("UPDATE skill_llm_work SET status='PARTIAL',reason='PARTIAL_CONTRACT',document=document||?::jsonb WHERE id=?::bigint",
+            "{\"complete\":false,\"rejectedGroups\":1,\"diagnostics\":[{\"groupIndex\":4,\"reason\":\"GROUP_INVALID\"}]}",extraction);
+        String legacyDocument=db.queryForObject("SELECT document::text FROM skill_llm_work WHERE id=?::bigint",String.class,extraction);
+        var legacy=json.readValue(legacyDocument,AdvisoryContract.Decoded.class);
+        assertEquals(4,legacy.groups().size());assertFalse(legacy.complete());assertEquals(1,legacy.rejectedGroups());
+        var legacyDiagnostic=legacy.diagnostics().getFirst();assertEquals(4,legacyDiagnostic.groupIndex());assertEquals("GROUP_INVALID",legacyDiagnostic.reason());
+        assertNull(legacyDiagnostic.termIndex());assertNull(legacyDiagnostic.operator());assertNull(legacyDiagnostic.termCount());
+        db.update("UPDATE skill_llm_comparisons SET inventory_revision=gen_random_uuid() WHERE work_id=?::bigint",extraction);
+        db.update("UPDATE skill_llm_settings SET enabled=false");
+        String legacyAttempts=scalar("SELECT jsonb_agg(to_jsonb(a) ORDER BY claim)::text FROM skill_llm_attempts a");
+        String legacyBudget=scalar("SELECT jsonb_agg(to_jsonb(b) ORDER BY period)::text FROM skill_llm_budget b");
+        var legacyRefresh=service.refreshUntil(Instant.now().plusSeconds(90));
+        assertEquals(0,legacyRefresh.attempts());assertTrue(legacyRefresh.comparisons()>0);
+        var legacyCard=get(vacancy,source);assertEquals("CURRENT",legacyCard.path("state").asString());
+        assertEquals("PARTIAL",legacyCard.path("extractionState").asString());assertEquals(1,legacyCard.path("rejectedGroups").asInt());
+        assertEquals(4,legacyCard.path("items").size());assertFalse(legacyCard.path("comparisonStale").asBoolean());
+        assertEquals(legacyDocument,db.queryForObject("SELECT document::text FROM skill_llm_work WHERE id=?::bigint",String.class,extraction));
+        assertEquals(legacyAttempts,scalar("SELECT jsonb_agg(to_jsonb(a) ORDER BY claim)::text FROM skill_llm_attempts a"));
+        assertEquals(legacyBudget,scalar("SELECT jsonb_agg(to_jsonb(b) ORDER BY period)::text FROM skill_llm_budget b"));
         verify(gateway,times(2)).send(any(),anyString());
         }
     }

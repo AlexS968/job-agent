@@ -69,4 +69,27 @@ class AdvisoryComparisonTest {
         var expired=project(text,"SINGLE",terms,Map.of(id(name),json.readTree("{\"fact\":{\"held\":true,\"expiry\":\""+past+"\"}}")));
         assertEquals("BLOCKER",expired.at("/items/0/matchState").asString());assertTrue(expired.path("validThrough").isNull());
     }
+
+    @Test void germanLocalPreferredAndNegatedCueOverrideHeadingOnlyInAdvisory() {
+        String quote="Kafka oder RabbitMQ erwünscht",text="Anforderungen:\n"+quote;
+        var terms=List.of(term("Kafka","TECHNOLOGY",quote),term("RabbitMQ","TECHNOLOGY",quote));
+        var result=project(text,"OR",terms,Map.of());
+        assertEquals("PREFERRED",result.at("/items/0/importance").asString());
+        var evidence=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.QuoteDTO(15,text.length(),quote);
+        var heading=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.QuoteDTO(0,14,"Anforderungen:");
+        var leaf=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.LeafDTO(
+            com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.Kind.TECHNOLOGY,"Kafka",evidence,heading,null,List.of(),true);
+        var lexicons=new com.alexs.jobagent.evaluation.requirements.service.RequirementLexicons(dictionary);
+        assertEquals("REQUIRED",lexicons.strength(leaf,new SourceDTO("1","rev",text)).strength().name());
+        var negated=project("Anforderungen:\nJava nicht erwünscht","SINGLE",List.of(term("Java","TECHNOLOGY","Java nicht erwünscht")),Map.of(id("Java"),level(4)));
+        assertEquals("UNKNOWN",negated.at("/items/0/importance").asString());
+        assertTrue(negated.at("/items/0/alternatives/0/negated").asBoolean());
+        assertEquals("UNKNOWN",negated.at("/items/0/matchState").asString());
+        var unwanted=project("Anforderungen:\nJava unerwünscht","SINGLE",List.of(term("Java","TECHNOLOGY","Java unerwünscht")),Map.of(id("Java"),level(4)));
+        assertEquals("UNKNOWN",unwanted.at("/items/0/importance").asString());
+        assertTrue(unwanted.at("/items/0/alternatives/0/negated").asBoolean());
+        var preferred=project("Anforderungen:\nJava erwünscht","SINGLE",List.of(term("Java","TECHNOLOGY","Java erwünscht")),Map.of());
+        assertEquals("PREFERRED",preferred.at("/items/0/importance").asString());
+        assertEquals("UNKNOWN",com.alexs.jobagent.evaluation.requirements.service.RequirementLexicons.section("Erwünschte Kenntnisse:").name());
+    }
 }

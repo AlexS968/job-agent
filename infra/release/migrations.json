@@ -2,5 +2,9 @@
   "V61__advisory_llm_skills.sql": {
     "sha256": "dabe660c9b0c401e4c8327f72482eaa42e2384286ab1f7373578cf84b632555f",
     "mode": "compatible"
+  },
+  "V62__advisory_validation_ceiling.sql": {
+    "sha256": "60fb693b628c07ed5ff852bb30d010438c722ec8bbc7a48c0119427e79b88cb3",
+    "mode": "compatible"
   }
 }
