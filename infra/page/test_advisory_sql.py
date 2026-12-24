@@ -20,8 +20,79 @@ class AdvisorySqlTest(unittest.TestCase):
     assessments = exclusion.SkillsExclusionSqlTest.assessments
 
     @staticmethod
-    def migration():
+    def v61():
         return next((harness.ROOT/'src/main/resources/db/migration').glob('V61__*.sql')).read_text()
+
+    @staticmethod
+    def v62():
+        return next((harness.ROOT/'src/main/resources/db/migration').glob('V62__*.sql')).read_text()
+
+    @classmethod
+    def migration(cls):
+        return cls.v61()+cls.v62()
+
+    def test_v62_extends_ceiling_without_rewriting_v61_state(self):
+        snapshot = """SELECT jsonb_build_object(
+ 'settings',(SELECT to_jsonb(s) FROM skill_llm_settings s),
+ 'work',(SELECT jsonb_agg(to_jsonb(w) ORDER BY id) FROM skill_llm_work w),
+ 'attempts',(SELECT jsonb_agg(to_jsonb(a) ORDER BY claim) FROM skill_llm_attempts a),
+ 'budget',(SELECT jsonb_agg(to_jsonb(b) ORDER BY period) FROM skill_llm_budget b),
+ 'comparisons',(SELECT jsonb_agg(to_jsonb(c) ORDER BY work_id,namespace,profile_id) FROM skill_llm_comparisons c),
+ 'queueFunction',pg_get_functiondef('public.skill_llm_queue_state(bigint)'::regprocedure),
+ 'readFunction',pg_get_functiondef('public.skill_llm_read(text,text,text,bigint,bigint,integer,integer)'::regprocedure),
+ 'writeFunction',pg_get_functiondef('public.skill_llm_dictionary_write(text,text,jsonb)'::regprocedure))"""
+        rows=self.sql(self.match_fixture()+self.v61()+f"""
+UPDATE skill_llm_settings SET enabled=true,price_reviewed_through=current_date+1,validation_attempt_limit=3;
+UPDATE source_items SET created_at=(SELECT first_activated_at FROM skill_llm_settings) WHERE id IN (88001,88002);
+INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,reason,document)
+ SELECT source_id,source_revision,source_digest,CASE WHEN source_id=88001 THEN 'PARTIAL' ELSE 'PENDING' END,
+ CASE WHEN source_id=88001 THEN 'PARTIAL_CONTRACT' ELSE 'DETERMINISTIC_ADMITTED' END,
+ CASE WHEN source_id=88001 THEN '{{"groups":[{{"operator":"SINGLE","terms":[{{"name":"NewSkill","kind":"TECHNOLOGY"}}]}}],"complete":false,"rejectedGroups":1,"diagnostics":[{{"groupIndex":1,"reason":"GROUP_INVALID"}}]}}'::jsonb END
+ FROM skill_public_requirements;
+INSERT INTO skill_llm_attempts(claim,work_id,day_period,month_period,reserved_micro_usd,outcome,estimated_micro_usd)
+ SELECT gen_random_uuid(),w.id,'day:synthetic','month:synthetic',100,'PARTIAL',7
+ FROM skill_llm_work w CROSS JOIN generate_series(1,3) WHERE source_id=88001;
+INSERT INTO skill_llm_budget(period,reserved_micro_usd,estimated_micro_usd) VALUES('day:synthetic',21,21),('month:synthetic',21,21);
+INSERT INTO skill_llm_comparisons(namespace,profile_id,work_id,dictionary_revision,inventory_revision,result,context_source_id,context_source_revision,context_title)
+ SELECT 'c1-owner','alex-de',w.id,cfg.dictionary_revision,h.revision,
+ '{{"items":[{{"operator":"SINGLE","matchState":"UNKNOWN","alternatives":[{{"name":"NewSkill","kind":"TECHNOLOGY"}}]}}],"complete":false,"rejectedGroups":1}}'::jsonb,
+ w.source_id,w.source_revision,v.title
+ FROM skill_llm_work w JOIN vacancies v ON v.id=w.source_id CROSS JOIN skill_llm_settings cfg CROSS JOIN skill_match_accounts h WHERE w.source_id=88001;
+CREATE TEMP TABLE before_v62 AS {snapshot} AS state;
+"""+self.v62()+f"""
+SELECT state=({snapshot}) FROM before_v62;
+SELECT validation_attempt_limit,(SELECT count(*) FROM skill_llm_attempts) FROM skill_llm_settings;
+SET LOCAL ROLE job_agent_app;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88002;
+RESET ROLE;
+SET LOCAL ROLE job_agent_page_reader;
+SELECT card->>'state',card->>'extractionState',card->>'total',card->>'rejectedGroups'
+ FROM (SELECT skill_llm_read({ACTOR},'alex-de',88001,88001,0,20) card) c;
+RESET ROLE;
+DO $$ DECLARE limit_value integer; BEGIN
+ FOREACH limit_value IN ARRAY ARRAY[0,13] LOOP
+  BEGIN
+   UPDATE skill_llm_settings SET validation_attempt_limit=limit_value;
+   RAISE EXCEPTION 'INVALID_CEILING_ACCEPTED';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+ END LOOP;
+ FOREACH limit_value IN ARRAY ARRAY[1,3,4,12,NULL::integer] LOOP
+  UPDATE skill_llm_settings SET validation_attempt_limit=limit_value;
+  IF (SELECT validation_attempt_limit FROM skill_llm_settings) IS DISTINCT FROM limit_value THEN RAISE EXCEPTION 'CEILING_MISMATCH'; END IF;
+ END LOOP;
+END $$;
+UPDATE skill_llm_settings SET validation_attempt_limit=4;
+SET LOCAL ROLE job_agent_app;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88002;
+INSERT INTO skill_llm_attempts(claim,work_id,day_period,month_period,reserved_micro_usd)
+ SELECT gen_random_uuid(),id,'day:synthetic','month:synthetic',100 FROM skill_llm_work WHERE source_id=88002;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88002;
+SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id=88001;
+RESET ROLE;
+SELECT count(*) FROM skill_llm_attempts;
+ROLLBACK;
+""")
+        self.assertEqual(['t','3|3','VALIDATION_LIMIT','CURRENT|PARTIAL|1|1','PENDING','VALIDATION_LIMIT','PARTIAL','4'],rows)
 
     def test_existing_sources_are_not_enrolled_and_roles_are_bound(self):
         from infra.page import skills_permissions as permissions

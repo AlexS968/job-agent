@@ -43,7 +43,9 @@ public class AdvisoryRefreshService {
                     try {
                         var source=claim.source();var identity=new SourceDTO(Long.toString(source.sourceId()),source.revision(),source.text());
                         if(identity.digest().equals(source.digest()))decoded=contract.decode(response.content(),identity,repository.dictionary());
-                    }catch(RuntimeException invalid){/* A paid malformed output is recorded without retry. */}
+                        else response=response.decodeFailure("SOURCE_DIGEST_MISMATCH");
+                    }catch(AdvisoryContract.ContractFailure invalid){response=response.decodeFailure(invalid.reason);}
+                    catch(RuntimeException internal){response=response.decodeFailure("INTERNAL_DECODER_ERROR");}
                 }
                 repository.finish(claim,response,decoded);
                 if(response.providerFailure()||response.estimatedCost()==null||response.estimatedCost()>claim.request().reservation()||decoded==null)break;

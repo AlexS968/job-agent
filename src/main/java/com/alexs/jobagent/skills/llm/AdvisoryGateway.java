@@ -61,6 +61,7 @@ public class AdvisoryGateway {
         boolean transientRejection(){return rateLimitRejected()&&retryAfter!=null;}
         boolean configurationFailure(){return "CONFIGURATION_FAILED".equals(reason);}
         boolean providerFailure(){return reason!=null&&!"INVALID_RESPONSE".equals(reason);}
+        Result decodeFailure(String code){return new Result(null,code,estimatedCost,inputTokens,outputTokens,requestId,latencyMillis,null);}
     }
 
     public Prepared prepare(String source) {

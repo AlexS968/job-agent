@@ -83,7 +83,7 @@ class AdvisoryContractTest {
         var wrongKind=term("Docker","Docker preferred").replace("TECHNOLOGY","PRIVATE_VALUE");
         var decoded=contract.decode(extraction(group("OR",term("Java","Java or C++"),term("C++","Java or C++")),
             group("SINGLE",term("invented","private quote")),group("SINGLE",wrongKind),group("SINGLE",term("Docker","Docker preferred"))),source,dictionary);
-        assertEquals(1,decoded.groups().size());assertEquals(java.util.List.of("INCOMPLETE_ALTERNATIVE","QUOTE_NOT_UNIQUE_OR_EXACT","KIND_INVALID"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
+        assertEquals(1,decoded.groups().size());assertEquals(java.util.List.of("INCOMPLETE_ALTERNATIVE","QUOTE_NOT_EXACT","KIND_INVALID"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
         assertFalse(json.writeValueAsString(decoded.diagnostics()).contains("private"));
         var repeated=java.util.Collections.nCopies(64,group("SINGLE",term("invented","private quote")));
         assertEquals(64,contract.decode(extraction(repeated.toArray(String[]::new)),source,dictionary).diagnostics().size());
@@ -161,6 +161,97 @@ class AdvisoryContractTest {
         var decoded=contract.decode(extraction(group("SINGLE",repeatedCue),group("SINGLE",wrongCue),group("SINGLE",invalidName),
             group("SINGLE",badKind),group("SINGLE",contact),group("SINGLE",term("C++","C++ required"))),source,dictionary);
         assertEquals(1,decoded.groups().size());assertFalse(decoded.complete());
-        assertEquals(java.util.List.of("CUE_INVALID","CUE_INVALID","NAME_INVALID","KIND_INVALID","QUOTE_NOT_UNIQUE_OR_EXACT"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
+        assertEquals(java.util.List.of("CUE_INVALID","CUE_INVALID","NAME_INVALID","KIND_INVALID","QUOTE_MASKED"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
+    }
+
+    @Test void preciseShapeDiagnosticsAndEmptyExtraction() {
+        var source=new SourceDTO("1","rev","Java required. Docker preferred.");
+        var decoded=contract.decode(extraction("null","{}","{\"operator\":1,\"terms\":[]}",
+            group("X",term("Java","Java required")),group("SINGLE"),group("SINGLE","{}"),
+            group("SINGLE",term("Java","Java required").replace("\"cue\":null","\"cue\":null,\"unexpected\":true")),
+            group("SINGLE",term("Java","Java required").replace("\"cue\":null","\"cue\":1"))),source,dictionary);
+        assertFalse(decoded.complete());assertTrue(decoded.groups().isEmpty());assertEquals(8,decoded.rejectedGroups());
+        assertEquals(java.util.List.of("GROUP_NOT_OBJECT","GROUP_FIELD_MISSING","GROUP_VALUE_TYPE","GROUP_OPERATOR_INVALID","GROUP_CARDINALITY",
+            "TERM_FIELD_MISSING","TERM_FIELD_UNKNOWN","TERM_VALUE_TYPE"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
+        assertEquals("DOCUMENT_JSON_INVALID",assertThrows(AdvisoryContract.ContractFailure.class,()->contract.decode("{",source,dictionary)).reason);
+        assertEquals("DOCUMENT_FIELD_UNKNOWN",assertThrows(AdvisoryContract.ContractFailure.class,()->contract.decode("{\"complete\":true,\"groups\":[],\"extra\":1}",source,dictionary)).reason);
+    }
+    @Test void ambiguousQuotesAndOverlargeConstraintLeafAreRejectedPrecisely() {
+        String longQuote="Java required "+"basic ".repeat(10);var source=new SourceDTO("1","rev","Docker preferred. Docker preferred. "+longQuote);
+        var decoded=contract.decode(extraction(group("SINGLE",term("Docker","Docker preferred")),group("SINGLE",term("Java",longQuote))),source,dictionary);
+        assertTrue(decoded.groups().isEmpty());assertEquals(java.util.List.of("QUOTE_AMBIGUOUS","VALIDATION_INVALID_LEAF"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
+    }
+
+    private AdvisoryContract.Decoded alternatives(String text,String operator,String... names) {
+        return contract.decode(extraction(group(operator,java.util.Arrays.stream(names).map(name->term(name,text)).toArray(String[]::new))),
+            new SourceDTO("1","rev",text),dictionary);
+    }
+    private void assertAcceptedAlternative(String text,String... names) {
+        var decoded=alternatives(text,"OR",names);
+        assertTrue(decoded.complete(),decoded.diagnostics().toString());
+        assertEquals(java.util.List.of(names),decoded.groups().getFirst().terms().stream().map(AdvisoryContract.Term::name).toList());
+    }
+    private void assertRejectedAlternative(String text,String operator,String reason,String... names) {
+        var decoded=alternatives(text,operator,names);
+        assertTrue(decoded.groups().isEmpty());assertEquals(reason,decoded.diagnostics().getFirst().reason());
+    }
+    @Test void slashAndGermanAlternativesCannotBecomeIndependentRequirements() {
+        assertRejectedAlternative("Java/Kotlin required","SINGLE","SPLIT_ALTERNATIVE","Java");
+        assertRejectedAlternative("Java/Kotlin required","AND","SPLIT_ALTERNATIVE","Java","Kotlin");
+        assertAcceptedAlternative("Java/Kotlin required","Java","Kotlin");
+        assertRejectedAlternative("Java bzw. Kotlin erforderlich","SINGLE","SPLIT_ALTERNATIVE","Java");
+        assertAcceptedAlternative("Java bzw. Kotlin erforderlich","Java","Kotlin");
+        assertAcceptedAlternative("Java beziehungsweise Kotlin erforderlich","Java","Kotlin");
+        assertAcceptedAlternative("AWS/GCP/Azure","AWS","GCP","Azure");
+        assertRejectedAlternative("AWS/GCP/Azure","SINGLE","SPLIT_ALTERNATIVE","AWS");
+        assertRejectedAlternative("AWS/GCP/Azure","OR","INCOMPLETE_ALTERNATIVE","AWS","Azure");
+        assertRejectedAlternative("AWS/GCP/Azure","OR","INCOMPLETE_ALTERNATIVE","GCP","Azure");
+    }
+    @Test void serialAlternativesRequireEveryBranchAndMixedConjunctionRemainsUnsupported() {
+        assertAcceptedAlternative("Java, Kotlin or Scala required","Java","Kotlin","Scala");
+        assertAcceptedAlternative("Java, Kotlin, or Scala","Java","Kotlin","Scala");
+        assertRejectedAlternative("Java, Kotlin or Scala required","SINGLE","SPLIT_ALTERNATIVE","Java");
+        assertRejectedAlternative("Java, Kotlin or Scala required","OR","INCOMPLETE_ALTERNATIVE","Java","Scala");
+        assertRejectedAlternative("Java, Kotlin or Scala required","OR","INCOMPLETE_ALTERNATIVE","Kotlin","Scala");
+        assertRejectedAlternative("Java and Kotlin or Scala","OR","CONNECTOR_SCOPE","Java","Kotlin","Scala");
+        assertRejectedAlternative("Java and Kotlin or Scala","OR","CONNECTOR_SCOPE","Kotlin","Scala");
+        assertRejectedAlternative("Java and Kotlin or Scala","SINGLE","SPLIT_ALTERNATIVE","Java");
+        assertRejectedAlternative("Java and Kotlin or Scala","AND","SPLIT_ALTERNATIVE","Kotlin","Scala");
+    }
+    @Test void slashWithinAnExactSkillNameRemainsValid() {
+        for(String name:java.util.List.of("CI/CD","TCP/IP","UI/UX")) {
+            var decoded=alternatives(name+" required","SINGLE",name);
+            assertTrue(decoded.complete(),decoded.diagnostics().toString());
+        }
+        assertRejectedAlternative("TCP/IP required","SINGLE","SPLIT_ALTERNATIVE","TCP");
+        assertAcceptedAlternative("CI/CD or TCP/IP required","CI/CD","TCP/IP");
+        assertTrue(alternatives("UI/UX experience","SINGLE","UI/UX").complete());
+    }
+    @Test void exactWholeNameWinsAndShortLetterNamesRequireCase() {
+        var go=alternatives("Go developers who like to go fast","SINGLE","Go");
+        assertTrue(go.complete());assertEquals("Go",go.groups().getFirst().terms().getFirst().name());
+        assertRejectedAlternative("ready to go","SINGLE","TERM_NOT_IN_QUOTE","Go");
+        assertRejectedAlternative("Go and Go developers","SINGLE","TERM_AMBIGUOUS","Go");
+        var folded=alternatives("Kubernetes required","SINGLE","kubernetes");
+        assertTrue(folded.complete());assertEquals("Kubernetes",folded.groups().getFirst().terms().getFirst().name());
+    }
+    @Test void diagnosticsCarryOnlyBoundedSafePositionsAndOperators() {
+        var source=new SourceDTO("1","rev","Java required. Docker preferred.");
+        var decoded=contract.decode(extraction(group("SINGLE",term("Java","Java required")),
+            group("AND",term("Java","Java required"),term("secret_rejected_name","secret_rejected_quote")),
+            group("secret_invalid_operator",term("Java","Java required")),group("OR",term("Java","Java required")),
+            group("SINGLE",term("Docker","Docker preferred"))),source,dictionary);
+        assertEquals(2,decoded.groups().size());assertEquals(3,decoded.rejectedGroups());
+        var specific=decoded.diagnostics().get(0);assertEquals(1,specific.groupIndex());assertEquals(1,specific.termIndex());
+        assertEquals("QUOTE_NOT_EXACT",specific.reason());assertEquals("AND",specific.operator());assertEquals(2,specific.termCount());
+        var operator=decoded.diagnostics().get(1);assertEquals(2,operator.groupIndex());assertNull(operator.operator());assertNull(operator.termIndex());
+        assertEquals("GROUP_OPERATOR_INVALID",operator.reason());assertEquals(1,operator.termCount());
+        var cardinality=decoded.diagnostics().get(2);assertEquals(3,cardinality.groupIndex());assertNull(cardinality.termIndex());
+        assertEquals("OR",cardinality.operator());assertEquals(1,cardinality.termCount());assertEquals("GROUP_CARDINALITY",cardinality.reason());
+        String safe=json.writeValueAsString(decoded.diagnostics());assertFalse(safe.contains("secret_"));assertFalse(safe.contains("Java required"));
+        var invalid=java.util.Collections.nCopies(64,group("SINGLE",term("secret_rejected_name","secret_rejected_quote")));
+        var bounded=contract.decode(extraction(invalid.toArray(String[]::new)),source,dictionary);
+        assertEquals(64,bounded.diagnostics().size());assertEquals(63,bounded.diagnostics().getLast().groupIndex());
+        assertTrue(bounded.diagnostics().stream().allMatch(d->Integer.valueOf(0).equals(d.termIndex())&&"SINGLE".equals(d.operator())));
     }
 }
