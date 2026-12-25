@@ -369,6 +369,13 @@ source exclusions can change as a consequence of the intended structural
 correction. Live capture acceptance remains pending. See
 [production LLM correction handoff](PRODUCTION_LLM_CORRECTIONS.md).
 
+Historical evidence from the [evaluation scanner analysis](MODEL_COMPARISON_REPORT.md#5-dictionary-control-and-source-fidelity):
+20/30 descriptions occupied one physical line. All 16 truncated documents
+hit the 2,048 UTF-16 unit segment guard. In-dictionary recall was 8/72
+against the original reference and 8/85 against the expanded reference.
+These counts describe the evaluation scanner on the frozen layout. Later
+capture changes do not repair that snapshot or measure live v2 recall.
+
 ## BUG-011 — Advisory importance depends on dictionary membership
 
 Status: local correction prepared for independent review. Deployment and

@@ -1,5 +1,20 @@
 # Job Agent: Complete delivery plan
 
+## 2026-12-25 — Phase 10.3 model comparison and subsequent delivery
+
+The owner accepted the [bilingual evaluation](docs/MODEL_COMPARISON_REPORT.md).
+Independent review closed M1–M4. On 22 matched vacancies the original-reference
+recall difference (Qwen − Claude) was +0.68 pp, approximate 95% paired interval
+[−6.41, +7.60] pp. Availability and latency favored Claude. The study did
+not establish semantic superiority or support automatic model-driven exclusion.
+
+The later [production advisory path](docs/PRODUCTION_LLM_HANDOFF.md) uses Claude,
+owner-reviewed discovery, V63 and versioned reinterpretation (#146–149).
+Deterministic Skills v2 stays pinned. [ADR 0013](docs/adr/0013-model-comparison-outcome.md)
+retains its historical proposal status. Earlier local implementation notes below
+describe their respective checkpoints. Publication of the evaluation changes
+no runtime behavior and supplies no new production accuracy measurement.
+
 ## Phase 10.3 — Advisory dictionary expansion
 
 The owner approved a one-time advisory dictionary seed with 96 skills. V63 is in local verification. The deterministic dictionary remains pinned. See [the Phase 10.3 handoff](docs/PRODUCTION_LLM_HANDOFF.md).

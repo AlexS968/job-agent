@@ -1,5 +1,18 @@
 # Job Agent — Project Handover Summary
 
+## 2026-12-25 — Phase 10.3 model comparison and subsequent delivery
+
+[PR #145](https://github.com/AlexS968/job-agent/pull/145) publishes the
+[accepted evaluation](MODEL_COMPARISON_REPORT.md) and synthetic test harness.
+Preserve the historical 180 attempts, 30 dictionary controls and corrected
+vacancy-level analysis (5,000 paired resamples, seed 1032026). The original
+evidence stays private. The pre-cleanup PR snapshot is `adfacfe8`.
+
+The [subsequent implementation](MODEL_COMPARISON_REPORT.md#production-follow-up--2026-12-25)
+uses a separate advisory contract. BUG-010 records the historical scanner
+limitation and BUG-011 tracks vocabulary-independent interpretation. The local
+milestones below are dated checkpoints, not a current deployment inventory.
+
 ## Phase 10.3 — Advisory dictionary expansion
 
 The V62 preflight confirmed the 14-skill and 19-form baseline. The local V63 proposal adds 82 skills and retains 245 forms in total. See [the advisory dictionary handoff](PRODUCTION_LLM_HANDOFF.md) for the scope, measurement and recovery procedure.

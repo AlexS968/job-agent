@@ -1,0 +1,88 @@
+{
+  "format": "private-gold-replay-v1",
+  "scope": "SYNTHETIC",
+  "datasetVersion": "synthetic-private-example-1",
+  "evaluationDate": "2026-12-20",
+  "profile": {
+    "revision": "synthetic-profile-1",
+    "status": "CONFIRMED",
+    "v4Inventory": {
+      "C++": {
+        "level": "NONE",
+        "years": null,
+        "version": null,
+        "languageLevel": null,
+        "qualificationConfirmed": null
+      }
+    },
+    "v2Assessments": {
+      "C++": {
+        "level": 0
+      }
+    },
+    "classifications": {}
+  },
+  "cases": [
+    {
+      "id": "synthetic-01",
+      "cohort": "INITIAL_20",
+      "profileRevision": "synthetic-profile-1",
+      "annotationStatus": "CONFIRMED",
+      "source": {
+        "reference": "synthetic-source-01",
+        "revision": "synthetic-r1",
+        "sha256": "493d92ce822e99c10db63dada726720cad551977c3d9fbb40ef7307424c219b1",
+        "title": "Synthetic engineer",
+        "text": "Requirements:\nC++ required.",
+        "language": "EN",
+        "provenance": "SYNTHETIC",
+        "historical": false
+      },
+      "gold": {
+        "completeness": "COMPLETE",
+        "groups": [
+          {
+            "anchor": {
+              "text": "C++ required.",
+              "start": 14,
+              "end": 27
+            },
+            "topologyDefined": true,
+            "tree": {
+              "name": "C++",
+              "kind": "TECHNOLOGY",
+              "quote": {
+                "text": "C++ required.",
+                "start": 14,
+                "end": 27
+              },
+              "section": {
+                "text": "Requirements:",
+                "start": 0,
+                "end": 13
+              },
+              "strengthEvidence": {
+                "text": "required",
+                "start": 18,
+                "end": 26
+              },
+              "strength": "REQUIRED",
+              "outcome": "GAP",
+              "role": "REQUIREMENT",
+              "constraints": [],
+              "complete": true
+            }
+          }
+        ],
+        "skillsVerdict": "EXCLUDE",
+        "unknownDependentKeep": false,
+        "ownerInterest": "UNCERTAIN",
+        "logistics": "UNCERTAIN",
+        "negativeSafetyCase": null,
+        "verifiedNoExplicitRequirements": false
+      },
+      "freshness": "CURRENT",
+      "corrections": []
+    }
+  ]
+}
