@@ -168,7 +168,7 @@ final class AdvisoryImportance {
     }
 
     private static boolean adjacent(String gap) {
-        String head = AdvisoryContract.VERSION_RANGE.matcher(gap).replaceAll(" ");
+        String head = AdvisoryContract.withoutVersionRanges(gap);
         var space = WHITESPACE.matcher(head);
         var word = HEAD_WORD.matcher(head);
         var version = HEAD_VERSION.matcher(head);

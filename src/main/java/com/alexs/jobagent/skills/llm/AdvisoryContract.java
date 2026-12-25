@@ -42,6 +42,9 @@ public final class AdvisoryContract {
         Allowed kinds TECHNOLOGY, COMPETENCY, LANGUAGE, EDUCATION, CERTIFICATION. Do not infer skill levels, missing skills or candidate suitability.
         Return up to 64 independent groups, each up to 16 terms, names up to 80 chars, quotes up to 2048 chars. Set complete=false if groups are omitted or evidence is uncertain.
         """;
+    private static final String GROUPS_FIELD = "groups";
+    private static final String COMPLETE_FIELD = "complete";
+    private static final String QUOTE_FIELD = "quote";
     private static final String TERM_BOUNDARY = "TERM_BOUNDARY";
     private static final Pattern DASH = Pattern.compile("[\\u2010-\\u2015\\u2212]");
     private static final Pattern CONTACT = Pattern.compile("(?im)^.{0,80}(?:contact person|contact:|ansprechpartner|kontakt:|recruiter:).*$");
@@ -56,8 +59,15 @@ public final class AdvisoryContract {
     private static final Pattern PROSE_BOUNDARY=Pattern.compile("(?iu),[ \t]*+(?:(?=\\b(?:ideally|preferably|nice[- ]to[- ]have|idealerweise|vorzugsweise|wünschenswert)\\b)|(?:and|und)\\b[ \t]++(?=[0-9]{1,2}\\+?[ \t]++(?:years?|jahre[n]?)\\b))");
     private static final Pattern EDUCATION_EQUIVALENCE=Pattern.compile("(?iu)\\b(?:or equivalent|oder gleichwertig)[ \t]*+\\z");
     private static final Pattern DEGREE_WORD=Pattern.compile("(?iu)\\b(?:degree|abschluss)\\b");
-    // Only numeric version ranges with a complete, finite continuation are exempt from OR validation.
-    static final Pattern VERSION_RANGE=Pattern.compile("(?iu)(?<![\\p{L}\\p{N}.])v?([0-9]{1,3}(?:\\.[0-9]{1,3}){0,2})[ \t]++(?:(or)[ \t]++(?-i:higher|later|newer|above)|(oder)[ \t]++(?-i:höher|neuer))(?=[ \t]*+(?:$|[.,;:!?]|\\b(?:required|mandatory|preferred|and|und|or|oder|erforderlich|vorausgesetzt|erwünscht)\\b))");
+    // Unicode case folding for v and the connector, ASCII digits and case-sensitive comparators.
+    private static final Pattern RANGE_PREFIX = Pattern.compile(
+        "(?iu)(?<![\\p{L}\\p{N}.])v?(\\d{1,3}(?:\\.\\d{1,3}){0,2})[ \t]++(or|oder)[ \t]++");
+    private static final Pattern EN_COMPARATOR = Pattern.compile("higher|later|newer|above");
+    private static final Pattern DE_COMPARATOR = Pattern.compile("höher|neuer", Pattern.CANON_EQ);
+    private static final Pattern RANGE_END = Pattern.compile("[ \t]*+(?:$|[.,;:!?])");
+    private static final Pattern RANGE_CONTINUATION = Pattern.compile(
+        "(?iu)[ \t]++(?:required|mandatory|preferred|and|und|or|oder|erforderlich|vorausgesetzt|erwünscht)\\b",
+        Pattern.CANON_EQ);
     private static final Pattern NAME_VERSION=Pattern.compile("[0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}\\+?\\z");
     private static final Set<String> OPERATORS=Set.of("SINGLE","AND","OR");
     private static final Set<String> KINDS=Set.of("TECHNOLOGY","COMPETENCY","LANGUAGE","EDUCATION","CERTIFICATION");
@@ -99,7 +109,7 @@ public final class AdvisoryContract {
         var lexicons = new RequirementLexicons(dictionary);
         String masked = publicDescription(source.text());
         var attempts = new ArrayList<Attempt>();
-        for (var input : root.path("groups")) {
+        for (var input : root.path(GROUPS_FIELD)) {
             int index = attempts.size();
             Candidate candidate = null;
             Diagnostic error = null;
@@ -111,7 +121,7 @@ public final class AdvisoryContract {
             }
             attempts.add(new Attempt(index, candidate, error));
         }
-        return assemble(reconstruct(attempts, source, validator), root.path("complete").asBoolean());
+        return assemble(reconstruct(attempts, source, validator), root.path(COMPLETE_FIELD).asBoolean());
     }
 
     private JsonNode document(String content) {
@@ -124,11 +134,11 @@ public final class AdvisoryContract {
         } catch (tools.jackson.core.JacksonException malformed) {
             throw invalid("DOCUMENT_JSON_INVALID");
         }
-        fields(root, "DOCUMENT", Set.of("complete", "groups"), Set.of());
-        if (!root.path("complete").isBoolean() || !root.path("groups").isArray()) {
+        fields(root, "DOCUMENT", Set.of(COMPLETE_FIELD, GROUPS_FIELD), Set.of());
+        if (!root.path(COMPLETE_FIELD).isBoolean() || !root.path(GROUPS_FIELD).isArray()) {
             throw invalid("DOCUMENT_VALUE_TYPE");
         }
-        if (root.path("groups").size() > RequirementsPolicy.MAX_GROUPS) {
+        if (root.path(GROUPS_FIELD).size() > RequirementsPolicy.MAX_GROUPS) {
             throw invalid("DOCUMENT_GROUP_BOUND");
         }
         return root;
@@ -310,8 +320,8 @@ public final class AdvisoryContract {
     }
 
     private static void validateTermFields(JsonNode input) {
-        fields(input, "TERM", Set.of("name", "kind", "quote"), Set.of("cue"));
-        if (!input.path("name").isString() || !input.path("kind").isString() || !input.path("quote").isString()
+        fields(input, "TERM", Set.of("name", "kind", QUOTE_FIELD), Set.of("cue"));
+        if (!input.path("name").isString() || !input.path("kind").isString() || !input.path(QUOTE_FIELD).isString()
                 || (input.hasNonNull("cue") && !input.path("cue").isString())) {
             throw invalid("TERM_VALUE_TYPE");
         }
@@ -331,7 +341,7 @@ public final class AdvisoryContract {
     private static ParsedTerm extractTerm(JsonNode input, String text, String masked, RequirementLexicons lexicons) {
         validateTermFields(input);
         var kind = Kind.valueOf(input.path("kind").asString());
-        var evidence = unique(text, masked, input.path("quote").asString());
+        var evidence = unique(text, masked, input.path(QUOTE_FIELD).asString());
         var match = anchor(evidence.text(), input.path("name").asString());
         String name = evidence.text().substring(match.span().start(), match.span().end());
         if (name.length() > 80 || name.codePoints().anyMatch(Character::isISOControl)) {
@@ -401,27 +411,67 @@ public final class AdvisoryContract {
                 &&!prefix.regionMatches(true,prefix.length()-8," version",0,8))return null;
         return new QuoteDTO(version.start(),version.end(),version.group());
     }
-    private static void extendVersionEvidence(QuoteDTO evidence,List<ConstraintDTO> constraints) {
-        var ranges=VERSION_RANGE.matcher(evidence.text());
-        while(ranges.find()) {
-            int start=evidence.start()+ranges.start(1),end=evidence.start()+ranges.end(1);
-            for(int i=0;i<constraints.size();i++) {
-                var constraint=constraints.get(i);
-                if(constraint.kind()==ConstraintKind.VERSION&&constraint.evidence().start()<=start&&constraint.evidence().end()==end) {
-                    int from=constraint.evidence().start();
-                    constraints.set(i,new ConstraintDTO(ConstraintKind.VERSION,new QuoteDTO(from,evidence.start()+ranges.end(),
-                        evidence.text().substring(from-evidence.start(),ranges.end()))));
+    record Position(int start, int end) {}
+    private record VersionRange(Position span, Position digits, int connectorStart) {}
+
+    private static List<VersionRange> versionRanges(String text) {
+        return versionRanges(text, new Position(0, text.length()));
+    }
+
+    private static List<VersionRange> versionRanges(String text, Position bounds) {
+        var ranges = new ArrayList<VersionRange>();
+        var prefix = RANGE_PREFIX.matcher(text).region(bounds.start(), bounds.end());
+        while (prefix.find()) {
+            Pattern language = prefix.group(2).equalsIgnoreCase("or") ? EN_COMPARATOR : DE_COMPARATOR;
+            var comparator = language.matcher(text).region(prefix.end(), bounds.end());
+            if (comparator.lookingAt() && completeRange(text, comparator.end(), bounds.end())) {
+                var span = new Position(prefix.start(), comparator.end());
+                var digits = new Position(prefix.start(1), prefix.end(1));
+                ranges.add(new VersionRange(span, digits, prefix.start(2)));
+            }
+        }
+        return ranges;
+    }
+
+    // A following word needs a separator. Neither the separator nor the word is part of the evidence.
+    private static boolean completeRange(String text, int start, int end) {
+        return RANGE_END.matcher(text).region(start, end).lookingAt()
+            || RANGE_CONTINUATION.matcher(text).region(start, end).lookingAt();
+    }
+
+    static String withoutVersionRanges(String gap) {
+        var result = new StringBuilder();
+        int cursor = 0;
+        for (var range : versionRanges(gap)) {
+            result.append(gap, cursor, range.span().start()).append(' ');
+            cursor = range.span().end();
+        }
+        return result.append(gap, cursor, gap.length()).toString();
+    }
+
+    private static void extendVersionEvidence(QuoteDTO evidence, List<ConstraintDTO> constraints) {
+        for (var range : versionRanges(evidence.text())) {
+            int start = evidence.start() + range.digits().start();
+            int end = evidence.start() + range.digits().end();
+            for (int i = 0; i < constraints.size(); i++) {
+                var constraint = constraints.get(i);
+                int from = constraint.evidence().start();
+                if (constraint.kind() == ConstraintKind.VERSION && from <= start && constraint.evidence().end() == end) {
+                    int stop = range.span().end();
+                    var extended = new QuoteDTO(from, evidence.start() + stop,
+                        evidence.text().substring(from - evidence.start(), stop));
+                    constraints.set(i, new ConstraintDTO(ConstraintKind.VERSION, extended));
                 }
             }
         }
     }
-    record Position(int start,int end) {}
-    private static boolean versionFragment(String text,Position term) {
-        var sentence=scope(text,term,SENTENCE_BOUNDARY,new Position(0,text.length()));
-        var ranges=VERSION_RANGE.matcher(text).region(sentence.start(),sentence.end());
-        while(ranges.find())if(term.start()>=ranges.start()&&term.start()<ranges.end())return true;
-        return false;
+
+    private static boolean versionFragment(String text, Position term) {
+        var sentence = scope(text, term, SENTENCE_BOUNDARY, new Position(0, text.length()));
+        return versionRanges(text, sentence).stream()
+            .anyMatch(range -> term.start() >= range.span().start() && term.start() < range.span().end());
     }
+
     /** Locate a single whole-name occurrence, preserving the original UTF-16 source spelling. */
     record Anchor(Position span,String rule) {}
     static Anchor anchor(String quote, String name) {
@@ -607,8 +657,9 @@ public final class AdvisoryContract {
     private static List<Position> alternativeConnectors(String text,Position scope) {
         String local=text.substring(scope.start(),scope.end());
         var versions=new java.util.HashSet<Integer>();
-        var ranges=VERSION_RANGE.matcher(local);
-        while(ranges.find())versions.add(ranges.start(ranges.start(2)>=0?2:3));
+        for (var range : versionRanges(local)) {
+            versions.add(range.connectorStart());
+        }
         var alternatives=new ArrayList<Position>();
         var connectors=ALTERNATIVE.matcher(local);
         while(connectors.find())if(!versions.contains(connectors.start()))

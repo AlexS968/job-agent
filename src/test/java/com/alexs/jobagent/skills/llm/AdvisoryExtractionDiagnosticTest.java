@@ -167,6 +167,38 @@ class AdvisoryExtractionDiagnosticTest {
         }
     }
 
+    @Test void versionRangesPreserveOriginalGermanOffsetsAndLocalStrength() {
+        String range = "17.0.2\tODER ho\u0308her";
+        String text = "📌 Java V" + range + " ERWU\u0308NSCHT.";
+        var decoded = decode(text, "SINGLE", "Java");
+        assertTrue(decoded.complete());
+        var java = decoded.groups().getFirst().terms().getFirst();
+        var evidence = java.constraints().stream().filter(c -> c.kind() == ConstraintKind.VERSION)
+            .findFirst().orElseThrow().evidence();
+        assertEquals(range, evidence.text());
+        assertEquals(text.indexOf(range), evidence.start());
+        assertEquals(text.substring(evidence.start(), evidence.end()), evidence.text());
+        var result = new AdvisoryImportance(text, decoded.groups()).interpret(java);
+        assertEquals("PREFERRED", result.strength().name());
+        assertEquals("EXPLICIT", result.origin());
+        assertEquals("VERSION_FRAGMENT", decode(text, "SINGLE", "ho\u0308her").diagnostics().getFirst().reason());
+    }
+
+    @Test void rangeRecognitionRequiresExactContinuationAndPreservesRealAlternatives() {
+        for (String gap : List.of("1234 or higher", "1.2.3.4 or later", "١٧ or higher", "17 or Higher",
+                "17 oder Höher", "17 or neuer", "17 oder later", "17 or higherrequired", "17 or higher requiredX",
+                "17 or higher-level", "17 or higher\nrequired", "x17 or above")) {
+            assertEquals(gap, AdvisoryContract.withoutVersionRanges(gap), gap);
+        }
+        assertEquals(" .", AdvisoryContract.withoutVersionRanges("17 or higher."));
+        assertEquals("  required.", AdvisoryContract.withoutVersionRanges("17 OR later required."));
+        assertEquals("  und  .", AdvisoryContract.withoutVersionRanges("17 oder höher und v21 oder neuer."));
+        for (String text : List.of("Java or Kotlin.", "Java 17 or Kotlin.", "Java 17 oder höher oder Kotlin.")) {
+            assertTrue(decode(text, "OR", "Java", "Kotlin").complete(), text);
+            assertFalse(decode(text, "SINGLE", "Java").complete(), text);
+        }
+    }
+
     @Test void educationAlternativeDoesNotConsumeAnIndependentExperienceClause() {
         String text="Bachelor's degree in Computer Science or equivalent, and 5+ years of Java.";
         var decoded=decode(text,"SINGLE","Java");
