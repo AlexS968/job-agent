@@ -1,5 +1,10 @@
 # Job Agent bug register
 
+## Phase 10.3 — Advisory dictionary expansion
+
+Deferred Skills Inventory UX follow-up. Add name and alias search, assessed/unassessed filtering, demand-based sorting, professional categories and prioritization of skills observed in actual vacancies. This is separate from the V63 dictionary seed. No UI work is included in that release.
+
+
 ## December 19, 2026 — independent delivery follow-ups
 
 - N1 (terminal deployment retry): B2 checks the journal phase before acquiring
@@ -363,3 +368,34 @@ The isolated SQL regression preserved historical calculation rows. Future
 source exclusions can change as a consequence of the intended structural
 correction. Live capture acceptance remains pending. See
 [production LLM correction handoff](PRODUCTION_LLM_CORRECTIONS.md).
+
+## BUG-011 — Advisory importance depends on dictionary membership
+
+Status: open. The owner accepts this limitation for V63 (K1) and has
+prioritized it for the next extraction correction.
+
+`RequirementLexicons.anotherSkill` checks the clause for other aliases from
+the entire advisory dictionary. Adding a name can therefore turn a previously
+definite REQUIRED or PREFERRED classification into UNKNOWN. In the synthetic
+quote “Java required with Kafka”, Java changed from REQUIRED to UNKNOWN when
+Kafka became recognizable. The frequency and magnitude of this effect in
+production remain unmeasured. Stored evidence and skill ID resolution remain
+available. Deterministic Skills v2 uses its pinned vocabulary, so ranking and
+automatic exclusion are isolated from this change.
+
+The next correction covers CUE_INVALID, TERM_NOT_IN_QUOTE, dictionary-dependent
+importance ambiguity, English preference cues such as “a plus”, coordinated
+requirements and alternatives, and ambiguous raw-text matches such as German
+“Rest” against the REST alias. Measure changes by vacancy and skill using
+stored effective extractions under both vocabularies, without further inference.
+
+The owner wants verified applicable skills without established mandatory
+evidence to default to desirable. Preserve negation, alternative structure
+and the distinction between an explicit preference and an inferred fallback.
+The exact interpretation requires separate architectural agreement. V63
+retains the current extraction and interpretation rules.
+
+The AWS Certified Developer – Associate title retains its en dash. Other
+spellings can enter through source-backed LINK. The deferred inventory UX
+should explain why a REST APIs assessment does not cover API design or
+development. See the [advisory dictionary handoff](PRODUCTION_LLM_HANDOFF.md).

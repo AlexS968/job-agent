@@ -6,5 +6,9 @@
   "V62__advisory_validation_ceiling.sql": {
     "sha256": "60fb693b628c07ed5ff852bb30d010438c722ec8bbc7a48c0119427e79b88cb3",
     "mode": "compatible"
+  },
+  "V63__advisory_dictionary_candidate_02.sql": {
+    "sha256": "a775268cc783bfad1dbb456312d854a9be1ff436d56d29c42c6e00db18860229",
+    "mode": "compatible"
   }
 }

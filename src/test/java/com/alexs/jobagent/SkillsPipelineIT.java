@@ -440,6 +440,43 @@ class SkillsPipelineIT {
         assertEquals(26,count("skill_comparisons WHERE profile_id='alex-at'"));
     }
 
+    @Test void assessingSeededSkillLeavesPinnedCalculationsAndExclusionFresh() {
+        owner();
+        ingest("1","About You\nC++ required.\nJUnit preferred.");
+        evaluations.evaluate(preservationProfile(),0,100,com.alexs.jobagent.evaluation.service.RuleEvaluationPolicy.VERSION);
+        assertEquals(1,refresh.refreshUntil(Instant.now().plusSeconds(30)).publicReady());
+        String revision=jdbc.queryForObject("SELECT skills_match_write(?,?,?::jsonb)->>'revision'",String.class,ISSUER,"skills-owner",
+            json.writeValueAsString(Map.of("action","skills_v2_activate","profile","ALL","requestId",UUID.randomUUID(),
+                "expectedRevision","00000000-0000-0000-0000-000000000000","payload",Map.of("confirm",true))));
+        String cpp="8b88cf4b-d8af-4f08-a828-01611591b657";
+        String junit=jdbc.queryForObject("SELECT id::text FROM skill_dictionary WHERE name='JUnit'",String.class);
+        revision=assessSeedFixture(revision,cpp,0);
+        long source=jdbc.queryForObject("SELECT id FROM source_items",Long.class);
+        long vacancy=jdbc.queryForObject("SELECT vacancy_id FROM vacancy_sources WHERE source_item_id=?",Long.class,source);
+        assertEquals(1,refresh.refreshStoredUntil("skills-owner","alex-de",Set.of(source),Instant.now().plusSeconds(30)).comparisonsSaved());
+        String calculation="SELECT to_jsonb(c)::text FROM skill_match_calculations c WHERE profile_id='alex-de'";
+        String stored=jdbc.queryForObject(calculation,String.class);
+        assertFalse(json.readTree(stored).at("/dependencies/skills").has(junit));
+        String exclusion="SELECT skills_vacancy_exclusion('skills-owner','alex-de',?)::text";
+        String decision=jdbc.queryForObject(exclusion,String.class,vacancy);
+        assertTrue(json.readTree(decision).path("excluded").asBoolean());
+        assertNotEquals(revision,assessSeedFixture(revision,junit,4));
+        assertEquals(stored,jdbc.queryForObject(calculation,String.class));
+        assertEquals(decision,jdbc.queryForObject(exclusion,String.class,vacancy));
+        assertTrue(jdbc.queryForObject("SELECT skills_match_fresh(c) FROM skill_match_calculations c WHERE profile_id='alex-de'",Boolean.class));
+        assertEquals(0,refresh.refreshStoredUntil("skills-owner","alex-de",Set.of(source),Instant.now().plusSeconds(30)).comparisonsSaved());
+        assertEquals(1,count("skill_match_calculations"));
+    }
+
+    private String assessSeedFixture(String revision,String skill,int level) {
+        var payload=json.createObjectNode().put("scale","v2.0").put("source","self").put("level",level)
+            .putNull("classification").putNull("fact").put("dictionaryVersion","dictionary-b-v1");
+        payload.putArray("from");
+        return jdbc.queryForObject("SELECT skills_match_write(?,?,?::jsonb)->>'revision'",String.class,ISSUER,"skills-owner",
+            json.writeValueAsString(Map.of("action","skills_v2_assess","profile","alex-de","requestId",UUID.randomUUID(),
+                "expectedRevision",revision,"skillId",skill,"payload",payload)));
+    }
+
     @Test void boundedStoredCppRepairUsesRealExtractionAndPreservesPrimaryAndOwnerHistory() throws Exception {
         owner();
         ingest("1","About You\n7+ years of C++14 or newer");
