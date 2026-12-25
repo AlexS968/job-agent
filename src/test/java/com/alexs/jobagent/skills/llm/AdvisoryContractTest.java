@@ -74,9 +74,13 @@ class AdvisoryContractTest {
             group("OR",term("Kafka","Kafka or RabbitMQ is a plus"),term("RabbitMQ","Kafka or RabbitMQ is a plus")),
             group("OR",term("Go","Go oder Rust sind erwünscht"),term("Rust","Go oder Rust sind erwünscht")),
             group("SINGLE",term("JavaScript","JavaScript")),group("SINGLE",term("TypeScript","TypeScript"))),source,dictionary);
-        assertEquals(3,decoded.groups().size());assertEquals(2,decoded.rejectedGroups());
+        assertEquals(4,decoded.groups().size());assertEquals(0,decoded.rejectedGroups());
+        assertTrue(decoded.complete());
+        assertEquals("OR",decoded.groups().getLast().operator());
+        assertEquals(java.util.List.of("JavaScript","TypeScript"),
+            decoded.groups().getLast().terms().stream().map(AdvisoryContract.Term::name).toList());
         assertTrue(decoded.groups().getFirst().terms().getFirst().constraints().stream().anyMatch(c->c.kind().name().equals("VERSION")));
-        assertEquals(java.util.List.of("SPLIT_ALTERNATIVE","SPLIT_ALTERNATIVE"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
+        assertEquals(java.util.List.of("OR_RECONSTRUCTED"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
     }
     @Test void incompleteAlternativeAndInvalidQuotesAndKindsAreDiagnosedWithoutText() {
         var source=new SourceDTO("1","rev","Java or C++ or Go required. Docker preferred.");
@@ -160,8 +164,45 @@ class AdvisoryContractTest {
         var contact=term("synthetic","Contact: synthetic@example.invalid");
         var decoded=contract.decode(extraction(group("SINGLE",repeatedCue),group("SINGLE",wrongCue),group("SINGLE",invalidName),
             group("SINGLE",badKind),group("SINGLE",contact),group("SINGLE",term("C++","C++ required"))),source,dictionary);
-        assertEquals(1,decoded.groups().size());assertFalse(decoded.complete());
-        assertEquals(java.util.List.of("CUE_INVALID","CUE_INVALID","NAME_INVALID","KIND_INVALID","QUOTE_MASKED"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
+        assertEquals(3,decoded.groups().size());assertFalse(decoded.complete());
+        assertEquals(3,decoded.rejectedGroups());
+        assertNull(decoded.groups().get(0).terms().getFirst().strengthEvidence());
+        assertNull(decoded.groups().get(1).terms().getFirst().strengthEvidence());
+        assertEquals(java.util.List.of("WARNING_CUE_DROPPED","WARNING_CUE_DROPPED","NAME_INVALID","KIND_INVALID","QUOTE_MASKED"),decoded.diagnostics().stream().map(AdvisoryContract.Diagnostic::reason).toList());
+    }
+
+    @Test void sourceOffsetsKeepRecoveredSpellingAndVersionEvidence() {
+        String text="📌 Spring–Boot 17 required";
+        var source=new SourceDTO("1","rev",text);
+        var decoded=contract.decode(extraction(group("SINGLE",term("Spring Boot",text))),source,dictionary);
+        assertTrue(decoded.complete());
+        var recovered=decoded.groups().getFirst().terms().getFirst();
+        assertEquals("Spring–Boot",recovered.name());
+        assertEquals("17",recovered.constraints().getFirst().evidence().text());
+        assertEquals(text.indexOf("17"),recovered.constraints().getFirst().evidence().start());
+        assertEquals("TERM_RECOVERED_DASH",decoded.diagnostics().getFirst().reason());
+        assertEquals(0,decoded.rejectedGroups());
+    }
+
+    @Test void reconstructionCannotReuseAnExistingAlternativeOrCrossARejectedGroup() {
+        String text="Java or Kotlin required";
+        var source=new SourceDTO("1","rev",text);
+        var java=term("Java",text);
+        var kotlin=term("Kotlin",text);
+        var left=group("SINGLE",java);
+        var right=group("SINGLE",kotlin);
+        var reused=contract.decode(extraction(left,right,group("OR",java,kotlin)),source,dictionary);
+        assertEquals(1,reused.groups().size());
+        assertEquals(2,reused.rejectedGroups());
+        assertEquals("OR",reused.groups().getFirst().operator());
+        var interrupted=contract.decode(extraction(left,"{}",right),source,dictionary);
+        assertTrue(interrupted.groups().isEmpty());
+        assertEquals(3,interrupted.rejectedGroups());
+        var partial=contract.decode(extraction(left,right).replace("true","false"),source,dictionary);
+        assertFalse(partial.complete());
+        assertEquals(0,partial.rejectedGroups());
+        assertEquals("OR_RECONSTRUCTED",partial.diagnostics().getFirst().reason());
+        assertEquals(2,partial.diagnostics().getFirst().termCount());
     }
 
     @Test void preciseShapeDiagnosticsAndEmptyExtraction() {

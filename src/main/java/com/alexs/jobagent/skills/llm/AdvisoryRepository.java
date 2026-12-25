@@ -202,14 +202,18 @@ public class AdvisoryRepository {
                 CROSS JOIN skills_refresh_scopes() s JOIN skill_match_accounts h ON h.namespace=s.namespace AND h.activated_at IS NOT NULL
                 CROSS JOIN skill_llm_settings cfg
                 LEFT JOIN skill_llm_comparisons x ON x.work_id=effective.id AND x.namespace=s.namespace AND x.profile_id=s.profile_id
+                CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(x.result->'projectionVersion')='number'
+                    THEN (x.result->>'projectionVersion')::numeric ELSE 0 END AS version) projection
                 WHERE current_work.status IN('READY','PARTIAL','PENDING','DUPLICATE')
-                 AND (x.dictionary_revision IS DISTINCT FROM cfg.dictionary_revision OR x.inventory_revision IS DISTINCT FROM h.revision
+                 AND projection.version<=?
+                 AND (projection.version<? OR x.dictionary_revision IS DISTINCT FROM cfg.dictionary_revision OR x.inventory_revision IS DISTINCT FROM h.revision
                  OR x.context_source_id IS DISTINCT FROM si.id OR x.context_source_revision IS DISTINCT FROM si.content_digest
                  OR x.context_title IS DISTINCT FROM v.title
-                 OR (x.result->>'validThrough')::date < (statement_timestamp() AT TIME ZONE 'UTC')::date)
+                 OR (x.result->>'validThrough') < to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD')
+                 OR (x.result->>'validThrough') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
                  AND EXISTS(SELECT FROM skills_match_population(s.profile_id,s.namespace,v.id,NULL,true))
                 ORDER BY effective.id,s.namespace,s.profile_id LIMIT 1
-                """,(rs,n)->new Comparison(source(rs),rs.getString(9),rs.getString(10),rs.getObject(11,UUID.class),rs.getObject(12,UUID.class),rs.getString(13)));
+                """,(rs,n)->new Comparison(source(rs),rs.getString(9),rs.getString(10),rs.getObject(11,UUID.class),rs.getObject(12,UUID.class),rs.getString(13)),AdvisoryComparison.PROJECTION_VERSION,AdvisoryComparison.PROJECTION_VERSION);
             if(rows.isEmpty())return false;
             var item=rows.getFirst();var result=projector.project(item,dictionary(),assessments(item.namespace()),classifications(item.namespace()),resolved(item.source().workId()));
             jdbc.update("""
@@ -218,8 +222,10 @@ public class AdvisoryRepository {
                 ON CONFLICT(namespace,profile_id,work_id) DO UPDATE SET dictionary_revision=excluded.dictionary_revision,
                  inventory_revision=excluded.inventory_revision,result=excluded.result,context_source_id=excluded.context_source_id,
                  context_source_revision=excluded.context_source_revision,context_title=excluded.context_title,computed_at=statement_timestamp()
+                WHERE CASE WHEN jsonb_typeof(skill_llm_comparisons.result->'projectionVersion')='number'
+                    THEN (skill_llm_comparisons.result->>'projectionVersion')::numeric ELSE 0 END <= ?
                 """,item.namespace(),item.profile(),item.source().workId(),item.dictionaryRevision(),item.inventoryRevision(),json.writeValueAsString(result),
-                item.source().sourceId(),item.source().revision(),item.source().title());
+                item.source().sourceId(),item.source().revision(),item.source().title(),AdvisoryComparison.PROJECTION_VERSION);
             return true;
         }));
     }

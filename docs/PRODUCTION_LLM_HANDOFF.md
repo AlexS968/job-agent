@@ -158,6 +158,56 @@ The evaluation publication remains separate.
   PENDING_COMPARISON. Expiring certificate evidence also invalidates freshness.
   This is asynchronous; an owner dictionary action does not call Claude.
 
+## Phase 10.3 | Advisory extraction quality candidate
+
+Local implementation for joint review. Deliver the frontend first. Confirm successful
+frontend delivery before publishing the backend. No schema, dictionary, prompt, gateway or admission change. The 4/4
+validation ceiling remains exhausted. No provider request is needed to
+reinterpret accepted evidence.
+
+- Optional string cue failures produce bounded warnings. Structural errors,
+  ambiguous or masked quotes and unsupported boundaries still reject groups.
+  Recovery preserves the source spelling and original offsets. Only consecutive
+  otherwise valid split leaves with complete flat word alternatives are eligible
+  for OR reconstruction. The existing OR checks still apply.
+- The projection uses source-local cue binding and explicit headings. Unresolved
+  scope, negation, conflicts and descriptive text remain UNKNOWN. Applicable
+  wording without a stronger cue can produce PREFERRED with DEFAULT origin.
+  The API preserves term strength and group importance with additive origin
+  fields. The old client renders plain labels. The proposed client explains
+  inferred preferences once in the advisory area.
+- Projection version 1 refreshes eligible legacy rows within the existing
+  batch and transaction lock. A legacy row can still appear CURRENT until that
+  batch. Outside the eligible population it can remain unchanged. A higher
+  version is protected even when the source context is stale.
+- On backend rollback the old binary ignores the version. Existing projections
+  can remain visible until its regular invalidation triggers fire. Those writes
+  lack a version and become eligible again on re-upgrade. Use ordinary release
+  recovery and verify the stored document and comparison read paths. Reverting
+  the frontend alone restores plain labels.
+- Pending gates include independent review, hosted CI and Sonar, exact image
+  security review, frontend delivery, normal backend CD and separate live
+  acceptance. The seven historical comparisons can only show reinterpretation
+  of eligible evidence. No recovery rate for previously discarded groups can
+  be established from stored diagnostics.
+
+### Synthetic evidence for the quality candidate
+
+The 128 frozen cases in `src/test/resources/skills/advisory-quality.json`
+supply 148 input groups under each vocabulary. On V63, accepted inputs rose
+from 88 to 109. Nine split inputs became four OR groups, yielding 104 output
+groups and 121 terms. The 39 rejected inputs include deliberate negative
+controls. Five invalid hints were dropped and seven names recovered. Matching
+strength including negation rose from 62 to 121 of 121 expected terms.
+False mandatory results fell from 21 to zero. All nine negations survived.
+Importance differed between dictionaries on four cases before and zero after.
+Exact dictionary resolution still failed for 17 of 121 V63 terms.
+
+“Experience with Java” now projects as Preferred (inferred), while “Docker
+preferred” projects as Preferred. The client uses server-provided provenance.
+Both the previous and proposed clients passed isolated synthetic browser
+checks. Production accuracy and deployed client identity require live evidence.
+
 ## Owner API and UI
 
 Protected `GET /vacancies?view=skills&action=llm_card&profile=alex-de&vacancyId=...&sourceId=...&offset=0&limit=20`
