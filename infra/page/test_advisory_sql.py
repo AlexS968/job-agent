@@ -31,6 +31,151 @@ class AdvisorySqlTest(unittest.TestCase):
     def migration(cls):
         return cls.v61()+cls.v62()
 
+    @staticmethod
+    def v63():
+        return (harness.ROOT/'src/main/resources/db/migration/V63__advisory_dictionary_candidate_02.sql').read_text()
+
+    def test_v63_preserves_history_and_projections_and_serves_all_inventory_pages(self):
+        before = self.match_fixture()+self.migration()+f"""
+UPDATE skill_llm_settings SET validation_attempt_limit=4;
+SELECT skills_match_write({ACTOR},jsonb_build_object('action','skills_v2_assess','profile','alex-de',
+ 'requestId',gen_random_uuid(),'expectedRevision',(SELECT revision FROM skill_match_accounts WHERE namespace='c1-owner'),
+ 'skillId','{JAVA}','payload',jsonb_build_object('scale','v2.0','level',0,'classification',null,'fact',null,
+ 'source','self','dictionaryVersion','dictionary-b-v1','from','[]'::jsonb)))->>'saved';
+"""
+        before += exclusion.SkillsExclusionSqlTest.calculation(self,alternatives=[
+            dict(id=JAVA,name='Java',target=3,floor=2,evidence=[dict(text='Java required')])])
+        before += """
+CREATE TEMP TABLE saved AS SELECT
+ (SELECT to_jsonb(s) FROM skill_llm_settings s) settings,
+ (SELECT to_jsonb(s) FROM skills_config s) config,
+ (SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM skill_match_calculations c) calculations,
+ (SELECT jsonb_agg(to_jsonb(e) ORDER BY request_id) FROM skill_match_events e) history,
+ (SELECT jsonb_agg(to_jsonb(r) ORDER BY vacancy_id) FROM skills_match_ranking('c1-owner','alex-de') r) ranking,
+ (SELECT jsonb_agg(to_jsonb(t) ORDER BY vacancy_id) FROM telegram_selection('alex-de','c1-owner',NULL,NULL,true) t) telegram,
+ (SELECT skills_vacancy_exclusion('c1-owner','alex-de',88001)) decision;
+"""
+        check = f"""
+SELECT count(*),count(*) FILTER(WHERE created_version='dictionary-b-v1'),
+ sum(jsonb_array_length(aliases)) FROM skill_dictionary WHERE active;
+SELECT count(*),count(DISTINCT name_key) FROM skill_llm_aliases;
+SELECT (s.settings-'dictionary_revision')=(to_jsonb(cfg)-'dictionary_revision'),
+ s.settings->>'dictionary_revision'<>cfg.dictionary_revision::text,
+ s.config=(SELECT to_jsonb(c) FROM skills_config c),
+ v.payload->>'previousRevision'=s.settings->>'dictionary_revision',
+ v.payload->'entries'=(SELECT jsonb_agg(to_jsonb(d)-ARRAY['lineage','created_version'] ORDER BY id::text) FROM skill_dictionary d)
+ FROM saved s CROSS JOIN skill_llm_settings cfg JOIN skill_dictionary_versions v ON v.version='llm-dictionary-'||cfg.dictionary_revision;
+SELECT s.calculations=(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM skill_match_calculations c),
+ s.history=(SELECT jsonb_agg(to_jsonb(e) ORDER BY request_id) FROM skill_match_events e),
+ s.ranking IS NOT DISTINCT FROM (SELECT jsonb_agg(to_jsonb(r) ORDER BY vacancy_id) FROM skills_match_ranking('c1-owner','alex-de') r),
+ s.telegram IS NOT DISTINCT FROM (SELECT jsonb_agg(to_jsonb(t) ORDER BY vacancy_id) FROM telegram_selection('alex-de','c1-owner',NULL,NULL,true) t),
+ s.decision=skills_vacancy_exclusion('c1-owner','alex-de',88001),s.decision->>'excluded' FROM saved s;
+SET LOCAL ROLE job_agent_page_reader;
+WITH pages AS (SELECT off,skills_read({ACTOR},'alex-de','inventory',jsonb_build_object('offset',off,'limit',20)) page
+               FROM generate_series(0,80,20) off),
+ items AS (SELECT item FROM pages CROSS JOIN LATERAL jsonb_array_elements(page->'items') item)
+SELECT count(*),count(DISTINCT item->>'skillId'),count(*) FILTER(WHERE item->'v2'='null'::jsonb AND item->'assessment'='null'::jsonb),
+ count(*) FILTER(WHERE item#>>'{{v2,level}}'='0'),
+ (SELECT string_agg(coalesce(page->>'nextOffset','end'),',' ORDER BY off) FROM pages) FROM items;
+RESET ROLE;
+SET LOCAL ROLE job_agent_app;
+SELECT skill_llm_resolve('JUnit 5')=skill_llm_resolve('JUnit'),
+ skill_llm_resolve('Versicherungsbranche')=skill_llm_resolve('Insurance domain'),
+ skill_llm_resolve('Versicherungswesen')=skill_llm_resolve('Insurance domain'),
+ skill_llm_resolve('AWS')<>skill_llm_resolve('AWS Certified Developer – Associate'),
+ skill_llm_resolve('Java')<>skill_llm_resolve('JavaScript'),
+ skill_llm_resolve('REST')<>skill_llm_resolve('REST API design'),
+ skill_llm_resolve('J2EE')=skill_llm_resolve('Jakarta EE'),
+ skill_llm_resolve('JMS')=skill_llm_resolve('Jakarta Messaging');
+SELECT bool_and(skill_llm_resolve(name) IS NULL) FROM unnest(ARRAY['S3','DDD','RAG','TDD','RESTful','Spring ecosystem',
+ 'AWS Certified Developer','Spring Professional Certification','Continuous Integration','Continuous Deployment',
+ 'Insurance domain 5','Spring Integration','MQ','cloud']) name;
+RESET ROLE;
+ROLLBACK;
+"""
+        self.assertEqual(['true','96|14|245','245|245','t|t|t|t|t','t|t|t|t|t|true',
+                          '96|96|95|1|20,40,60,80,end','t|t|t|t|t|t|t|t','t'],
+                         self.sql(before+self.v63()+check))
+
+    def test_v63_fails_closed_on_drift_and_conflicting_rejections(self):
+        baseline = self.match_fixture()+self.migration()
+        cases = [
+            ("UPDATE skill_dictionary SET kind='LANGUAGE' WHERE name='Java';", 'V63_UNEXPECTED_BASELINE'),
+            ("UPDATE skill_dictionary SET active=false WHERE name='Java';", 'V63_UNEXPECTED_BASELINE'),
+            ("UPDATE skill_dictionary SET lineage='[{}]' WHERE name='Java';", 'V63_UNEXPECTED_BASELINE'),
+            ("UPDATE skill_llm_aliases SET canonical_name='JAVA' WHERE name_key='java';", 'V63_UNEXPECTED_ALIASES'),
+            ("INSERT INTO skill_dictionary_versions(version,payload) VALUES('other','{}');", 'V63_UNEXPECTED_REVISION'),
+            ("INSERT INTO skill_dictionary(id,name,kind,aliases,active,created_version) VALUES"
+             "(gen_random_uuid(),'JUnit','TECHNOLOGY','[\"JUnit\"]',false,'dictionary-b-v1');", 'V63_UNEXPECTED_BASELINE'),
+        ]
+        for key in ('junit','junit 5','versicherungsbranche'):
+            cases.append((f"""
+WITH event AS (
+ INSERT INTO skill_llm_dictionary_events(namespace,actor_account_id,request_id,request,revision)
+ SELECT 'c1-owner',id,gen_random_uuid(),'{{"payload":{{"decision":"REJECT"}}}}',
+        (SELECT dictionary_revision FROM skill_llm_settings) FROM agent_accounts WHERE feedback_namespace='c1-owner'
+ RETURNING namespace,request_id)
+INSERT INTO skill_llm_rejections(namespace,name_key,request_id) SELECT namespace,'{key}',request_id FROM event;
+""", 'V63_REJECTED_NAME'))
+        for change,reason in cases:
+            with self.subTest(reason=reason,change=change):
+                with self.assertRaisesRegex(AssertionError,reason):
+                    self.sql(baseline+change+self.v63()+'ROLLBACK;')
+        self.assertEqual(['14','1'],self.sql('SELECT count(*) FROM skill_dictionary;SELECT count(*) FROM skill_dictionary_versions;'))
+
+    def test_v63_snapshot_is_immutable_and_migration_is_not_replayed(self):
+        baseline = self.match_fixture()+self.migration()+self.v63()
+        with self.assertRaisesRegex(AssertionError,'V63_UNEXPECTED_REVISION'):
+            self.sql(baseline+self.v63()+'ROLLBACK;')
+        with self.assertRaises(AssertionError):
+            self.sql(baseline+"DELETE FROM skill_dictionary_versions WHERE version LIKE 'llm-dictionary-%';ROLLBACK;")
+
+    def test_v63_serializes_owner_decisions_and_rejects_stale_requests(self):
+        # Keep the migration transaction open while a second connection checks the writer lock.
+        import subprocess
+        command = ['docker','exec','-i',self.container,'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1',
+                   *harness.PG_CONNECTION,'-d','job_agent']
+        setup = self.match_fixture()+self.migration()+"""
+INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,document)
+ SELECT source_id,source_revision,source_digest,'READY',
+ '{"groups":[{"operator":"SINGLE","terms":[{"name":"NewDB","kind":"TECHNOLOGY"}]}]}'::jsonb
+ FROM skill_public_requirements WHERE source_id=88001;
+CREATE TEMP TABLE saved_revision AS SELECT dictionary_revision FROM skill_llm_settings;
+"""
+        checks = f"""
+DO $$ DECLARE decision text; req jsonb; BEGIN
+ FOREACH decision IN ARRAY ARRAY['ACCEPT','LINK','REJECT'] LOOP
+  req:=jsonb_build_object('action','skills_llm_dictionary','profile','alex-de','requestId',gen_random_uuid(),
+   'expectedRevision',(SELECT dictionary_revision FROM saved_revision),'payload',jsonb_build_object('vacancyId',88001,
+    'sourceId',88001,'extractionId',(SELECT id::text FROM skill_llm_work WHERE source_id=88001),
+    'nameKey','newdb','decision',decision,'targetSkillId',CASE WHEN decision='LINK' THEN '{JAVA}' END));
+  BEGIN
+   SET LOCAL ROLE job_agent_feedback_writer;
+   PERFORM skill_llm_dictionary_write({ACTOR},req);
+   RAISE EXCEPTION 'STALE_WRITE_ACCEPTED';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM <> 'SKILLS_CONFLICT' THEN RAISE; END IF;
+  END;
+ END LOOP;
+END $$;
+SELECT count(*) FROM skill_llm_dictionary_events;
+ROLLBACK;
+"""
+        with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as db:
+            try:
+                db.stdin.write(setup.replace(':legacy_owner',"'synthetic-owner'").replace(':owner',"'synthetic-owner'")+self.v63()+"SELECT 'LOCKED';\n")
+                db.stdin.flush()
+                import select
+                self.assertTrue(select.select([db.stdout],[],[],15)[0])
+                self.assertEqual('LOCKED',db.stdout.readline().strip())
+                self.assertEqual(['f'],self.sql('SELECT pg_try_advisory_xact_lock(61003001);'))
+                output,errors=db.communicate(checks,timeout=15)
+                self.assertEqual(0,db.returncode,errors[:1000])
+                self.assertEqual('0',output.strip())
+            finally:
+                if db.poll() is None:
+                    db.kill()
+
     def test_v62_extends_ceiling_without_rewriting_v61_state(self):
         snapshot = """SELECT jsonb_build_object(
  'settings',(SELECT to_jsonb(s) FROM skill_llm_settings s),
@@ -111,7 +256,7 @@ ROLLBACK;
         self.assertEqual(['f|88002|t','0','NO_EVIDENCE','f|f|f','t'],rows)
 
     def test_accept_link_reject_replay_and_original_dictionary_pin(self):
-        source = self.match_fixture()+self.migration()+"""
+        source = self.match_fixture()+self.migration()+self.v63()+"""
 INSERT INTO skill_llm_work(source_id,source_revision,source_digest,status,document)
  SELECT source_id,source_revision,source_digest,'READY',
  '{"groups":[{"operator":"SINGLE","terms":[{"name":"TestDB","kind":"TECHNOLOGY"}]},{"operator":"SINGLE","terms":[{"name":"SynonymJava","kind":"TECHNOLOGY"}]},{"operator":"SINGLE","terms":[{"name":"Unwanted","kind":"TECHNOLOGY"}]}]}'::jsonb

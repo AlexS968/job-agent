@@ -1,5 +1,10 @@
 # Job Agent: Complete delivery plan
 
+## Phase 10.3 — Advisory dictionary expansion
+
+The owner approved a one-time advisory dictionary seed with 96 skills. V63 is in local verification. The deterministic dictionary remains pinned. See [the Phase 10.3 handoff](docs/PRODUCTION_LLM_HANDOFF.md).
+
+
 ## December 19, 2026 — independent delivery transition
 
 Owner-approved D1/D2 replaces manual frontend promotion and routine backend release

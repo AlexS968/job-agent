@@ -1,5 +1,100 @@
 # Phase 10.3 | Production LLM advisory skills and dynamic dictionary
 
+## Phase 10.3 | Candidate 02 advisory vocabulary (V63, local implementation)
+
+The owner approved a one-time bulk seed as an exception to source-backed admission.
+The reviewed starting point is V62, with 14 active identities and 19 forms. The
+proposed V63 contains 96 active identities and 245 forms, including the canonical
+names. It preserves all existing identities and names, adds 82 identities and
+226 forms, and leaves 160 slots under the existing 256-skill limit. All new entries
+start unassessed. A missing assessment is distinct from an explicit level zero.
+Normal discovery still requires an accepted source-backed term and an authorized
+owner action. No bulk write API is added.
+
+The migration embeds a single public dataset. The original alias prefix binds the
+pinned V50 snapshot to the two live dictionary representations. V63 takes the
+V61 advisory lock, locks settings, verifies the baseline and history, checks
+normalized keys and owner rejections, and inserts the immutable snapshot before
+referencing its version. The snapshot links the immediately preceding revision.
+The conditional settings update advances only the advisory revision. The initial
+revision varies between installations. A supported ACCEPT or LINK would leave
+dictionary history and fail the baseline check. An unrecorded revision-only edit
+on an otherwise empty installation cannot be distinguished from its random initial
+revision. No supported operation makes such an edit.
+
+The vocabulary keeps REST APIs, design and development separate. Jakarta EE and
+JMS use approved platform families. Original evidence and version constraints
+remain in the stored extraction. A historical family name does not prove modern
+platform experience. Generic cloud and container knowledge are distinct from
+specific technologies. Spring, Spring Boot, Spring Batch and Spring AI retain
+separate identities. The seed includes Insurance domain and German variants.
+Ambiguous abbreviations and broad certification labels remain eligible for review
+through the normal discovery path. A name match alone does not establish a
+qualification. LINK checks kind equality. Exact resolution uses the name key.
+
+The deterministic scanner uses the pinned dictionary-b-v1 resource. The seed
+does not update skills_config, owner assessments or deterministic calculations.
+A later assessment advances the account revision. Deterministic freshness is
+scoped to the skills and overrides used by a calculation. The dynamic advisory
+dictionary also affects recognition of nearby skills, so recomputation may
+change the interpretation of a previously accepted sentence. The existing
+comparison path uses stored evidence without new model calls. The validation
+limit, attempt history and budget controls remain in force.
+
+### Focused offline evidence
+
+The focused Java run passed 40 unit tests and four integration methods. A
+clean installation reached V63 and the V62 upgrade retained the stored
+document and accounting. The previous migration set validated the upgraded
+database. JUnit 5 became known with its original version evidence, while the
+unassessed match remained UNKNOWN. An explicit rating for a newly seeded
+skill left the unrelated C++ blocker and its calculation fresh. The 49
+Python tests covered SQL, permissions, handler contracts and release policy,
+including the inventory pages and a competing transaction's lock check.
+
+One synthetic context changed interpretation. In “Java required with Kafka”,
+the advisory strength for Java changed from REQUIRED to UNKNOWN when Kafka
+became recognizable as another skill in the same clause. This is a conservative
+side effect of the existing ambiguity rule. It warrants review separately from
+the intended increase in resolved IDs. There is no measured production rate
+for this effect.
+
+### Descriptive vocabulary overlap
+
+The following counts use the same preparation sample. They measure exact name
+matches and exclude version fallback. They do not measure extraction accuracy
+or production performance. Earlier candidate results are retained separately.
+
+| Reference | Baseline | Candidate 01 | Candidate 02 | Final V63 |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 72/494 | 377/494 | 295/494 | 290/494 |
+| Expanded | 85/865 | 525/865 | 386/865 | 377/865 |
+| Core | 78/733 | 435/733 | 328/733 | 321/733 |
+
+After freezing the vocabulary, use newly collected vacancies for a holdout.
+Deduplicate accepted terms by vacancy and skill ID, and use normalized name
+keys for unresolved terms. Report known-ID coverage by REQUIRED and PREFERRED
+strength and separately for ALTERNATIVE groups. Keep rejected groups and
+ambiguous classifications visible as separate counts.
+
+### Delivery and recovery
+
+Before publication verify the exact migration checksum, compatibility with
+the previous application and the release baseline. A conflicting identity,
+alias, rejection or unexpected history aborts the transaction. Reconcile
+actual entries with the owner before preparing a replacement. For an uncertain
+apply, preserve the release lock and inspect Flyway, the journal, the version
+snapshot and both alias stores. The previous application can use the additive
+dictionary after a compatible release recovery. A code rollback retains the
+installed data. Correct a confirmed data issue through a separately reviewed
+forward migration that preserves history and owner decisions.
+
+After delivery confirm the 96 identities, 245 forms, unchanged deterministic
+configuration, historical attempt and budget state and advisory refresh.
+The current limit is exhausted at four attempts. The seed grants no additional
+paid admission. Production delivery and acceptance are pending.
+
+
 **December 21 consolidated correction:** D1–D3 and F1–F10 were implemented and focused checks passed. See [the correction handoff](PRODUCTION_LLM_CORRECTIONS.md) for the current queue, authoritative owner/alias decisions, stale evidence, provider failure and pricing contracts, focused evidence and pending gates. The implementation and evidence below record the earlier reviewed snapshot. In particular its activation cutoff, no-retry, high-tier-settlement and stale-comparison descriptions are superseded by the correction handoff.
 
 Status: uncommitted implementation for independent review. Offline focused

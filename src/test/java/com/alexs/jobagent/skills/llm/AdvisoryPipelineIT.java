@@ -35,6 +35,8 @@ class AdvisoryPipelineIT {
         .withDatabaseName("advisory_test").withUsername("test_user").withPassword("synthetic_test_secret_123");
     static {POSTGRES.start();}
     @DynamicPropertySource static void database(DynamicPropertyRegistry r) {
+        // Start on the previous release, then migrate the persisted comparison in place.
+        r.add("spring.flyway.target",()->"62");
         r.add("spring.datasource.url",POSTGRES::getJdbcUrl);r.add("spring.datasource.username",POSTGRES::getUsername);r.add("spring.datasource.password",POSTGRES::getPassword);
     }
     private static final String ISSUER="https://cognito-idp.us-east-1.amazonaws.com/synthetic";
@@ -112,7 +114,8 @@ class AdvisoryPipelineIT {
         // Validate the deployed V61 migration set against the current V62 database using the old startup contract.
         try(var files=java.nio.file.Files.list(java.nio.file.Path.of("src/main/resources/db/migration"))) {
             for(var migration:files.filter(path->path.getFileName().toString().startsWith("V")
-                    &&!path.getFileName().toString().startsWith("V62__")).toList()) {
+                    &&!path.getFileName().toString().startsWith("V62__")
+                    &&!path.getFileName().toString().startsWith("V63__")).toList()) {
                 java.nio.file.Files.copy(migration,previousMigrations.resolve(migration.getFileName()));
             }
         }
@@ -122,7 +125,7 @@ class AdvisoryPipelineIT {
         db.execute("SELECT telegram_start_corrected_intake()");
         db.update("UPDATE skills_config SET source_ceiling=0");
         db.update("INSERT INTO skill_match_accounts(namespace,activated_at) SELECT DISTINCT namespace,statement_timestamp() FROM skills_refresh_scopes()");
-        String description="Requirements:\nJava required\nNewDB required\nNewJava preferred\nOtherDB preferred";
+        String description="Requirements:\nJava required\nNewDB required\nNewJava preferred\nOtherDB preferred\nJUnit 5 preferred";
         ingest("0",description+"\nPre-activation source.");
         long historical=db.queryForObject("SELECT id FROM source_items",Long.class);
         assertEquals(1,count("skill_llm_work"));
@@ -133,7 +136,8 @@ class AdvisoryPipelineIT {
              {"operator":"SINGLE","terms":[{"name":"Java","kind":"TECHNOLOGY","quote":"Java required","cue":"required"}]},
              {"operator":"SINGLE","terms":[{"name":"NewDB","kind":"TECHNOLOGY","quote":"NewDB required","cue":"required"}]},
              {"operator":"SINGLE","terms":[{"name":"NewJava","kind":"TECHNOLOGY","quote":"NewJava preferred","cue":"preferred"}]},
-             {"operator":"SINGLE","terms":[{"name":"OtherDB","kind":"TECHNOLOGY","quote":"OtherDB preferred","cue":"preferred"}]}]}
+             {"operator":"SINGLE","terms":[{"name":"OtherDB","kind":"TECHNOLOGY","quote":"OtherDB preferred","cue":"preferred"}]},
+             {"operator":"SINGLE","terms":[{"name":"JUnit 5","kind":"TECHNOLOGY","quote":"JUnit 5 preferred","cue":"preferred"}]}]}
             """;
         when(gateway.send(any(),anyString())).thenReturn(new AdvisoryGateway.Result(content,null,7L,20,10,"req_synthetic",1,null));
         var credential=mock(AdvisoryCredential.class);when(credential.availableKey()).thenReturn("synthetic-key");
@@ -174,6 +178,44 @@ class AdvisoryPipelineIT {
         var evidenceA=get(vacancy,source);String extraction=evidenceA.path("extractionId").asString();
         String attemptsBefore=scalar("SELECT jsonb_agg(to_jsonb(a) ORDER BY claim)::text FROM skill_llm_attempts a");
         String budgetBefore=scalar("SELECT jsonb_agg(to_jsonb(b) ORDER BY period)::text FROM skill_llm_budget b");
+        String stored=scalar("SELECT document::text FROM skill_llm_work WHERE id="+extraction);
+        String revision=scalar("SELECT dictionary_revision::text FROM skill_llm_settings");
+        var beforeDictionary=repository.dictionary();
+        assertEquals(19,beforeDictionary.aliases().size());
+        assertEquals("NEW",evidenceA.at("/items/4/alternatives/0/suggestionState").asString());
+        assertFalse(evidenceA.path("comparisonStale").asBoolean());
+        String v62="V62__advisory_validation_ceiling.sql";
+        java.nio.file.Files.copy(java.nio.file.Path.of("src/main/resources/db/migration",v62),previousMigrations.resolve(v62));
+        var previous=org.flywaydb.core.Flyway.configure().dataSource(db.getDataSource())
+            .locations("filesystem:"+previousMigrations).load();
+        var migration=org.flywaydb.core.Flyway.configure().dataSource(db.getDataSource()).load();
+        assertEquals(1,migration.migrate().migrationsExecuted);
+        previous.validate();
+        var expanded=repository.dictionary();
+        assertEquals(245,expanded.aliases().size());
+        assertEquals("REQUIRED",contextualJavaStrength(beforeDictionary));
+        assertEquals("UNKNOWN",contextualJavaStrength(expanded));
+        assertNotEquals(revision,scalar("SELECT dictionary_revision::text FROM skill_llm_settings"));
+        var staleDictionary=get(vacancy,source);
+        assertTrue(staleDictionary.path("comparisonStale").asBoolean());
+        assertEquals("PENDING_REFRESH",staleDictionary.at("/items/4/matchState").asString());
+        assertEquals(0,service.refreshUntil(Instant.now().plusSeconds(90)).attempts());
+        var refreshed=get(vacancy,source);
+        assertFalse(refreshed.path("comparisonStale").asBoolean());
+        assertEquals(extraction,refreshed.path("extractionId").asString());
+        assertEquals(JAVA,refreshed.at("/items/0/alternatives/0/skillId").asString());
+        assertEquals(evidenceA.at("/items/0/importance"),refreshed.at("/items/0/importance"));
+        var junit=refreshed.at("/items/4/alternatives/0");
+        assertEquals("KNOWN",junit.path("suggestionState").asString());
+        assertEquals(scalar("SELECT id::text FROM skill_dictionary WHERE name='JUnit'"),junit.path("skillId").asString());
+        assertEquals("UNKNOWN",junit.path("matchState").asString());
+        assertEquals("PREFERRED",junit.path("strength").asString());
+        assertEquals("VERSION",junit.at("/constraints/0/kind").asString());
+        assertEquals("5",junit.at("/constraints/0/evidence/text").asString());
+        assertEquals(stored,scalar("SELECT document::text FROM skill_llm_work WHERE id="+extraction));
+        assertEquals(attemptsBefore,scalar("SELECT jsonb_agg(to_jsonb(a) ORDER BY claim)::text FROM skill_llm_attempts a"));
+        assertEquals(budgetBefore,scalar("SELECT jsonb_agg(to_jsonb(b) ORDER BY period)::text FROM skill_llm_budget b"));
+        verify(gateway,times(1)).send(any(),anyString());
         String newTitle="Senior Java backend engineer";
         ingest("1",description,newTitle);
         long recaptured=db.queryForObject("SELECT max(id) FROM source_items",Long.class);
@@ -306,11 +348,11 @@ class AdvisoryPipelineIT {
 
         // Initialize an old-format PARTIAL document in the isolated fixture, retaining its accepted evidence.
         db.update("UPDATE skill_llm_work SET status='PARTIAL',reason='PARTIAL_CONTRACT',document=document||?::jsonb WHERE id=?::bigint",
-            "{\"complete\":false,\"rejectedGroups\":1,\"diagnostics\":[{\"groupIndex\":4,\"reason\":\"GROUP_INVALID\"}]}",extraction);
+            "{\"complete\":false,\"rejectedGroups\":1,\"diagnostics\":[{\"groupIndex\":5,\"reason\":\"GROUP_INVALID\"}]}",extraction);
         String legacyDocument=db.queryForObject("SELECT document::text FROM skill_llm_work WHERE id=?::bigint",String.class,extraction);
         var legacy=json.readValue(legacyDocument,AdvisoryContract.Decoded.class);
-        assertEquals(4,legacy.groups().size());assertFalse(legacy.complete());assertEquals(1,legacy.rejectedGroups());
-        var legacyDiagnostic=legacy.diagnostics().getFirst();assertEquals(4,legacyDiagnostic.groupIndex());assertEquals("GROUP_INVALID",legacyDiagnostic.reason());
+        assertEquals(5,legacy.groups().size());assertFalse(legacy.complete());assertEquals(1,legacy.rejectedGroups());
+        var legacyDiagnostic=legacy.diagnostics().getFirst();assertEquals(5,legacyDiagnostic.groupIndex());assertEquals("GROUP_INVALID",legacyDiagnostic.reason());
         assertNull(legacyDiagnostic.termIndex());assertNull(legacyDiagnostic.operator());assertNull(legacyDiagnostic.termCount());
         db.update("UPDATE skill_llm_comparisons SET inventory_revision=gen_random_uuid() WHERE work_id=?::bigint",extraction);
         db.update("UPDATE skill_llm_settings SET enabled=false");
@@ -320,12 +362,28 @@ class AdvisoryPipelineIT {
         assertEquals(0,legacyRefresh.attempts());assertTrue(legacyRefresh.comparisons()>0);
         var legacyCard=get(vacancy,source);assertEquals("CURRENT",legacyCard.path("state").asString());
         assertEquals("PARTIAL",legacyCard.path("extractionState").asString());assertEquals(1,legacyCard.path("rejectedGroups").asInt());
-        assertEquals(4,legacyCard.path("items").size());assertFalse(legacyCard.path("comparisonStale").asBoolean());
+        assertEquals(5,legacyCard.path("items").size());assertFalse(legacyCard.path("comparisonStale").asBoolean());
         assertEquals(legacyDocument,db.queryForObject("SELECT document::text FROM skill_llm_work WHERE id=?::bigint",String.class,extraction));
         assertEquals(legacyAttempts,scalar("SELECT jsonb_agg(to_jsonb(a) ORDER BY claim)::text FROM skill_llm_attempts a"));
         assertEquals(legacyBudget,scalar("SELECT jsonb_agg(to_jsonb(b) ORDER BY period)::text FROM skill_llm_budget b"));
         verify(gateway,times(2)).send(any(),anyString());
         }
+    }
+
+    private String contextualJavaStrength(com.alexs.jobagent.evaluation.requirements.model.SkillDictionary dictionary) {
+        // The same quoted evidence can become ambiguous when a second skill becomes recognizable.
+        String text="Java required with Kafka";
+        var source=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO("1","rev",text);
+        var decoded=new AdvisoryContract().decode("""
+            {"complete":true,"groups":[{"operator":"SINGLE","terms":[
+              {"name":"Java","kind":"TECHNOLOGY","quote":"Java required with Kafka","cue":"required"}]}]}
+            """,source,new SkillDictionaryConfiguration().reviewedSkillDictionary());
+        var term=decoded.groups().getFirst().terms().getFirst();
+        var leaf=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.LeafDTO(
+            com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.Kind.TECHNOLOGY,
+            term.name(),term.evidence(),term.section(),term.strengthEvidence(),term.constraints(),true);
+        return new com.alexs.jobagent.evaluation.requirements.service.RequirementLexicons(dictionary)
+            .advisoryStrength(leaf,source).strength().name();
     }
 
     private void makeRetryDue(long work) {

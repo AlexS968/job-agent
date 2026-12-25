@@ -1,5 +1,10 @@
 # Job Agent — Project Handover Summary
 
+## Phase 10.3 — Advisory dictionary expansion
+
+The V62 preflight confirmed the 14-skill and 19-form baseline. The local V63 proposal adds 82 skills and retains 245 forms in total. See [the advisory dictionary handoff](PRODUCTION_LLM_HANDOFF.md) for the scope, measurement and recovery procedure.
+
+
 ## December 21, 2026 — Production LLM advisory implementation (local review)
 
 The owner approved advisory Claude Haiku 5.5 extraction and dynamic dictionary
