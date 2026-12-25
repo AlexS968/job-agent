@@ -1,5 +1,6 @@
 package com.alexs.jobagent.skills.llm;
 
+import com.alexs.jobagent.evaluation.requirements.dto.MatchResultDTO.Strength;
 import com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.Kind;
 import com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO;
 import com.alexs.jobagent.evaluation.requirements.model.SkillDictionary;
@@ -187,6 +188,51 @@ class AdvisoryQualityTest {
         }
         assertEquals(Map.of("B1",6,"B2",9,"N1",8,"control",14),counts);
         System.out.println("REVIEW_METRICS "+json.writeValueAsString(counts));
+    }
+
+    private AdvisoryImportance.Result interpretJava(String text) {
+        var term = Map.of("name", "Java", "kind", "TECHNOLOGY", "quote", text);
+        var group = Map.of("operator", "SINGLE", "terms", List.of(term));
+        String document = json.writeValueAsString(Map.of("complete", true, "groups", List.of(group)));
+        var source = new SourceDTO("1", "rev", "📌\n" + text);
+        var decoded = new AdvisoryContract().decode(document, source, pinned);
+        assertTrue(decoded.complete());
+        var extracted = decoded.groups().getFirst().terms().getFirst();
+        assertEquals(3, extracted.evidence().start());
+        assertEquals(source.text().length(), extracted.evidence().end());
+        assertEquals(text, extracted.evidence().text());
+        return new AdvisoryImportance(source.text(), decoded.groups()).interpret(extracted);
+    }
+
+    @Test void canonicalGermanCuesKeepOriginalEvidenceAndConsumeNegatedPhrases() {
+        var preferred = interpretJava("Java ERWÜNSCHT");
+        assertEquals(Strength.PREFERRED, preferred.strength());
+        assertEquals("EXPLICIT", preferred.origin());
+        assertEquals(preferred, interpretJava("Java ERWU\u0308NSCHT"));
+        assertEquals(preferred, interpretJava("Erwu\u0308nscht: Java"));
+        assertTrue(interpretJava("Java nicht erwu\u0308nscht").negated());
+        assertTrue(interpretJava("Java nicht zwingend erforderlich").negated());
+        assertTrue(interpretJava("Java not necessarily required").negated());
+    }
+
+    @Test void versionGapsRequireBoundedAsciiComponentsAndWholeWords() {
+        assertEquals(Strength.REQUIRED, interpretJava("Java V17.0.12 is required").strength());
+        for (String gap : List.of("1234", "v1.2.3.4", "١٧", "17beta", "experienceX")) {
+            assertEquals("SCOPE_UNRESOLVED", interpretJava("Java " + gap + " required").interpretation(), gap);
+        }
+    }
+
+    @Test void descriptiveHeadingsBlockDefaultPreferenceOnlyOnWholeLines() {
+        assertEquals("DESCRIPTIVE", interpretJava("U\u0308BER UNS  :\nExperience with Java").interpretation());
+        assertEquals("DESCRIPTIVE", interpretJava("Tech stack\nExperience with Java").interpretation());
+        assertEquals("DEFAULT", interpretJava("our tech stack evolves\nExperience with Java").origin());
+    }
+
+    @Test void compactRecoveryMapsUtf16BoundariesAcrossUnicodeRuns() {
+        String spelling = "Spring\u00a0  Boot–Cloud";
+        var anchor = AdvisoryContract.anchor("📌 " + spelling + " required", "Spring Boot Cloud");
+        assertEquals(new AdvisoryContract.Position(3, 3 + spelling.length()), anchor.span());
+        assertEquals("TERM_RECOVERED_DASH", anchor.rule());
     }
 
     @Test void boundedCommaListKeepsLocalModifier() {
