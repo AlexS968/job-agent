@@ -1,26 +1,34 @@
 # Job Agent — Project Handover Summary
 
-## Phase 10.3 — LLM evaluation milestone complete
+## 2026-12-25 — Phase 10.3 model comparison and subsequent delivery
 
-The owner accepted the completed 180-attempt cloud/local comparison and 30
-dictionary control rows. Independent technical review confirmed M1–M4 closed
-and the correctness of the vacancy-level paired analysis, independent original
-reference, shared-additions sensitivity and approximate 5,000-resample
-bootstrap intervals (seed 1032026). No further methodology review is required.
-The original reference recall difference is +0.68 pp Qwen minus Claude on
-22 paired vacancies, with an approximate 95% interval [-6.41, +7.60] pp.
-Claude is recommended as the operational candidate based on availability and
-latency. The study does not support automated model-driven exclusion.
+[PR #145](https://github.com/AlexS968/job-agent/pull/145) publishes the
+[accepted evaluation](MODEL_COMPARISON_REPORT.md) and synthetic test harness.
+Preserve the historical 180 attempts, 30 dictionary controls and corrected
+vacancy-level analysis (5,000 paired resamples, seed 1032026). The original
+evidence stays private. The pre-cleanup PR snapshot is `adfacfe8`.
 
-The evaluation-only worktree is being prepared for publication. The owner
-prioritized production LLM integration next; architecture approval, simplified
-extraction contract, implementation, budget/authority and live acceptance are
-separate. [The case study](MODEL_COMPARISON_REPORT.md), [proposed ADR 0013](adr/0013-model-comparison-outcome.md)
-and BUG-010 record this boundary. BUG-010 concerns the evaluation scanner and
-flat source layout; the active Skills v2 ScoringRequirements extractor has
-a separate implementation. Preserve the defect for the production integration
-work. No production scope closure, runtime change, new inference or cloud
-operation follows from the accepted evaluation.
+The [subsequent implementation](MODEL_COMPARISON_REPORT.md#production-follow-up--2026-12-25)
+uses a separate advisory contract. BUG-010 records the historical scanner
+limitation and BUG-011 tracks vocabulary-independent interpretation. The local
+milestones below are dated checkpoints, not a current deployment inventory.
+
+## Phase 10.3 — Advisory dictionary expansion
+
+The V62 preflight confirmed the 14-skill and 19-form baseline. The local V63 proposal adds 82 skills and retains 245 forms in total. See [the advisory dictionary handoff](PRODUCTION_LLM_HANDOFF.md) for the scope, measurement and recovery procedure.
+
+
+## December 21, 2026 — Production LLM advisory implementation (local review)
+
+The owner approved advisory Claude Haiku 5.5 extraction and dynamic dictionary
+expansion with the deterministic v2 dictionary pinned. The backend V61 and
+React implementation are prepared on separate branches for independent review.
+Focused offline and isolated PostgreSQL results are in [the handoff](PRODUCTION_LLM_HANDOFF.md).
+The consolidated D1–D3/F1–F10 correction and focused checks are in
+[the targeted re-review handoff](PRODUCTION_LLM_CORRECTIONS.md).
+Production activation, D2 IAM installation, connected browser verification, normal
+CI/CD and owner acceptance remain pending. The completed model comparison and
+its publication are separate from production integration.
 
 ## December 19, 2026 — B2 final independent delivery
 

@@ -198,8 +198,19 @@ public class BrightDataLinkedInAdapter implements LinkedInPostingGateway {
                 location, plain, safeApplication(field(row, "apply_link", 2048, false)),
                 timestamp(field(row, "timestamp", 120, false)), reportedDate, relative,
                 precision,
-                arrangement(location), availability.isBoolean() ? availability.asBoolean() : null, descriptionSource);
+                arrangement(location), availability.isBoolean() ? availability.asBoolean() : null, descriptionSource,
+                structuredCapture(row.path(descriptionSource.equals("FORMATTED_DESCRIPTION") ? "job_description_formatted" : "job_summary")));
         return new EnrichmentItemDTO(id, "ACQUIRED", null, posting);
+    }
+
+    static com.alexs.jobagent.source.dto.SkillsCaptureInputDTO structuredCapture(JsonNode description) {
+        if(!description.isTextual())return com.alexs.jobagent.source.dto.SkillsCaptureInputDTO.unavailable();
+        String raw=description.asString();
+        if(raw.length()>200_000)return com.alexs.jobagent.source.dto.SkillsCaptureInputDTO.oversized();
+        if(!raw.matches("(?is).*<[a-z][a-z0-9]*(?:[ >\\t\\r\\n/]).*"))return com.alexs.jobagent.source.dto.SkillsCaptureInputDTO.content(raw);
+        var document=Jsoup.parse(raw);
+        document.select("script,style,noscript,template").remove();
+        return com.alexs.jobagent.source.dto.SkillsCaptureInputDTO.content(document.body().html());
     }
 
     private static String cleanDescription(JsonNode value, int rawLimit) {

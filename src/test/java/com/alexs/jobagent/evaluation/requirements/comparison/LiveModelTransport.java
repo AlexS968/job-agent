@@ -154,7 +154,14 @@ final class LiveModelTransport implements ReplayTransport {
         if (Boolean.getBoolean("jdk.httpclient.enableAllMethodRetry") || System.getProperty("jdk.httpclient.HttpClient.log")!=null) throw new IllegalStateException("LIVE_HTTP_CONFIGURATION_UNSAFE");
         // No system proxy, redirect or authentication handler, and no application retry.
         var client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER)
-            .proxy(new ProxySelector(){@Override public List<Proxy> select(URI uri){return List.of(Proxy.NO_PROXY);} @Override public void connectFailed(URI uri,SocketAddress address,IOException failure){} })
+            .proxy(new ProxySelector() {
+                @Override public List<Proxy> select(URI uri) {
+                    return List.of(Proxy.NO_PROXY);
+                }
+                @Override public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+                    // Direct connections only. There is no proxy pool to update or retry.
+                }
+            })
             .version(HttpClient.Version.HTTP_1_1).build();
         return (request,limit)->{
             var future=client.sendAsync(request,ignored->new LimitedBody(limit));

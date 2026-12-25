@@ -20,20 +20,38 @@ final class SourceFidelityDiagnostics {
     record CaseReport(String id,String origin,boolean readyCapture,boolean revisionMatches,boolean localDigestMatches,String provenance,int originalLines,int originalMaxSegment,
                       Scan sourceEquivalent,Scan prepared,Scan corrected,boolean sourceTextChanged){}
     record Report(List<CaseReport> cases,Map<String,Long> originalStatuses,Map<String,Long> correctedStatuses,Map<String,Long> sourceEquivalentStatuses){}
+    private static Map<String, JsonNode> indexSources(JsonNode sources, JsonNode extension) {
+        var originals = new HashMap<String, JsonNode>();
+        for (var rows : List.of(sources, extension)) {
+            for (var row : rows) {
+                if (originals.put(row.path("case").asText(), row) != null) {
+                    throw new IllegalArgumentException("FIDELITY_DUPLICATE_ID");
+                }
+            }
+        }
+        return originals;
+    }
+
     Report inspect(JsonNode sources,JsonNode extension,PrivateGoldReplay.Dataset old,PrivateGoldReplay.Dataset corrected){
-        var originals=new HashMap<String,JsonNode>();for(var rows:List.of(sources,extension))for(var row:rows)if(originals.put(row.path("case").asText(),row)!=null)throw new IllegalArgumentException("FIDELITY_DUPLICATE_ID");
+        var originals = indexSources(sources, extension);
         if(originals.size()!=old.cases().size()||old.cases().size()!=corrected.cases().size())throw new IllegalArgumentException("FIDELITY_COUNT");
         var current=new HashMap<String,ModelComparisonRunner.Case>();corrected.cases().forEach(c->current.put(c.id(),c));var result=new ArrayList<CaseReport>();
         var a=new TreeMap<String,Long>();var b=new TreeMap<String,Long>();var c=new TreeMap<String,Long>();
         for(var item:old.cases()){
-            var record=originals.get(item.id());var next=current.get(item.id());if(record==null||next==null)throw new IllegalArgumentException("FIDELITY_ID");
-            String raw=record.path("txt").asText(),origin=record.path("origin").asText();boolean ready=origin.equals("skills")&&record.path("capture").asText().equals("READY");
+            var original = originals.get(item.id());
+            var next = current.get(item.id());
+            if (original == null || next == null) {
+                throw new IllegalArgumentException("FIDELITY_ID");
+            }
+            String raw = original.path("txt").asText();
+            String origin = original.path("origin").asText();
+            boolean ready = origin.equals("skills") && original.path("capture").asText().equals("READY");
             if(!Set.of("skills","stored","enriched").contains(origin))throw new IllegalArgumentException("FIDELITY_ORIGIN");
-            boolean revision=item.fixture().source().revision().equals(record.path("rev").asText());boolean digest=ExperimentFiles.sha(raw.getBytes(StandardCharsets.UTF_8)).equals(record.path("sha256").asText());
+            boolean revision=item.fixture().source().revision().equals(original.path("rev").asText());boolean digest=ExperimentFiles.sha(raw.getBytes(StandardCharsets.UTF_8)).equals(original.path("sha256").asText());
             if(!revision||!digest||!next.fixture().source().revision().equals(item.fixture().source().revision())||!next.fixture().source().sourceItem().equals(item.fixture().source().sourceItem()))throw new IllegalArgumentException("FIDELITY_IDENTITY");
             String equivalent=ready?raw:SkillCaptureService.publicText(raw);
             String provenance=ready?"LOCAL_READY_CAPTURE":"NO_PRODUCTION_CAPTURE_LOCAL_TRANSFORM_ONLY";
-            var first=scan(item,equivalent,record.path("title").asText());var prepared=scan(item,item.fixture().source().text(),item.frozen().title());var fixed=scan(next,next.fixture().source().text(),next.frozen().title());
+            var first=scan(item,equivalent,original.path("title").asText());var prepared=scan(item,item.fixture().source().text(),item.frozen().title());var fixed=scan(next,next.fixture().source().text(),next.frozen().title());
             a.merge(prepared.status(),1L,Long::sum);b.merge(fixed.status(),1L,Long::sum);c.merge(first.status(),1L,Long::sum);
             result.add(new CaseReport(item.id(),origin,ready,revision,digest,provenance,(int)raw.lines().count(),maxSegment(raw),first,prepared,fixed,!next.fixture().source().text().equals(item.fixture().source().text())));
         }

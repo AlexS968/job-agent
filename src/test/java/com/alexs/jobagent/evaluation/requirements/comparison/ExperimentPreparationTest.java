@@ -27,7 +27,9 @@ class ExperimentPreparationTest {
         assertTrue(PROMPT.contains("A short non-empty description is valid source text."));assertTrue(PROMPT.contains("Never request additional information."));
         var shortSize=EvaluationSizing.size(TEXT);var longSize=EvaluationSizing.size("ä".repeat(5000));
         assertEquals(12,shortSize.sourceBytes());assertEquals(10000,longSize.sourceBytes());assertEquals(16384,shortSize.localContext());assertEquals(32768,longSize.localContext());
-        assertTrue(longSize.cloudReservation().compareTo(new BigDecimal("0.01"))<0);assertThrows(IllegalArgumentException.class,()->EvaluationSizing.size("x".repeat(100000)));
+        assertTrue(longSize.cloudReservation().compareTo(new BigDecimal("0.01"))<0);
+        String oversized = "x".repeat(100000);
+        assertThrows(IllegalArgumentException.class, () -> EvaluationSizing.size(oversized));
         var local=new LiveModelTransport.LocalModel(DIGEST,"Q4_K_M",40960,null,"0.40.19");assertThrows(IllegalArgumentException.class,()->EvaluationSizing.local(longSize,local,16384));
         var pin=EvaluationSizing.cloud(shortSize);var response=(ObjectNode)JSON.readTree(ModelComparisonRunner.wrap(Provider.ANTHROPIC,CONTENT));response.put("model",pin.model()).put("stop_reason","max_tokens");response.putObject("usage").put("input_tokens",100).put("output_tokens",8192);
         var transport=new LiveModelTransport(pin,(r,n)->new LiveModelTransport.HttpResult(200,JSON.writeValueAsBytes(response)),()->"synthetic-not-a-real-key");
@@ -38,7 +40,20 @@ class ExperimentPreparationTest {
         var size=EvaluationSizing.size(TEXT);var local=new LiveModelTransport.LocalModel(DIGEST,"Q4_K_M",40960,null,"0.40.19");
         for(var pin:List.of(EvaluationSizing.cloud(size),EvaluationSizing.local(size,local,EvaluationSizing.SMALL_CONTEXT))){
             assertEquals(300_000,pin.timeoutMillis());assertEquals(300_000,ModelProtocol.request(pin,TEXT).timeoutMillis());
-            assertThrows(IllegalArgumentException.class,()->new Pin(pin.provider(),pin.model(),pin.localDigest(),pin.quantisation(),pin.context(),false,pin.effort(),pin.runtimeVersion(),pin.temperature(),pin.seed(),pin.outputTokens(),300_001,0,pin.maxInputTokens(),pin.reservedUsdPerAttempt()));
+            var provider = pin.provider();
+            var model = pin.model();
+            var digest = pin.localDigest();
+            var quantisation = pin.quantisation();
+            var context = pin.context();
+            var effort = pin.effort();
+            var runtime = pin.runtimeVersion();
+            var temperature = pin.temperature();
+            var seed = pin.seed();
+            int output = pin.outputTokens();
+            int input = pin.maxInputTokens();
+            var reservation = pin.reservedUsdPerAttempt();
+            assertThrows(IllegalArgumentException.class, () -> new Pin(provider, model, digest, quantisation,
+                context, false, effort, runtime, temperature, seed, output, 300_001, 0, input, reservation));
         }
         assertTrue(PROMPT.contains("Return independent requirements as separate root groups."));
         assertTrue(PROMPT.contains("Explicit local preference overrides broader section context."));
@@ -53,14 +68,21 @@ class ExperimentPreparationTest {
         assertTrue(result.v2Required()>=1);
     }
     @Test void durableBudgetCountsOldSmokeAndRefusesDuplicateAndOverspend()throws Exception{
-        var ledger=ledger();var hash="b".repeat(64);assertEquals(1,ledger.totals().attempts());
-        assertTrue(ledger.reserve("prep-1","PREPARATION",hash,new BigDecimal("0.01")));assertFalse(ledger.reserve("prep-1","PREPARATION",hash,new BigDecimal("0.01")));
-        assertThrows(IOException.class,()->ledger.reserve("prep-1","PREPARATION","c".repeat(64),new BigDecimal("0.01")));
+        var ledger = ledger();
+        var hash = "b".repeat(64);
+        var otherHash = "c".repeat(64);
+        var firstAmount = new BigDecimal("0.01");
+        var extraAmount = new BigDecimal("0.001");
+        var overspend = new BigDecimal("0.99");
+        var mainAmount = new BigDecimal("0.005");
+        assertEquals(1, ledger.totals().attempts());
+        assertTrue(ledger.reserve("prep-1","PREPARATION",hash, firstAmount));assertFalse(ledger.reserve("prep-1","PREPARATION",hash, firstAmount));
+        assertThrows(IOException.class,()->ledger.reserve("prep-1","PREPARATION",otherHash, firstAmount));
         var restarted=new ExperimentBudget(temp.resolve("ledger"));assertEquals(2,restarted.totals().attempts());assertTrue(restarted.reserve("prep-2","PREPARATION",hash,new BigDecimal("0.02")));
-        assertThrows(IOException.class,()->restarted.reserve("prep-3","PREPARATION",hash,new BigDecimal("0.001")));
-        assertThrows(IOException.class,()->restarted.reserve("main-1","MAIN",hash,new BigDecimal("0.99")));
-        for(int i=1;i<=90;i++)assertTrue(restarted.reserve("main-"+i,"MAIN",hash,new BigDecimal("0.005")));
-        assertThrows(IOException.class,()->restarted.reserve("main-91","MAIN",hash,new BigDecimal("0.005")));assertEquals(93,restarted.totals().attempts());
+        assertThrows(IOException.class,()->restarted.reserve("prep-3","PREPARATION",hash, extraAmount));
+        assertThrows(IOException.class,()->restarted.reserve("main-1","MAIN",hash, overspend));
+        for(int i=1;i<=90;i++)assertTrue(restarted.reserve("main-"+i,"MAIN",hash, mainAmount));
+        assertThrows(IOException.class,()->restarted.reserve("main-91","MAIN",hash, mainAmount));assertEquals(93,restarted.totals().attempts());
     }
     private static LiveModelTransport.HttpResult response(Provider provider){
         var obj=(ObjectNode)JSON.readTree(ModelComparisonRunner.wrap(provider,CONTENT));obj.put("model",provider==Provider.ANTHROPIC?"claude-haiku-5-5":"qwen3:14b");
@@ -94,7 +116,7 @@ class ExperimentPreparationTest {
     }
     @Test void privateDiagnosisReusesLexiconAndBaselineOnSyntheticFixture()throws Exception{
         var dataset=ExperimentInputs.synthetic(Path.of(".").toAbsolutePath());var report=new PrivateEvaluationAnalysis().analyze(dataset);
-        assertEquals(2,report.cases());assertEquals(39L,report.counters().get("allLeaves"));assertTrue(report.counters().get("requiredNullStrengthEvidence")>0);assertTrue(report.context32768Sufficient()==2);assertEquals(1,report.context16384Sufficient());
+        assertEquals(2,report.cases());assertEquals(39L,report.counters().get("allLeaves"));assertTrue(report.counters().get("requiredNullStrengthEvidence")>0);assertEquals(2, report.context32768Sufficient());assertEquals(1,report.context16384Sufficient());
         assertEquals(2,report.dictionaryBaseline().get("plannedTrials"));
     }
 }

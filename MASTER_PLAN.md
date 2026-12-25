@@ -1,18 +1,24 @@
 # Job Agent: Complete delivery plan
 
-## Phase 10.3 — completed experimental evaluation
+## 2026-12-25 — Phase 10.3 model comparison and subsequent delivery
 
-The owner accepted the bilingual cloud/local model comparison and independent
-review confirmed M1–M4 closed. The corrected [case study](docs/MODEL_COMPARISON_REPORT.md)
-uses 22 matched vacancies rather than repeated trials for primary inference.
-No general discovery-quality winner is established; Claude Haiku 5.5 is the
-recommended operational candidate. The owner prioritizes real production LLM
-integration next, with separate architecture approval pending in
-[proposed ADR 0013](docs/adr/0013-model-comparison-outcome.md). Resolve the
-source-fidelity/evaluation-scanner investigation (BUG-010) in that work. The
-simplified extraction contract and production acceptance remain separate.
-Automatic LLM-driven exclusion is unsupported. This closes the experimental
-evaluation milestone, not the full Skills/LLM production scope.
+The owner accepted the [bilingual evaluation](docs/MODEL_COMPARISON_REPORT.md).
+Independent review closed M1–M4. On 22 matched vacancies the original-reference
+recall difference (Qwen − Claude) was +0.68 pp, approximate 95% paired interval
+[−6.41, +7.60] pp. Availability and latency favored Claude. The study did
+not establish semantic superiority or support automatic model-driven exclusion.
+
+The later [production advisory path](docs/PRODUCTION_LLM_HANDOFF.md) uses Claude,
+owner-reviewed discovery, V63 and versioned reinterpretation (#146–149).
+Deterministic Skills v2 stays pinned. [ADR 0013](docs/adr/0013-model-comparison-outcome.md)
+retains its historical proposal status. Earlier local implementation notes below
+describe their respective checkpoints. Publication of the evaluation changes
+no runtime behavior and supplies no new production accuracy measurement.
+
+## Phase 10.3 — Advisory dictionary expansion
+
+The owner approved a one-time advisory dictionary seed with 96 skills. V63 is in local verification. The deterministic dictionary remains pinned. See [the Phase 10.3 handoff](docs/PRODUCTION_LLM_HANDOFF.md).
+
 
 ## December 19, 2026 — independent delivery transition
 
@@ -275,6 +281,23 @@ checkpoint C: exact texts/hash, maximum calls/attempts including retries, numeri
 USD ceiling/expiry and private response storage/access/retention. The required
 dictionary-versus-cloud comparison cannot be produced without those authorized
 calls or verified equivalent retained responses (none claimed today).
+**December 21 owner disposition for C.** The experimental model comparison is
+complete. Claude Haiku 5.5 is the approved operational advisory candidate with
+no LLM-driven exclusion or ranking. Production implementation requires the
+complete dynamic dictionary loop in the backend and independent React PR.
+The deterministic v2 dictionary and policy remain pinned. Use a single bounded
+paid attempt per eligible future source, with no automatic uncertain retry and
+no permanent three-item cap. The three-attempt maximum applies only to initial
+controlled validation. The reviewed implementation and release gates are in
+[Production LLM handoff](docs/PRODUCTION_LLM_HANDOFF.md). Owner-approved
+D1–D3: single-owner shared dictionary; immutable first-activation cutoff,
+seven Berlin calendar days and newest eligible work first; no paid work for
+manual owner rejection or baseline ineligibility. Controlled attempts count
+all outcomes, and bounded retry applies only to proven non-billable transient
+rejections. See [the correction handoff](docs/PRODUCTION_LLM_CORRECTIONS.md).
+The earlier C planning
+paragraphs below are dated proposals where they differ from this disposition.
+
 Use existing infrastructure where feasible and the automated pipeline; C adds
 reviewed secret/container/IAM wiring. Phase 10.3 has exactly
 two implementation PRs: A+B dictionary-first with provider calls disabled, then C

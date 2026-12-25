@@ -394,6 +394,10 @@ public class SkillScoreRefresh {
             academic.isString() ? QualificationEvidence.AcademicLevel.valueOf(academic.asString()) : null,
             fact.path("field").isString() ? fact.path("field").asString() : null);
     }
+    public SkillMatchCalculator.Alternative assessAdvisory(ScoringRequirements.Term term,JsonNode payload) {
+        return assess(term,payload);
+    }
+
     private SkillMatchCalculator.Alternative assess(ScoringRequirements.Term term,JsonNode payload) {
         var decision=qualification(term,payload);
         if(decision!=null)return SkillMatchCalculator.Alternative.qualification(term.id(),decision.met());

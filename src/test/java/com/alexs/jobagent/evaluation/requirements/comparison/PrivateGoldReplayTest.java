@@ -5,7 +5,6 @@ import java.nio.file.*;
 import java.nio.file.attribute.PosixFilePermissions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 import static com.alexs.jobagent.evaluation.requirements.comparison.ModelProtocol.JSON;
 import static org.junit.jupiter.api.Assertions.*;

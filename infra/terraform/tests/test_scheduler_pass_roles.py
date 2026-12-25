@@ -52,6 +52,11 @@ def pass_roles(policy_source: str) -> set[str]:
     return set(roles)
 
 
+def hcl_tokens(source: str) -> list[str]:
+    # Ignore formatting outside strings while preserving exact IAM action and resource literals.
+    return re.findall(r'"(?:\\.|[^"\\])*"|[A-Za-z0-9_]+|[^\s]', source)
+
+
 class SchedulerPassRolesTest(unittest.TestCase):
     def test_scheduler_policy_matches_scheduled_task_roles(self):
         task_source = (TERRAFORM / "sqs.tf").read_text()
@@ -93,8 +98,55 @@ class SchedulerPassRolesTest(unittest.TestCase):
         self.assertIn('role  = aws_iam_role.batch_execution[0].id', execution)
         self.assertRegex(execution, r'"secretsmanager:GetSecretValue"\]\s+Resource = concat\(\[[^\]]+var.gmail_modify_secret_arn\]')
         self.assertIn('{ name = "JOBAGENT_GMAIL_OAUTH_JSON", valueFrom = var.gmail_modify_secret_arn }', task)
-        self.assertNotIn("secretsmanager", application)
+        self.assert_batch_application_policy(application, (TERRAFORM / "variables.tf").read_text())
         self.assertNotIn("JOBAGENT_REPORT_", task)
+
+    def assert_batch_application_policy(self, application, variables):
+        # Compare the complete policy to deny additional statements, wildcard actions/resources,
+        # removal of SQS permissions, or an unconditional Secrets Manager grant.
+        expected = """
+          count = var.enable_batch_pipeline ? 1 : 0
+          name = "${var.name_prefix}-batch-sqs"
+          role = aws_iam_role.batch_pipeline[0].id
+          policy = jsonencode({
+            Version = "2012-10-17"
+            Statement = concat([{
+              Effect = "Allow"
+              Action = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+              Resource = aws_sqs_queue.vacancy[0].arn
+            }], var.llm_secret_arn == null ? [] : [{
+              Effect = "Allow"
+              Action = ["secretsmanager:GetSecretValue"]
+              Resource = var.llm_secret_arn
+            }])
+          })
+        """
+        self.assertEqual(hcl_tokens(expected), hcl_tokens(application))
+        secret = re.search(r'^variable "llm_secret_arn" \{(.*?)^\}', variables, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(secret, "Missing exact LLM secret ARN variable")
+        self.assertRegex(secret.group(1), re.compile(r'^\s*default\s*=\s*null\s*$', re.MULTILINE))
+        condition = ('var.llm_secret_arn == null ? true : '
+                     'can(regex("^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$", var.llm_secret_arn))')
+        self.assertRegex(secret.group(1), re.compile(r'^\s*condition\s*=\s*' + re.escape(condition) + r'\s*$', re.MULTILINE))
+
+    def test_application_policy_rejects_broadened_or_missing_permissions(self):
+        application = resource((TERRAFORM / "sqs.tf").read_text(), "aws_iam_role_policy", "batch_pipeline")
+        variables = (TERRAFORM / "variables.tf").read_text()
+        for original, altered in (
+            ('["secretsmanager:GetSecretValue"]', '["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]'),
+            ('"secretsmanager:GetSecretValue"', '"secretsmanager:*"'),
+            ('Resource = var.llm_secret_arn', 'Resource = "*"'),
+            ('Resource = var.llm_secret_arn', 'Resource = [var.llm_secret_arn, var.gmail_modify_secret_arn]'),
+            ('var.llm_secret_arn == null ? [] : ', ''),
+            ('"sqs:DeleteMessage", ', ''),
+            ('Resource = var.llm_secret_arn', 'Resource = var.llm_secret_arn\n    }, { Effect = "Allow", Action = ["*"], Resource = "*"'),
+        ):
+            with self.subTest(altered=altered):
+                self.assertIn(original, application)
+                with self.assertRaises(AssertionError):
+                    self.assert_batch_application_policy(application.replace(original, altered), variables)
+        with self.assertRaises(AssertionError):
+            self.assert_batch_application_policy(application, variables.replace('[A-Za-z0-9/_+=.@-]+$', '.*$'))
 
     def test_email_resources_are_gone_and_failure_logs_remain(self):
         source = "\n".join(file.read_text() for file in TERRAFORM.glob("*.tf"))

@@ -248,11 +248,15 @@ resource "aws_iam_role_policy" "batch_pipeline" {
   role  = aws_iam_role.batch_pipeline[0].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
+    Statement = concat([{
       Effect   = "Allow"
       Action   = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
       Resource = aws_sqs_queue.vacancy[0].arn
-    }]
+      }], var.llm_secret_arn == null ? [] : [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = var.llm_secret_arn
+    }])
   })
 }
 
@@ -322,6 +326,7 @@ resource "aws_ecs_task_definition" "batch_pipeline" {
       { name = "JOBAGENT_SQS_QUEUEURL", value = aws_sqs_queue.vacancy[0].id }
       ], var.enable_scheduled_batch ? [
       { name = "JOBAGENT_SCHEDULED_ENABLED", value = "true" },
+      { name = "JOBAGENT_LLM_SECRET_ARN", value = var.llm_secret_arn != null ? var.llm_secret_arn : "" },
       { name = "JOBAGENT_LINKEDIN_ENRICHMENT_ENABLED", value = tostring(var.enable_linkedin_enrichment) },
       { name = "JOBAGENT_LINKEDIN_ENRICHMENT_SINCE", value = coalesce(var.linkedin_enrichment_since, "disabled") },
       { name = "JOBAGENT_LINKEDIN_ENRICHMENT_BILLING_REVIEWED_ON", value = coalesce(var.brightdata_billing_reviewed_on, "disabled") },

@@ -79,7 +79,6 @@ final class ModelComparisonRunner {
         output.add(new Claim(leaf.name(),leaf.kind().name(),strength.strength().name(),role,leaf.evidence(),leaf.constraints()));
     }
     private static void add(Map<String,Long> counts,String key,long amount){counts.merge(key,amount,Long::sum);}
-    private static long n(Map<String,Long> c,String k){return c.getOrDefault(k,0L);}
     RawScore scoreRaw(CaseDTO fixture,List<Claim> claims,RequirementDocumentDTO document){
         var counts=new LinkedHashMap<String,Long>();var expectedNew=new TreeSet<String>();var recoveredNew=new TreeSet<String>();var unsupportedNew=new TreeSet<String>();
         var remaining=new ArrayList<>(fixture.expected().leaves());

@@ -45,6 +45,25 @@ class ExtendedProbeFixturesTest(unittest.TestCase):
         self.assertEqual(skills_fixture.SKILL, alternative['id'])
         self.assertIsNone(body['nextOffset'])
 
+    def test_advisory_read_and_exact_rejected_receipt_use_real_handler(self):
+        request = fixture.event(view='skills',action='llm_card',vacancyId='10',sourceId='10')
+        with patch.object(fixture.page.boto3,'client',return_value=self.provider):
+            response = fixture.page.handler(request,None)
+        self.assertEqual(200,response['statusCode'])
+        card = json.loads(response['body'])
+        self.assertEqual('NEW',card['items'][0]['alternatives'][0]['suggestionState'])
+        change = dict(action='skills_llm_dictionary',profile='alex-de',requestId=str(uuid4()),expectedRevision=skills_fixture.ZERO,
+            payload=dict(vacancyId=10,sourceId=10,extractionId='123',nameKey='synthetic advisory skill',decision='REJECT',targetSkillId=None))
+        event = dict(fixture.event(),body=json.dumps(change))
+        first = fixture.page.write_page_request(event,self.provider)
+        replay = fixture.page.write_page_request(event,self.provider)
+        self.assertEqual((201,200),(first['statusCode'],replay['statusCode']))
+        self.assertEqual(change,json.loads(replay['body'])['request'])
+        self.assertEqual(1,len(self.provider.saved_dictionary))
+        with patch.object(fixture.page.boto3,'client',return_value=self.provider):
+            response = fixture.page.handler(request,None)
+        self.assertEqual('REJECTED',json.loads(response['body'])['items'][0]['alternatives'][0]['suggestionState'])
+
     def test_source_report_enrichment_accepts_handler_query_without_parameters(self):
         request = dict(fixture.event(days='7'), rawPath='/source-report')
         with patch.object(fixture.page.boto3, 'client', return_value=self.provider), \

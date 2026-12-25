@@ -48,6 +48,7 @@ LOCAL_ENV = {'HOME', 'PATH', 'TMPDIR', 'SYSTEMROOT', 'LANG', 'LC_ALL'}
 BROWSER_OUTPUT_LIMIT = 8192
 BROWSER_PROCESS_CODES = {'PROBE_BROWSER_CLOSED', 'PROBE_BROWSER_COMMAND_FAILED', 'PROBE_BROWSER_TIMEOUT'}
 BROWSER_CHECK_CODES = {
+    'PROBE_ADVISORY_EVIDENCE', 'PROBE_ADVISORY_NOT_RETAINED', 'PROBE_ADVISORY_RECEIPT',
     'PROBE_CONTROL_MISSING', 'PROBE_DECISION_CARD', 'PROBE_DECISION_EDITOR_MISSING',
     'PROBE_DECISION_RECEIPT', 'PROBE_EDIT',
     'PROBE_MARKET_ANALYSIS', 'PROBE_MARKET_ANALYSIS_ROWS', 'PROBE_OVERRIDE_NOT_RETAINED',
@@ -195,6 +196,8 @@ class DataApi:
         self.writes = 0
         self.saved_decisions = {}
         self.saved_skills = {}
+        self.saved_dictionary = {}
+        self.advisory_reads = 0
         self.replays = {}
 
     def evidence(self):
@@ -264,6 +267,31 @@ class DataApi:
             require(values['action'] == 'inventory', 'PROBE_PROVIDER_MISMATCH')
             self.inventory_reads += 1
             return {'records': self.skills.inventory_response()}
+        if sql == self.handler.LLM_CARD_READ_SQL:
+            require(values['issuer'] == ISSUER and values['subject'] == OWNER and values['scope'] == 'alex-de'
+                    and values['vacancy'] == 10 and values['source'] == 10 and values['offset'] == 0
+                    and args['secretArn'] == 'synthetic-reader', 'PROBE_ADVISORY_READ_SHAPE')
+            self.advisory_reads += 1
+            body = dict(state='CURRENT', extractionState='READY', sourceId=10, extractionId='123',
+                        dictionaryRevision=self.skills.module.ZERO, inventoryRevision=self.skills.module.ZERO,
+                        items=[dict(operator='SINGLE', importance='REQUIRED', matchState='UNKNOWN', alternatives=[
+                            dict(name='Synthetic advisory skill', nameKey='synthetic advisory skill', kind='TECHNOLOGY',
+                                 strength='REQUIRED', matchState='UNKNOWN', skillId=None,
+                                 suggestionState='REJECTED' if self.saved_dictionary else 'NEW',
+                                 evidence=dict(start=0, end=33, text='Synthetic advisory skill required'))])], nextOffset=None)
+            return {'records': self.skills.module.result(body).records}
+        if sql == self.handler.LLM_DICTIONARY_WRITE_SQL:
+            data = strict_json(values['request'])
+            require(values['issuer'] == ISSUER and values['subject'] == OWNER and args['secretArn'] == 'synthetic-writer'
+                    and data['profile'] == 'alex-de' and data['expectedRevision'] == self.skills.module.ZERO
+                    and data['payload'] == dict(vacancyId=10, sourceId=10, extractionId='123',
+                        nameKey='synthetic advisory skill',decision='REJECT',targetSkillId=None), 'PROBE_ADVISORY_WRITE_SHAPE')
+            request = data['requestId']
+            previous = self.saved_dictionary.get(request)
+            require(previous is None or previous == data, 'PROBE_RETRY_CHANGED_REQUEST')
+            self.saved_dictionary[request] = data
+            receipt = dict(saved=True,replayed=previous is not None,revision=self.skills.module.ZERO,request=data)
+            return {'records':self.skills.module.result(receipt).records}
         if sql == self.handler.SKILLS_V2_WRITE_SQL:
             data = strict_json(values['request'])
             require(values['issuer'] == ISSUER and values['subject'] == OWNER
@@ -469,6 +497,11 @@ def react_postconditions(provider, checks, *, extended):
             replay = (len(provider.replays.get(action, [])), len(saved))
             if replay != (2, 1):
                 failed_postcondition(checks, name, phase='react', replay=replay)
+        # An older frontend journey does not request the additive advisory API.
+        if provider.advisory_reads:
+            replay = (len(provider.replays.get('skills_llm_dictionary', [])), len(provider.saved_dictionary))
+            if replay != (2, 1):
+                failed_postcondition(checks, 'skills-override-replay', phase='react', replay=replay)
 
 
 def exercise(directory, version, served, chrome, node, *, journey, extended=False):

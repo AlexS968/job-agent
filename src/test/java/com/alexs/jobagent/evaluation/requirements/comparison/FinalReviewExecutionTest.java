@@ -3,6 +3,7 @@ package com.alexs.jobagent.evaluation.requirements.comparison;
 import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import static com.alexs.jobagent.evaluation.requirements.comparison.ModelProtocol.JSON;
 
@@ -23,6 +24,9 @@ class FinalReviewExecutionTest {
             var prior=new PrivateGoldReplay().replay(old);var next=new PrivateGoldReplay().replay(corrected);
             var oldAnalysis=new PrivateEvaluationAnalysis().analyze(old);var newAnalysis=new PrivateEvaluationAnalysis().analyze(corrected);
             var budget=new ExperimentBudget(input.resolve("experiment-budget-v1")).totals();
+            assertEquals(old.cases().size(), fidelity.cases().size());
+            assertEquals(old.cases().size(), prior.aggregate().cases());
+            assertEquals(corrected.cases().size(), next.aggregate().cases());
             ExperimentFiles.write(output.resolve("source-fidelity.json"),JSON.writeValueAsBytes(fidelity));
             ExperimentFiles.write(output.resolve("original-replay.json"),JSON.writeValueAsBytes(Map.of("inputSha256",old.sha256(),"result",prior)));
             ExperimentFiles.write(output.resolve("corrected-replay.json"),JSON.writeValueAsBytes(Map.of("inputSha256",corrected.sha256(),"result",next)));

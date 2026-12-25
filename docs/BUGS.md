@@ -1,5 +1,10 @@
 # Job Agent bug register
 
+## Phase 10.3 — Advisory dictionary expansion
+
+Deferred Skills Inventory UX follow-up. Add name and alias search, assessed/unassessed filtering, demand-based sorting, professional categories and prioritization of skills observed in actual vacancies. This is separate from the V63 dictionary seed. No UI work is included in that release.
+
+
 ## December 19, 2026 — independent delivery follow-ups
 
 - N1 (terminal deployment retry): B2 checks the journal phase before acquiring
@@ -345,28 +350,65 @@ matched. This compact notation is rare in postings. A future narrow correction
 could restrict the extra symbol boundary to single-letter aliases. Do not expand
 the current C++ fix or change its tests to claim this case is covered.
 
-## BUG-010 (proposed) — Flattened descriptions and scanner segment bounds reduce observed Skills coverage
 
-- Status: PROPOSED — retained for investigation and resolution during the next
-  owner-prioritized production LLM integration work. The accepted evaluation
-  milestone is complete; production v2 impact and remedy remain unverified.
-- Evidence: 20/30 frozen descriptions have one physical line. The actual
-  evaluation DictionaryRequirementScanner stops scanning when the stripped
-  non-heading segment exceeds MAX_QUOTE (2,048 Java UTF-16 units). The corrected
-  Java fidelity audit and original experiment both recorded 16 TRUNCATED scanner
-  documents; all 16 audited stops were MAX_QUOTE_SEGMENT. Expanded-reference
-  in-dictionary recall was 8/85 and original-reference in-dictionary recall 8/72
-  across the full 30-vacancy cohort. These figures characterize the evaluation
-  DictionaryRequirementScanner combined with the flat source representation,
-  not the active v2 ScoringRequirements implementation. The latter does not
-  have the identical 2,048-character stop guard.
-- Expected investigation: establish the authoritative current text capture and
-  source-revision paths, preserve real paragraph/bullet boundaries and provenance,
-  and identify how the active Skills v2 scoring path differs from the evaluation
-  scanner. Propose bounded segmentation that preserves source offsets, heading
-  scope, logical alternatives, negation, and completeness. Do not silently drop
-  the remaining evidence or treat unknown as a current blocker.
-- Verify with synthetic long flattened and structured descriptions, Unicode
-  boundaries including surrogate pairs, alternatives crossing segment boundaries,
-  source identity and reappearance semantics. Separately approve any necessary
-  stored-data repair. No provider calls or ingestion rewrite are authorized here.
+## BUG-010 — Flat vacancy representation can reduce skill evidence
+
+Status: focused correction prepared locally; release and real-source acceptance
+pending. The LinkedIn Bright Data adapter formerly passed `.text()` into both
+primary storage and supplementary capture, losing headings and line structure.
+The new supplementary capture preserves public HTML structure or original plain
+lines, while the existing primary description identity and previously stored
+source revisions remain unchanged. `DictionaryRequirementScanner` has a distinct
+2,048-character evaluation line guard; active production `ScoringRequirements`
+does not share that guard. The evaluation scanner result cannot be attributed to
+the active v2 algorithm. No historical recapture or real vacancy was processed.
+The focused correction proved structured About You/C++14 evidence is
+REQUIRED and yields a BLOCKER at owner level zero under active ScoringRequirements.
+The isolated SQL regression preserved historical calculation rows. Future
+source exclusions can change as a consequence of the intended structural
+correction. Live capture acceptance remains pending. See
+[production LLM correction handoff](PRODUCTION_LLM_CORRECTIONS.md).
+
+Historical evidence from the [evaluation scanner analysis](MODEL_COMPARISON_REPORT.md#5-dictionary-control-and-source-fidelity):
+20/30 descriptions occupied one physical line. All 16 truncated documents
+hit the 2,048 UTF-16 unit segment guard. In-dictionary recall was 8/72
+against the original reference and 8/85 against the expanded reference.
+These counts describe the evaluation scanner on the frozen layout. Later
+capture changes do not repair that snapshot or measure live v2 recall.
+
+## BUG-011 — Advisory importance depends on dictionary membership
+
+Status: local correction prepared for independent review. Deployment and
+production acceptance remain pending.
+
+The V63 advisory path consulted all dictionary aliases when scoping a cue.
+For “Java required with Kafka”, Java changed from REQUIRED to UNKNOWN when
+Kafka became recognizable. The proposed projection uses the extracted spans
+and source clauses. The separate deterministic Skills v2 extractor and the
+evaluation lexicon retain their existing rules.
+
+The proposed interpreter distinguishes explicit and inherited importance from
+an inferred preference. The owner-facing label requires the separate frontend
+release. Historical comparisons can be refreshed only from stored accepted
+terms. The 15 discarded groups from the earlier partial extraction cannot be
+reconstructed from diagnostics. See the [advisory handoff](PRODUCTION_LLM_HANDOFF.md).
+
+The AWS Certified Developer – Associate title retains its en dash. Other
+spellings can enter through source-backed LINK. The deferred inventory UX
+should explain why a REST APIs assessment does not cover API design or
+development. See the [advisory dictionary handoff](PRODUCTION_LLM_HANDOFF.md).
+
+### Advisory quality follow-up observations
+
+The local correction handles title-style headings, paired negative wording
+and inline section labels. Comma boundaries now scan disjoint segments.
+The long-list regression checks behavior within the request limit. Production
+timing remains unmeasured.
+
+- N2: employer and growth statements may still yield an inferred preference.
+  Defer subject classification until the language policy is refined.
+- N3: standalone years remain descriptive pending an applicability decision.
+- N4: a stored document that repeatedly throws during projection can block
+  later work in the ordered comparison queue. Item isolation remains deferred.
+- N7: the client displays Unknown and retains the negation indicator. Detailed
+  reasons for uncertain importance remain future UX work.

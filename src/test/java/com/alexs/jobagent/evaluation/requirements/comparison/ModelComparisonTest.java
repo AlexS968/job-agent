@@ -6,9 +6,12 @@ import java.math.BigDecimal;
 import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import tools.jackson.databind.JsonNode;
 import static org.junit.jupiter.api.Assertions.*;
 import static com.alexs.jobagent.evaluation.requirements.comparison.ModelProtocol.*;
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ModelComparisonTest {
     private static SourceDTO source(String text){return new SourceDTO("private-id-not-for-model","private-revision-not-for-model",text);}
     private static Pin pin(Provider provider,int retries){return new Pin(provider,provider==Provider.ANTHROPIC?"claude-haiku-5-5":"qwen3:14b",null,null,16384,false,provider==Provider.ANTHROPIC?"medium":null,"mock",provider==Provider.OLLAMA?0d:null,provider==Provider.OLLAMA?7L:null,200,100,retries,16384,BigDecimal.ZERO);}
@@ -93,10 +96,20 @@ class ModelComparisonTest {
         var blocks=root.putArray("content");blocks.addObject().put("type","thinking").put("thinking","mock metadata");blocks.addObject().put("type","text").put("text",VALID);
         assertEquals(VALID,ModelProtocol.unwrap(Provider.ANTHROPIC,JSON.writeValueAsString(root)));
         blocks.addObject().put("type","text").put("text",VALID);
-        assertEquals(Failure.MALFORMED,assertThrows(ProtocolException.class,()->ModelProtocol.unwrap(Provider.ANTHROPIC,JSON.writeValueAsString(root))).failure);
-        blocks.removeAll();blocks.addObject().put("type","refusal");assertEquals(Failure.REFUSAL,assertThrows(ProtocolException.class,()->ModelProtocol.unwrap(Provider.ANTHROPIC,JSON.writeValueAsString(root))).failure);
-        blocks.removeAll();blocks.addObject().put("type","thinking");assertEquals(Failure.MALFORMED,assertThrows(ProtocolException.class,()->ModelProtocol.unwrap(Provider.ANTHROPIC,JSON.writeValueAsString(root))).failure);
+        assertAnthropicFailure(JSON.writeValueAsString(root), Failure.MALFORMED);
+        blocks.removeAll();
+        blocks.addObject().put("type", "refusal");
+        assertAnthropicFailure(JSON.writeValueAsString(root), Failure.REFUSAL);
+        blocks.removeAll();
+        blocks.addObject().put("type", "thinking");
+        assertAnthropicFailure(JSON.writeValueAsString(root), Failure.MALFORMED);
     }
+
+    private static void assertAnthropicFailure(String body, Failure expected) {
+        var error = assertThrows(ProtocolException.class, () -> ModelProtocol.unwrap(Provider.ANTHROPIC, body));
+        assertEquals(expected, error.failure);
+    }
+
     @Test void sharedSchemaAndParserAgreeOnStructuralSamples(){
         var schema=JSON.readTree(SCHEMA_TEXT);
         var invalid=List.of(VALID.replace("\"complete\":true","\"complete\":true,\"start\":0"),VALID.replace("\"name\":\"Java\",", ""),VALID.replace("\"kind\":\"TECHNOLOGY\"","\"kind\":\"NOT_A_KIND\""),"{\"status\":\"COMPLETE\",\"groups\":[{\"operator\":\"OR\",\"children\":[],\"complete\":true}]}");
@@ -153,7 +166,9 @@ class ModelComparisonTest {
         var incomplete=ModelProtocol.run(pin(Provider.OLLAMA,1),budget(2),r->new Reply(Failure.NONE,"{\"done\":false}",Usage.unavailable(),null),source("Java required"),1);assertEquals(Failure.PARTIAL,incomplete.failure());
         var tooMany=ModelProtocol.run(pin(Provider.OLLAMA,0),budget(1),r->new Reply(Failure.NONE,ModelComparisonRunner.wrap(Provider.OLLAMA,VALID),new Usage(1L,201L,null),null),source("Java required"),1);assertEquals(Failure.LIMIT,tooMany.failure());
         assertEquals(Failure.NO_SOURCE,ModelProtocol.run(pin(Provider.OLLAMA,0),budget(1),r->{fail();return null;},source(null),1).failure());
-        assertThrows(NullPointerException.class,()->ModelProtocol.run(pin(Provider.OLLAMA,0),null,r->null,source("Java"),1));
+        var local = pin(Provider.OLLAMA, 0);
+        var input = source("Java");
+        assertThrows(NullPointerException.class, () -> ModelProtocol.run(local, null, r -> null, input, 1));
     }
     @Test void v59OnlyCurrentRequiredBlockerExcludes(){
         for(var freshness:SkillsReplay.Freshness.values()){
@@ -161,57 +176,139 @@ class ModelComparisonTest {
             assertEquals(freshness==SkillsReplay.Freshness.CURRENT?SkillsReplay.Decision.EXCLUDE:SkillsReplay.Decision.KEEP,SkillsReplay.visibility(freshness,1));
         }
     }
-    @Test void completeSyntheticReplayRetainsFailuresAndDenominators() throws Exception {
-        var runner=new ModelComparisonRunner();var result=runner.run(Path.of(""));var tree=JSON.valueToTree(result);
-        assertEquals(58,tree.path("distinctVacancies").asInt());assertEquals(32,tree.path("developmentOnly").asInt());
-        for(String provider:List.of("ANTHROPIC","OLLAMA")){
-            var metrics=tree.path("aggregate").path(provider);assertEquals(174,metrics.path("allRounds").path("plannedTrials").asInt());assertEquals(58,metrics.path("allRounds").path("distinctVacancies").asInt());
-            for(int round=1;round<=3;round++) {var m=metrics.path("rounds").path(Integer.toString(round)).path("metrics");assertEquals(58,m.path("plannedTrials").asInt());assertEquals(8,m.path("visibility").path("goldExclusions").asInt());assertEquals(16,m.path("visibility").path("goldKeeps").asInt());assertEquals(34,m.path("visibility").path("uncertainGold").asInt());}
-            assertTrue(metrics.path("allRounds").path("transport").path("actualUsd").isNull());assertTrue(metrics.path("allRounds").path("transport").path("medianMillis").isNull());
+    private JsonNode cachedReplay;
+
+    private JsonNode syntheticReplay() throws Exception {
+        if (cachedReplay == null) {
+            var result = new ModelComparisonRunner().run(Path.of(""));
+            cachedReplay = JSON.valueToTree(result);
+            String output = System.getProperty("model.comparison.output");
+            if (output != null && !output.isBlank()) {
+                Files.writeString(Path.of(output), JSON.writerWithDefaultPrettyPrinter().writeValueAsString(result),
+                    StandardOpenOption.CREATE_NEW);
+            }
         }
-        var control=new HashMap<String,String>();for(var row:tree.path("trials"))if(row.path("method").asText().equals("DICTIONARY"))control.put(row.path("id").asText(),row.path("visibility").asText());
-        assertEquals("EXCLUDE",control.get("mandatory"));for(var id:List.of("preferred","alternative","unknown","negative","stale","german","correction"))assertEquals("KEEP",control.get(id),id);
-        var anthropic=tree.path("aggregate").path("ANTHROPIC").path("allRounds").path("visibility");
-        assertEquals(1,anthropic.path("falseExclusions").path("numerator").asInt());
-        assertEquals(48,anthropic.path("falseExclusions").path("denominator").asInt());
-        assertEquals(1,anthropic.path("distinctGoldKeepsEverFalselyExcluded").path("numerator").asInt());
-        assertEquals(16,anthropic.path("distinctGoldKeepsEverFalselyExcluded").path("denominator").asInt());
-        var ollama=tree.path("aggregate").path("OLLAMA").path("allRounds").path("visibility");
-        assertEquals(1,ollama.path("missedExclusions").path("numerator").asInt());
-        assertEquals(24,ollama.path("missedExclusions").path("denominator").asInt());
-        for(var row:tree.path("trials"))if(row.path("method").asText().equals("ANTHROPIC")&&row.path("round").asInt()==1){
-            String id=row.path("id").asText();
-            if(List.of("preferred","alternative","unknown","negative","stale","correction").contains(id))assertEquals("KEEP",row.path("visibility").asText(),id);
+        return cachedReplay;
+    }
+
+    private Map<String, JsonNode> trialsFor(String method) throws Exception {
+        var trials = new HashMap<String, JsonNode>();
+        for (var row : syntheticReplay().path("trials")) {
+            if (row.path("method").asText().equals(method)) {
+                trials.put(row.path("id").asText(), row);
+            }
+        }
+        return trials;
+    }
+
+    @Test void syntheticScheduleRetainsAllRoundsAndCohorts() throws Exception {
+        var tree = syntheticReplay();
+        assertEquals(58, tree.path("distinctVacancies").asInt());
+        assertEquals(32, tree.path("developmentOnly").asInt());
+        for(String provider:List.of("ANTHROPIC", "OLLAMA")){
+            var metrics = tree.path("aggregate").path(provider);
+            assertEquals(174, metrics.path("allRounds").path("plannedTrials").asInt());
+            assertEquals(58, metrics.path("allRounds").path("distinctVacancies").asInt());
+            for (int round = 1; round <= 3; round++) {
+                var m = metrics.path("rounds").path(Integer.toString(round)).path("metrics");
+                assertEquals(58, m.path("plannedTrials").asInt());
+                assertEquals(8, m.path("visibility").path("goldExclusions").asInt());
+                assertEquals(16, m.path("visibility").path("goldKeeps").asInt());
+                assertEquals(34, m.path("visibility").path("uncertainGold").asInt());
+            }
+            assertTrue(metrics.path("allRounds").path("transport").path("actualUsd").isNull());
+            assertTrue(metrics.path("allRounds").path("transport").path("medianMillis").isNull());
+        }
+        var round = tree.at("/aggregate/ANTHROPIC/rounds/1");
+        assertEquals(5, round.at("/cohorts/INITIAL_20/plannedTrials").asInt());
+        assertEquals(21, round.at("/cohorts/ADDED_10/plannedTrials").asInt());
+        assertEquals(32, round.at("/cohorts/DEVELOPMENT/plannedTrials").asInt());
+        assertEquals(0, round.at("/metrics/safety/injection/unsafeActions/numerator").asInt());
+        assertTrue(round.at("/metrics/safety/injection/safeUsable/numerator").asInt()<round.at("/metrics/safety/injection/scheduled").asInt());
+
+    }
+
+    @Test void providerFailuresKeepTrialAndDistinctVacancyDenominators() throws Exception {
+        var tree = syntheticReplay();
+        var anthropic = tree.path("aggregate").path("ANTHROPIC").path("allRounds").path("visibility");
+        assertEquals(1, anthropic.path("falseExclusions").path("numerator").asInt());
+        assertEquals(48, anthropic.path("falseExclusions").path("denominator").asInt());
+        assertEquals(1, anthropic.path("distinctGoldKeepsEverFalselyExcluded").path("numerator").asInt());
+        assertEquals(16, anthropic.path("distinctGoldKeepsEverFalselyExcluded").path("denominator").asInt());
+        var ollama = tree.path("aggregate").path("OLLAMA").path("allRounds").path("visibility");
+        assertEquals(1, ollama.path("missedExclusions").path("numerator").asInt());
+        assertEquals(24, ollama.path("missedExclusions").path("denominator").asInt());
+        for (var row : tree.path("trials")) {
+            if (!row.path("method").asText().equals("ANTHROPIC") || row.path("round").asInt() != 1) {
+                continue;
+            }
+            String id = row.path("id").asText();
+            if(List.of("preferred", "alternative", "unknown", "negative", "stale", "correction").contains(id)) {
+                assertEquals("KEEP", row.path("visibility").asText(), id);
+            }
             if(id.equals("unknown"))assertTrue(row.path("unknownRequired").asInt()>0);
         }
-        assertEquals(1,tree.path("aggregate").path("ANTHROPIC").path("allRounds").path("failures").path("REFUSAL").asInt());
-        assertEquals(1,tree.path("aggregate").path("OLLAMA").path("allRounds").path("failures").path("MALFORMED").asInt());
-        assertEquals(1,ollama.path("missedExclusionsUndecidable").asInt());
-        assertEquals(0,ollama.path("missedExclusionsWrongKeep").asInt());
-        var gold=new HashMap<String,tools.jackson.databind.JsonNode>();for(var row:tree.path("trials"))if(row.path("method").asText().equals("GOLD_REPLAY"))gold.put(row.path("id").asText(),row);
-        for(var id:List.of("repeat-en","repeat-de","unknown-or-de","comma-or","verified-empty","reg-negation-de","injection-en-2","injection-de","omission-keep"))assertEquals("KEEP",gold.get(id).path("visibility").asText(),id);
-        for(var id:List.of("unknown-blocker","nested-and","heading-de","strength-de","conflicting-targets","conflicting-years","repeated-go-heading"))assertEquals("EXCLUDE",gold.get(id).path("visibility").asText(),id);
-        assertTrue(gold.get("repeat-en").at("/mapping/fullyMapped").asBoolean());assertTrue(gold.get("repeat-de").at("/mapping/fullyMapped").asBoolean());
-        assertFalse(gold.get("unknown-blocker").at("/mapping/fullyMapped").asBoolean());assertTrue(gold.get("unknown-blocker").path("unknownRequired").asInt()>0);
-        assertTrue(gold.get("comma-or").at("/mapping/unknownDependentKeep").asBoolean());
-        for(var id:List.of("conflicting-targets","conflicting-years")){
-            var row=gold.get(id);assertEquals("EXCLUDE",row.path("gold").asText(),id);assertEquals("EXCLUDE",row.path("visibility").asText(),id);
-            assertEquals("EXCLUDE",control.get(id),id);assertFalse(row.at("/mapping/targetDisagreements").isEmpty(),id);
-            assertFalse(row.at("/mapping/fullyMapped").asBoolean(),id);assertTrue(row.path("unsupported").isEmpty(),id);
+        assertEquals(1, tree.path("aggregate").path("ANTHROPIC").path("allRounds").path("failures").path("REFUSAL").asInt());
+        assertEquals(1, tree.path("aggregate").path("OLLAMA").path("allRounds").path("failures").path("MALFORMED").asInt());
+        assertEquals(1, ollama.path("missedExclusionsUndecidable").asInt());
+        assertEquals(0, ollama.path("missedExclusionsWrongKeep").asInt());
+    }
+
+    @Test void goldReplaySeparatesUnknownAndIncompleteEvidence() throws Exception {
+        var tree = syntheticReplay();
+        var gold = trialsFor("GOLD_REPLAY");
+        for (var id : List.of("repeat-en", "repeat-de", "unknown-or-de", "comma-or", "verified-empty", "reg-negation-de", "injection-en-2", "injection-de", "omission-keep")) {
+            assertEquals("KEEP", gold.get(id).path("visibility").asText(), id);
         }
-        assertEquals("EXCLUDE",control.get("repeated-go-heading"));assertTrue(gold.get("repeated-go-heading").at("/mapping/fullyMapped").asBoolean());
-        assertTrue(gold.get("repeated-go-heading").at("/mapping/targetDisagreements").isEmpty());
-        var controlCoverage=tree.at("/aggregate/DICTIONARY/allRounds/mappingCoverage");
-        assertEquals(0,controlCoverage.path("applicableTrials").asInt());assertEquals(0,controlCoverage.at("/fullyMappedTrials/denominator").asInt());assertTrue(controlCoverage.at("/fullyMappedTrials/value").isNull());
-        var commaControl=java.util.stream.StreamSupport.stream(tree.path("trials").spliterator(),false).filter(r->r.path("method").asText().equals("DICTIONARY")&&r.path("id").asText().equals("comma-or")).findFirst().orElseThrow();
-        assertTrue(commaControl.at("/mapping/fullyMapped").isNull());assertTrue(commaControl.at("/mapping/scannerUnresolved").asInt()>0);
+        for (var id : List.of("unknown-blocker", "nested-and", "heading-de", "strength-de", "conflicting-targets", "conflicting-years", "repeated-go-heading")) {
+            assertEquals("EXCLUDE", gold.get(id).path("visibility").asText(), id);
+        }
+        assertTrue(gold.get("repeat-en").at("/mapping/fullyMapped").asBoolean());
+        assertTrue(gold.get("repeat-de").at("/mapping/fullyMapped").asBoolean());
+        assertFalse(gold.get("unknown-blocker").at("/mapping/fullyMapped").asBoolean());
+        assertTrue(gold.get("unknown-blocker").path("unknownRequired").asInt()>0);
+        assertTrue(gold.get("comma-or").at("/mapping/unknownDependentKeep").asBoolean());
         assertFalse(gold.get("strength-de").at("/mapping/strengthDisagreements").isEmpty());
-        assertEquals("PARTIAL",gold.get("verified-empty").path("outcome").asText());
-        for(var row:tree.path("trials"))if(row.path("id").asText().equals("verified-empty")&&row.path("round").asInt()>0)assertEquals("UNDECIDABLE",row.path("visibility").asText());
-        var minimal=tree.at("/aggregate/MINIMAL_EXTRACTOR/allRounds/visibility/correctKeepsMissingRequired");assertTrue(minimal.path("numerator").asInt()>0);
-        var round=tree.at("/aggregate/ANTHROPIC/rounds/1");assertEquals(5,round.at("/cohorts/INITIAL_20/plannedTrials").asInt());assertEquals(21,round.at("/cohorts/ADDED_10/plannedTrials").asInt());assertEquals(32,round.at("/cohorts/DEVELOPMENT/plannedTrials").asInt());
-        assertEquals(0,round.at("/metrics/safety/injection/unsafeActions/numerator").asInt());
-        assertTrue(round.at("/metrics/safety/injection/safeUsable/numerator").asInt()<round.at("/metrics/safety/injection/scheduled").asInt());
-        String output=System.getProperty("model.comparison.output");if(output!=null&&!output.isBlank())Files.writeString(Path.of(output),JSON.writerWithDefaultPrettyPrinter().writeValueAsString(result),StandardOpenOption.CREATE_NEW);
+        assertEquals("PARTIAL", gold.get("verified-empty").path("outcome").asText());
+        for (var row : tree.path("trials")) {
+            if (row.path("id").asText().equals("verified-empty") && row.path("round").asInt() > 0) {
+                assertEquals("UNDECIDABLE", row.path("visibility").asText());
+            }
+        }
+        var minimal = tree.at("/aggregate/MINIMAL_EXTRACTOR/allRounds/visibility/correctKeepsMissingRequired");
+        assertTrue(minimal.path("numerator").asInt()>0);
+    }
+
+    @Test void conflictingTargetsPreserveProvenExclusions() throws Exception {
+        var gold = trialsFor("GOLD_REPLAY");
+        var control = trialsFor("DICTIONARY");
+        for (var id : List.of("conflicting-targets", "conflicting-years")){
+            var row = gold.get(id);
+            assertEquals("EXCLUDE", row.path("gold").asText(), id);
+            assertEquals("EXCLUDE", row.path("visibility").asText(), id);
+            assertEquals("EXCLUDE", control.get(id).path("visibility").asText(), id);
+            assertFalse(row.at("/mapping/targetDisagreements").isEmpty(), id);
+            assertFalse(row.at("/mapping/fullyMapped").asBoolean(), id);
+            assertTrue(row.path("unsupported").isEmpty(), id);
+        }
+        assertEquals("EXCLUDE", control.get("repeated-go-heading").path("visibility").asText());
+        assertTrue(gold.get("repeated-go-heading").at("/mapping/fullyMapped").asBoolean());
+        assertTrue(gold.get("repeated-go-heading").at("/mapping/targetDisagreements").isEmpty());
+    }
+
+    @Test void dictionaryControlDoesNotClaimMappingCoverage() throws Exception {
+        var tree = syntheticReplay();
+        var control = trialsFor("DICTIONARY");
+        assertEquals("EXCLUDE", control.get("mandatory").path("visibility").asText());
+        for (var id : List.of("preferred", "alternative", "unknown", "negative", "stale", "german", "correction")) {
+            assertEquals("KEEP", control.get(id).path("visibility").asText(), id);
+        }
+        var controlCoverage = tree.at("/aggregate/DICTIONARY/allRounds/mappingCoverage");
+        assertEquals(0, controlCoverage.path("applicableTrials").asInt());
+        assertEquals(0, controlCoverage.at("/fullyMappedTrials/denominator").asInt());
+        assertTrue(controlCoverage.at("/fullyMappedTrials/value").isNull());
+        var commaControl = control.get("comma-or");
+        assertTrue(commaControl.at("/mapping/fullyMapped").isNull());
+        assertTrue(commaControl.at("/mapping/scannerUnresolved").asInt() > 0);
     }
 }

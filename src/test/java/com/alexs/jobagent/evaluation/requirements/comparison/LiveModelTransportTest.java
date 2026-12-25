@@ -1,6 +1,8 @@
 package com.alexs.jobagent.evaluation.requirements.comparison;
 
+import com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.http.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -45,29 +47,67 @@ class LiveModelTransportTest {
         return result.join();
     }
     private static Supplier<String> forbiddenKey(){return ()->{fail("Ollama must never read credentials");return null;};}
-    @Test void fixedEndpointsAndEquivalentRequestsWithNoPaidRetry(){
-        for(var provider:Provider.values()){
-            var pin=provider==Provider.ANTHROPIC?cloudPin():localPin(model());var calls=new AtomicInteger();
-            var transport=new LiveModelTransport(pin,(request,limit)->{
-                calls.incrementAndGet();assertEquals("POST",request.method());assertEquals(TIMEOUT,request.timeout().orElseThrow().toMillis());
-                assertEquals(provider==Provider.ANTHROPIC?ANTHROPIC:OLLAMA,request.uri());
-                if(provider==Provider.ANTHROPIC){assertEquals("standard_only",JSON.readTree(body(request)).path("service_tier").asText());assertEquals(FAKE_KEY,request.headers().firstValue("x-api-key").orElseThrow());assertEquals(API_VERSION,request.headers().firstValue("anthropic-version").orElseThrow());}
-                else assertTrue(request.headers().firstValue("x-api-key").isEmpty());
-                return reply(200,envelope(provider,CONTENT));
-            },provider==Provider.ANTHROPIC?()->FAKE_KEY:forbiddenKey());
-            var source=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO("private-id","private-revision","C++ required");
-            var request=ModelProtocol.request(pin,source.text()); var body=JSON.readTree(request.body());
-            assertFalse(request.body().contains("private-id"));assertFalse(request.body().contains("private-revision"));
-            if(provider==Provider.ANTHROPIC){assertEquals(PROMPT,body.path("system").asText());assertEquals("disabled",body.at("/thinking/type").asText());assertEquals("medium",body.at("/output_config/effort").asText());}
-            else {assertEquals(PROMPT,body.at("/messages/0/content").asText());assertFalse(body.path("think").asBoolean());assertEquals(CONTEXT,body.at("/options/num_ctx").asInt());assertEquals(0d,body.at("/options/temperature").asDouble());assertEquals(7,body.at("/options/seed").asInt());}
-            var budget=new Budget(1,INPUT_LIMIT+OUTPUT_LIMIT,provider==Provider.ANTHROPIC?SMOKE_CEILING:java.math.BigDecimal.ZERO);
-            var trial=ModelProtocol.run(pin,budget,transport,source,1);
-            assertEquals(Failure.NONE,trial.failure());assertEquals(1800L,trial.attempts().getFirst().usage().inputTokens());assertNull(trial.attempts().getFirst().usage().actualUsd());
-            assertEquals(0,transport.receipt().estimatedUsd().compareTo(provider==Provider.ANTHROPIC?new java.math.BigDecimal("0.00023"):java.math.BigDecimal.ZERO));
-            assertEquals(Failure.BUDGET,transport.exchange(request).failure());assertEquals(1,calls.get());
+    private static final SourceDTO SAMPLE = new SourceDTO("private-id", "private-revision", "C++ required");
+
+    @Test void equivalentRequestsExcludePrivateIdentifiers() {
+        for (var provider : Provider.values()) {
+            var pin = provider == Provider.ANTHROPIC ? cloudPin() : localPin(model());
+            var request = ModelProtocol.request(pin, SAMPLE.text());
+            var body = JSON.readTree(request.body());
+            assertFalse(request.body().contains(SAMPLE.sourceItem()));
+            assertFalse(request.body().contains(SAMPLE.revision()));
+            if (provider == Provider.ANTHROPIC) {
+                assertEquals(PROMPT, body.path("system").asText());
+                assertEquals("disabled", body.at("/thinking/type").asText());
+                assertEquals("medium", body.at("/output_config/effort").asText());
+            } else {
+                assertEquals(PROMPT, body.at("/messages/0/content").asText());
+                assertFalse(body.path("think").asBoolean());
+                assertEquals(CONTEXT, body.at("/options/num_ctx").asInt());
+                assertEquals(0d, body.at("/options/temperature").asDouble());
+                assertEquals(7, body.at("/options/seed").asInt());
+            }
         }
-        assertTrue(RESERVED.compareTo(SMOKE_CEILING)<0);assertEquals(0,RESERVED.compareTo(new java.math.BigDecimal("0.014336")));
     }
+
+    private static void assertProviderRequest(Provider provider, HttpRequest request) {
+        assertEquals("POST", request.method());
+        assertEquals(TIMEOUT, request.timeout().orElseThrow().toMillis());
+        assertEquals(provider == Provider.ANTHROPIC ? ANTHROPIC : OLLAMA, request.uri());
+        if (provider == Provider.ANTHROPIC) {
+            assertEquals("standard_only", JSON.readTree(body(request)).path("service_tier").asText());
+            assertEquals(FAKE_KEY, request.headers().firstValue("x-api-key").orElseThrow());
+            assertEquals(API_VERSION, request.headers().firstValue("anthropic-version").orElseThrow());
+        } else {
+            assertTrue(request.headers().firstValue("x-api-key").isEmpty());
+        }
+    }
+
+    @Test void fixedEndpointsAndUsageWithNoPaidRetry() {
+        for (var provider : Provider.values()) {
+            boolean cloud = provider == Provider.ANTHROPIC;
+            var pin = cloud ? cloudPin() : localPin(model());
+            var calls = new AtomicInteger();
+            var transport = new LiveModelTransport(pin, (request, limit) -> {
+                calls.incrementAndGet();
+                assertProviderRequest(provider, request);
+                return reply(200, envelope(provider, CONTENT));
+            }, cloud ? () -> FAKE_KEY : forbiddenKey());
+            var request = ModelProtocol.request(pin, SAMPLE.text());
+            var budget = new Budget(1, INPUT_LIMIT + OUTPUT_LIMIT, cloud ? SMOKE_CEILING : BigDecimal.ZERO);
+            var trial = ModelProtocol.run(pin, budget, transport, SAMPLE, 1);
+            assertEquals(Failure.NONE, trial.failure());
+            assertEquals(1800L, trial.attempts().getFirst().usage().inputTokens());
+            assertNull(trial.attempts().getFirst().usage().actualUsd());
+            var estimated = cloud ? new BigDecimal("0.00023") : BigDecimal.ZERO;
+            assertEquals(0, transport.receipt().estimatedUsd().compareTo(estimated));
+            assertEquals(Failure.BUDGET, transport.exchange(request).failure());
+            assertEquals(1, calls.get());
+        }
+        assertTrue(RESERVED.compareTo(SMOKE_CEILING) < 0);
+        assertEquals(0, RESERVED.compareTo(new BigDecimal("0.014336")));
+    }
+
     @Test void safeFailuresDoNotRetryOrPersistErrorBody(){
         var pin=cloudPin();var request=ModelProtocol.request(pin,"C++ required");
         for(int status:new int[]{302,400,401,429,500,529}){
@@ -75,12 +115,22 @@ class LiveModelTransportTest {
             assertEquals(Failure.TRANSPORT,transport.exchange(request).failure());assertEquals(status,transport.receipt().httpStatus());assertNull(transport.rawResponse());
             assertFalse(JSON.writeValueAsString(transport.receipt()).contains(FAKE_KEY));assertEquals(Failure.BUDGET,transport.exchange(request).failure());
         }
+    }
+
+    @Test void transportAndCredentialFailuresStaySanitized() {
+        var pin = cloudPin();
+        var request = ModelProtocol.request(pin, "C++ required");
         var timeout=new LiveModelTransport(pin,(r,n)->{throw new HttpTimeoutException("secret "+FAKE_KEY);},()->FAKE_KEY);
         assertEquals(Failure.TIMEOUT,timeout.exchange(request).failure());assertEquals("TIMEOUT",timeout.receipt().transportCode());
         var missing=new LiveModelTransport(pin,(r,n)->{fail("no key, no HTTP");return null;},()->null);
         assertEquals(Failure.TRANSPORT,missing.exchange(request).failure());assertEquals("KEYCHAIN_UNAVAILABLE",missing.receipt().transportCode());
         var sensitive=new LiveModelTransport(pin,(r,n)->reply(200,FAKE_KEY),()->FAKE_KEY);
         assertEquals(Failure.TRANSPORT,sensitive.exchange(request).failure());assertNull(sensitive.rawResponse());
+    }
+
+    @Test void malformedAndOversizedResponsesRemainDistinct() {
+        var pin = cloudPin();
+        var request = ModelProtocol.request(pin, "C++ required");
         var malformed=new LiveModelTransport(pin,(r,n)->reply(200,"{"),()->FAKE_KEY);
         assertEquals(Failure.MALFORMED,malformed.exchange(request).failure());assertNotNull(malformed.rawResponse());
         var tooLarge=new LiveModelTransport(pin,(r,n)->new HttpResult(200,new byte[n+1]),()->FAKE_KEY);
@@ -91,9 +141,19 @@ class LiveModelTransportTest {
     }
     @Test void streamingBodyBoundCancelsBeforeBufferGrowth(){
         var body=new LimitedBody(4);var cancelled=new boolean[1];
-        body.onSubscribe(new Flow.Subscription(){public void request(long n){}public void cancel(){cancelled[0]=true;}});
+        var demand = new AtomicInteger();
+        body.onSubscribe(new Flow.Subscription() {
+            @Override public void request(long n) {
+                demand.addAndGet(Math.toIntExact(n));
+            }
+            @Override public void cancel() {
+                cancelled[0] = true;
+            }
+        });
         body.onNext(List.of(ByteBuffer.wrap(new byte[3])));body.onNext(List.of(ByteBuffer.wrap(new byte[2])));
-        var error=assertThrows(CompletionException.class,()->body.getBody().toCompletableFuture().join());
+        assertEquals(2, demand.get());
+        var completion = body.getBody().toCompletableFuture();
+        var error = assertThrows(CompletionException.class, completion::join);
         assertTrue(cancelled[0]);assertEquals("RESPONSE_LIMIT",((TransportFailure)error.getCause()).code);
     }
     private static HttpResult metadata(String path){
@@ -121,7 +181,8 @@ class LiveModelTransportTest {
             return metadata(request.uri().getPath());
         };
         var directory=Files.createDirectory(temp.resolve("smoke"),PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-        var report=LiveModelSmoke.run(Path.of(".").toAbsolutePath(),directory,exchange,()->FAKE_KEY);
+        var root = Path.of(".").toAbsolutePath();
+        var report = LiveModelSmoke.run(root, directory, exchange, () -> FAKE_KEY);
         assertTrue(report.passed());assertEquals(1,local.get());assertEquals(1,cloud.get());
         for(var result:report.results()){
             assertEquals(SkillsReplay.Decision.EXCLUDE,result.evaluation().visibility());assertEquals("NONE",result.evaluation().outcome());assertEquals(0,result.evaluation().quoteIssues().total());
@@ -130,7 +191,7 @@ class LiveModelTransportTest {
         }
         var evidence=Files.readString(directory.resolve("smoke-report.json"));assertFalse(evidence.contains(FAKE_KEY));
         assertEquals(PosixFilePermissions.fromString("rw-------"),Files.getPosixFilePermissions(directory.resolve("anthropic-response.json")));
-        assertThrows(IOException.class,()->LiveModelSmoke.run(Path.of(".").toAbsolutePath(),directory,exchange,()->FAKE_KEY));
+        assertThrows(IOException.class,() -> LiveModelSmoke.run(root, directory, exchange, () -> FAKE_KEY));
         assertEquals(1,local.get());assertEquals(1,cloud.get());
     }
     @Test void malformedQuoteIsRecordedThroughUnchangedDecoder() throws Exception {

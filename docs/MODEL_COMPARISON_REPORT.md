@@ -25,8 +25,8 @@ dictionary baseline using a frozen, bilingual real-vacancy corpus.
   exposed source representation, fail-fast validation and repeated-output bias.
   Correcting the evaluation method changed the strength of the conclusion.
 - Claude is the stronger operational candidate in this experiment. A simpler
-  production extraction contract and human-reviewed discovery remain separate
-  implementation decisions. Automatic LLM-driven exclusion remains unsupported.
+  production contract and owner-reviewed discovery followed in a separate
+  implementation. Automatic LLM-driven exclusion remains unsupported.
 
 ## 1. Business problem and research questions
 
@@ -138,20 +138,27 @@ flowchart TD
   K --> Q[90-attempt operational outcomes per model]
 ```
 
-Production: current retained-source and v2 calculation path remains unchanged.
-The source-layout and scanner-bound investigation is a proposed separate defect,
-and the model comparison does not feed production exclusion.
+Production follow-up (2026-12-25). The evaluation runner has no connection
+to the production flow. Only the pinned deterministic branch controls ranking
+and Skills exclusion. A changed advisory projection can reuse stored evidence
+without another model call.
 
 ```mermaid
 flowchart TD
-  A[Production retained source] --> B[ScoringRequirements v2]
-  C[Authorized inventory and source-scoped corrections] --> D[SkillScoreRefresh]
-  B --> D
-  D --> E[SkillMatchCalculator v2]
-  E --> F[Versioned calculation and freshness]
-  F --> G[V59 Skills exclusion]
-  G --> H[Website and Telegram]
-  A -. source fidelity investigation .-> X[Proposed Skills follow-up]
+  A[Retained source] --> B[ScoringRequirements with pinned v2 dictionary]
+  B --> C[SkillScoreRefresh and SkillMatchCalculator]
+  U[Authorized assessments and corrections] --> C
+  C --> D[Freshness and mandatory blocker checks]
+  D --> E[Ranking and Skills exclusion on website and Telegram]
+  A --> F[Eligible capture and controlled paid admission]
+  F --> G[Claude advisory extraction]
+  G --> H[Validated stored evidence]
+  H --> I[Versioned Java interpretation]
+  U --> I
+  V[V63 advisory dictionary and approved extensions] --> I
+  I --> J[Advisory comparison and unknown skills]
+  J --> K[Owner review]
+  K -->|Approve skill or alias| V
 ```
 
 ## 3. Corrected skill-discovery results
@@ -288,8 +295,8 @@ affect both paths, but production impact requires its own verification.
 Synthetic example: “Java required; Kotlin preferred” provides two short
 segments. A single flattened segment longer than the guard can cause the
 evaluation scanner to stop before processing the remaining requirements.
-The example is fictional. It illustrates the proposed source-fidelity
-investigation in [BUG-010](BUGS.md#bug-010-proposed--flattened-descriptions-and-scanner-segment-bounds-reduce-observed-skills-coverage).
+The example is fictional. It illustrates the source-fidelity
+investigation in [BUG-010](BUGS.md#bug-010--flat-vacancy-representation-can-reduce-skill-evidence).
 
 ## 6. Strict validation failures and recoverable signal
 
@@ -353,7 +360,7 @@ not measured. The dictionary's latency was not instrumented.
 
 Claude is the stronger operational candidate under these observed
 conditions. The study does not demonstrate a universal quality advantage
-for either LLM or prove the operational behavior of a proposed simpler
+for either LLM or prove the operational behavior of the later simplified
 production prompt.
 
 ## 8. Engineering decisions, limitations and transition
@@ -363,8 +370,8 @@ production prompt.
 | Existing deterministic source rules, Skills v2 inventory, matching and exclusion | Implemented production functionality, unchanged by this evaluation |
 | Evaluation-only runner, schema/quote decoder, mocked and explicit live transports, budget receipts, dual gold replay, metrics | Implemented in test code |
 | Cloud/local experiment, private reference reconciliation, offline recovery and corrected matched analysis | Completed, owner accepted, M1–M4 independently confirmed closed |
-| Claude-based production extraction and advisory Skills matching | Next owner-prioritized task; separate architecture approval pending |
-| Human-reviewed unknown-skill suggestions and simplified extraction/Java evidence placement | Proposed; separate implementation and acceptance required |
+| Claude-based production extraction and advisory Skills matching | Delivered separately with controlled admission and bounded accounting (#146–147) |
+| Human-reviewed unknown-skill suggestions and simplified extraction/Java evidence placement | Implemented separately, including V63 and versioned advisory interpretation (#148–149) |
 | Automatic LLM-driven exclusion | Unsupported by current evidence |
 
 Limitations include the 30-vacancy cohort and 22-vacancy paired subset,
@@ -377,15 +384,22 @@ an exhaustive reference of employer requirements. Label and mapping
 decisions can affect measured precision; independent truth and
 availability must remain separately visible.
 
-The recommended direction is Claude as the candidate for the next
-production integration, with bounded extraction, source-grounded
-validation, deterministic matching against existing assessments and
-human-reviewed discovery of unknown skills. The production architecture
-decision, cost/authority controls and acceptance plan remain pending.
-[ADR 0013](adr/0013-model-comparison-outcome.md) is proposed. BUG-010 remains
-open for investigation and resolution in that upcoming work. Closing
-this experimental milestone does not close the Skills/LLM production
-scope.
+### Production follow-up — 2026-12-25
+
+The owner approved a separate production design. [PR #146](https://github.com/AlexS968/job-agent/pull/146)
+introduced controlled Claude advisory extraction and owner-reviewed vocabulary
+changes. [PR #147](https://github.com/AlexS968/job-agent/pull/147) refined
+source-grounded extraction and the cumulative validation ceiling.
+[PR #148](https://github.com/AlexS968/job-agent/pull/148) expanded the advisory
+dictionary to 96 identities and 245 forms with V63.
+[PR #149](https://github.com/AlexS968/job-agent/pull/149) separated importance
+from dictionary membership and versioned the interpretation of stored evidence.
+See the [implementation handoff](PRODUCTION_LLM_HANDOFF.md) and
+[ADR 0013](adr/0013-model-comparison-outcome.md), which remains proposed.
+
+The experiment used a different prompt, decoder and frozen vocabulary.
+Its estimates cannot establish accuracy for the deployed implementation.
+No historical responses were regenerated or rescored for publication.
 
 ## 9. Synthetic reproduction and privacy
 
@@ -413,6 +427,10 @@ private or paid execution.
 ```sh
 ./mvnw -o -B -Dtest=ModelComparisonTest,DictionaryBaselineMetricsTest,SkillScoreRefreshTest test
 ```
+
+The pre-cleanup PR snapshot is `adfacfe8229401c4551bc3a7886dc2037d153a3d`.
+The published test harness includes later maintenance changes. Its file hashes
+are distinct from the original evidence receipts.
 
 The historical 14-class offline run passed 121 tests. Its 58 synthetic
 cases included 53 usable gold replay results, 40 fully mapped results,

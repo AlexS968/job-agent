@@ -1,10 +1,9 @@
 # ADR 0013 — Model comparison outcome and proposed skill discovery direction
 
-Status: proposed, pending separate production architecture approval.
+Status: proposed (historical evaluation recommendation).
 The owner accepted the completed experiment and the independent reviewer
 confirmed closure of M1–M4 and the revised statistical conclusions.
-Scope: Phase 10.3 evaluation outcome. Production integration requires a separate
-approved implementation and verification plan.
+Scope: Phase 10.3 evaluation outcome. The original proposal below predates the separate production decision.
 
 ## Context
 
@@ -51,11 +50,11 @@ Local hardware and energy use were unmeasured.
   latency in this environment do not justify selecting it for an operational
   workflow on present evidence. No hardware-independent conclusion is implied.
 
-## Consequences and verification boundary
+## Consequences and verification boundary at the time of the study
 
 The experimental milestone is complete and independently reviewed.
-Production integration is the next owner-prioritized task. Its architecture,
-simplified extraction contract and acceptance remain separate decisions. The expanded reference remains
+At the time, the owner prioritized production integration next, subject to
+a separate design and acceptance decision. The expanded reference remains
 descriptive: it was built from source-supported observed claims and retains
 unresolved evidence. Additional paid inference, architecture changes and
 production rollout require separate owner authorization and acceptance.
@@ -63,3 +62,13 @@ No production integration, source capture change, automatic dictionary
 enrichment, provider credential change or new infrastructure is included.
 
 See [corrected comparative report](../MODEL_COMPARISON_REPORT.md).
+
+## Follow-up — 2026-12-25
+
+The owner subsequently approved production advisory integration separately.
+This ADR remains proposed. The [case study follow-up](../MODEL_COMPARISON_REPORT.md#production-follow-up--2026-12-25)
+links the implementation evidence for #146–149. The [production handoff](../PRODUCTION_LLM_HANDOFF.md)
+describes the separate Claude contract, controlled admission, owner-reviewed
+discovery, V63 vocabulary and versioned reinterpretation. Deterministic
+Skills v2 remains pinned. The experimental Claude/Qwen adapters and evaluation
+scanner remain test-only. The historical estimates do not measure that deployment.

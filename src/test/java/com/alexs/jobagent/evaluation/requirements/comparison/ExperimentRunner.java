@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
-import java.math.BigDecimal;
 import java.util.*;
 import static com.alexs.jobagent.evaluation.requirements.comparison.ModelProtocol.*;
 
@@ -63,34 +62,70 @@ final class ExperimentRunner {
         var request=ModelProtocol.request(pin,item.fixture().source().text());String requestSha=sha(planSha+"\n"+request.body());
         var resultPath=output.resolve(slot+".result.json");var marker=output.resolve(slot+".started.json");
         if(Files.exists(resultPath,LinkOption.NOFOLLOW_LINKS)){
-            var stored=JSON.readValue(Files.readAllBytes(resultPath),TrialResult.class);
-            if(!stored.key().equals(slot)||!stored.requestSha256().equals(requestSha)||!stored.phase().equals(phase)||!stored.row().id().equals(item.id())||stored.row().round()!=round||!stored.row().method().equals(pin.provider().name()))throw new IOException("TRIAL_RESULT_MISMATCH");
-            return stored;
+            return verifiedTrial(resultPath, slot, requestSha, phase, item.id(), round, pin.provider());
         }
         if(Files.exists(marker,LinkOption.NOFOLLOW_LINKS)){
             var prior=JSON.readTree(Files.readAllBytes(marker));if(!requestSha.equals(prior.path("requestSha256").asText()))throw new IOException("TRIAL_MARKER_MISMATCH");
-            return unavailable(output,resultPath,slot,requestSha,phase,item,pin,round,Failure.UNCERTAIN);
+            return unavailable(resultPath,slot,requestSha,phase,item,pin,round,Failure.UNCERTAIN);
         }
         // Reserve before issuing the request. A crash before local marker creation still leaves a global paid reservation.
-        if(pin.provider()==Provider.ANTHROPIC) {
-            boolean reserved;
-            try{reserved=ledger.reserve(ledgerKey,phase,requestSha,pin.reservedUsdPerAttempt());}catch(IOException e){if("EXPERIMENT_BUDGET_EXHAUSTED".equals(e.getMessage()))return unavailable(output,resultPath,slot,requestSha,phase,item,pin,round,Failure.BUDGET);throw e;}
-            if(!reserved)return unavailable(output,resultPath,slot,requestSha,phase,item,pin,round,Failure.UNCERTAIN);
+        Failure admission = reserveTrial(pin, ledgerKey, phase, requestSha);
+        if (admission != Failure.NONE) {
+            return unavailable(resultPath, slot, requestSha, phase, item, pin, round, admission);
         }
         ExperimentFiles.write(marker,JSON.writeValueAsBytes(Map.of("requestSha256",requestSha,"provider",pin.provider(),"round",round,"reservedUsd",pin.reservedUsdPerAttempt())));
         var transport=new LiveModelTransport(pin,exchange,pin.provider()==Provider.ANTHROPIC?key:()->null);
         var budget=new Budget(1,(long)pin.maxInputTokens()+pin.outputTokens(),pin.reservedUsdPerAttempt());
         var row=runner.transportTrial(item,pin,budget,transport,round);var raw=transport.rawResponse();
         if(raw!=null)ExperimentFiles.write(output.resolve(slot+".response.json"),raw);
-        LiveModelTransport.RunningModel running=null;
-        if(pin.provider()==Provider.OLLAMA&&transport.receipt()!=null&&Integer.valueOf(200).equals(transport.receipt().httpStatus())){
-            try{running=LiveModelTransport.inspectRunning(exchange,metadata,pin.context());if(running.context()==null)row=runner.failedOutcome(row,Failure.CONTEXT_LIMIT);}
-            catch(InterruptedException interrupted){Thread.currentThread().interrupt();row=runner.failedOutcome(row,Failure.CONTEXT_LIMIT);}
-            catch(IOException|RuntimeException invalid){row=runner.failedOutcome(row,Failure.CONTEXT_LIMIT);}
+        LiveModelTransport.RunningModel running = null;
+        if (pin.provider() == Provider.OLLAMA && transport.receipt() != null
+                && Integer.valueOf(200).equals(transport.receipt().httpStatus())) {
+            running = observedModel(metadata, pin);
+            if (running == null || running.context() == null) {
+                row = runner.failedOutcome(row, Failure.CONTEXT_LIMIT);
+            }
         }
         var result=new TrialResult(slot,requestSha,phase,row,transport.receipt(),running);ExperimentFiles.write(resultPath,JSON.writeValueAsBytes(result));return result;
     }
-    private TrialResult unavailable(Path output,Path path,String slot,String hash,String phase,ModelComparisonRunner.Case item,Pin pin,int round,Failure reason)throws IOException {
+    private static TrialResult verifiedTrial(Path path, String slot, String requestSha, String phase,
+                                             String itemId, int round, Provider provider) throws IOException {
+        var stored = JSON.readValue(Files.readAllBytes(path), TrialResult.class);
+        if (!stored.key().equals(slot) || !stored.requestSha256().equals(requestSha)
+                || !stored.phase().equals(phase) || !stored.row().id().equals(itemId)
+                || stored.row().round() != round || !stored.row().method().equals(provider.name())) {
+            throw new IOException("TRIAL_RESULT_MISMATCH");
+        }
+        return stored;
+    }
+
+    private LiveModelTransport.RunningModel observedModel(LiveModelTransport.LocalModel metadata, Pin pin) {
+        try {
+            return LiveModelTransport.inspectRunning(exchange, metadata, pin.context());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (IOException | RuntimeException invalid) {
+            return null;
+        }
+    }
+
+    private Failure reserveTrial(Pin pin, String ledgerKey, String phase, String requestSha) throws IOException {
+        if (pin.provider() != Provider.ANTHROPIC) {
+            return Failure.NONE;
+        }
+        try {
+            boolean reserved = ledger.reserve(ledgerKey, phase, requestSha, pin.reservedUsdPerAttempt());
+            return reserved ? Failure.NONE : Failure.UNCERTAIN;
+        } catch (IOException failure) {
+            if ("EXPERIMENT_BUDGET_EXHAUSTED".equals(failure.getMessage())) {
+                return Failure.BUDGET;
+            }
+            throw failure;
+        }
+    }
+
+    private TrialResult unavailable(Path path,String slot,String hash,String phase,ModelComparisonRunner.Case item,Pin pin,int round,Failure reason)throws IOException {
         var result=new TrialResult(slot,hash,phase,runner.failedTrial(item,pin,round,reason),null,null);ExperimentFiles.write(path,JSON.writeValueAsBytes(result));return result;
     }
     private static String ledgerKey(String phase,String datasetSha,String slot){return phase.toLowerCase(Locale.ROOT)+"-"+datasetSha.substring(0,32)+"-"+slot;}

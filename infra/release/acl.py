@@ -30,10 +30,19 @@ def contracts():
     function(reader.ROLE,skills.RANK_FUNCTION)
     function(writer.ROLE,skills.WRITER_FUNCTION)
     function(writer.ROLE,skills.V2_WRITER_FUNCTION)
-    for grant in skills.APP_GRANTS:
+    for signature, caller in skills.ADVISORY_EXECUTION_CONTRACT:
+        if caller:
+            entries.append({'check':f"coalesce(has_function_privilege('{caller}',to_regprocedure('{signature}'),'EXECUTE'),false)",
+                            'grant':f'GRANT EXECUTE ON FUNCTION {signature} TO {caller}'})
+    for grant in skills.APP_GRANTS + skills.ADVISORY_APP_GRANTS:
         matched=re.fullmatch(r'GRANT (SELECT|INSERT|UPDATE) \(([^)]+)\) ON public\.([a-z_]+) TO job_agent_app;',grant)
         if matched:
-            columns('job_agent_app',matched[3],tuple(c.strip() for c in matched[2].split(',')),matched[1])
+            if matched[3].startswith('skill_llm_'):
+                for name in sorted(c.strip() for c in matched[2].split(',')):
+                    entries.append({'check':f"coalesce(has_column_privilege('job_agent_app',to_regclass('public.{matched[3]}'),'{name}','{matched[1]}'),false)",
+                                    'grant':f'GRANT {matched[1]} ({name}) ON public.{matched[3]} TO job_agent_app'})
+            else:
+                columns('job_agent_app',matched[3],tuple(c.strip() for c in matched[2].split(',')),matched[1])
         elif grant.startswith('GRANT EXECUTE ON FUNCTION '):
             function('job_agent_app',grant.removeprefix('GRANT EXECUTE ON FUNCTION ').removesuffix(' TO job_agent_app;'))
         else:
