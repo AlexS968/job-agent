@@ -70,6 +70,15 @@ class AdvisoryPipelineIT {
         assertEquals(current.groups(),previous.groups());assertEquals(text,previous.groups().getFirst().terms().getFirst().evidence().text());
         assertEquals(current.complete(),previous.complete());assertEquals(current.rejectedGroups(),previous.rejectedGroups());
         assertEquals(List.of(new PreviousDiagnostic(1,"QUOTE_NOT_EXACT")),previous.diagnostics());
+        var recovered=new AdvisoryContract().decode(providerOutput.replace("\"cue\":\"required\"","\"cue\":\"incorrect\""),
+            source,new SkillDictionaryConfiguration().reviewedSkillDictionary());
+        var previousRecovered=json.readValue(json.writeValueAsString(recovered),PreviousDecoded.class);
+        assertEquals(List.of(new PreviousDiagnostic(0,"WARNING_CUE_DROPPED"),new PreviousDiagnostic(1,"QUOTE_NOT_EXACT")),
+            previousRecovered.diagnostics());
+        assertNull(previousRecovered.groups().getFirst().terms().getFirst().strengthEvidence());
+        assertNull(previousRecovered.groups().getFirst().terms().getFirst().section());
+        assertFalse(previousRecovered.complete());
+        assertEquals(1,previousRecovered.rejectedGroups());
     }
 
     private void ingest(String id,String text) {ingest(id,text,"Java backend engineer");}
@@ -146,7 +155,8 @@ class AdvisoryPipelineIT {
         var runtimeJdbc=new JdbcTemplate(datasource);
         var repository=new AdvisoryRepository(runtimeJdbc,new DataSourceTransactionManager(datasource),json,candidate);
         var scoring=new SkillScoreRefresh(runtimeJdbc,json,new SkillDictionaryConfiguration().reviewedSkillDictionary(),Clock.systemUTC());
-        var service=new AdvisoryRefreshService(repository,gateway,credential,new AdvisoryComparison(scoring,json),Clock.systemUTC());
+        var projector=new AdvisoryComparison(scoring,json);
+        var service=new AdvisoryRefreshService(repository,gateway,credential,projector,Clock.systemUTC());
         assertEquals(0,service.refreshUntil(Instant.now().plusSeconds(90)).attempts());verifyNoInteractions(credential);
         // An intake transaction begun before activation may deliver its capture after the cutoff.
         var inserted=new java.util.concurrent.CountDownLatch(1);var activated=new java.util.concurrent.CountDownLatch(1);
@@ -363,11 +373,48 @@ class AdvisoryPipelineIT {
         var legacyCard=get(vacancy,source);assertEquals("CURRENT",legacyCard.path("state").asString());
         assertEquals("PARTIAL",legacyCard.path("extractionState").asString());assertEquals(1,legacyCard.path("rejectedGroups").asInt());
         assertEquals(5,legacyCard.path("items").size());assertFalse(legacyCard.path("comparisonStale").asBoolean());
+        assertEquals("EXPLICIT",legacyCard.at("/items/0/importanceOrigin").asString());
+        assertEquals("EXPLICIT",legacyCard.at("/items/0/alternatives/0/strengthOrigin").asString());
+        assertTrue(legacyCard.at("/items/0/alternatives/0/interpretation").isNull());
+        verifyProjectionRefresh(repository,projector,extraction,vacancy,source);
         assertEquals(legacyDocument,db.queryForObject("SELECT document::text FROM skill_llm_work WHERE id=?::bigint",String.class,extraction));
         assertEquals(legacyAttempts,scalar("SELECT jsonb_agg(to_jsonb(a) ORDER BY claim)::text FROM skill_llm_attempts a"));
         assertEquals(legacyBudget,scalar("SELECT jsonb_agg(to_jsonb(b) ORDER BY period)::text FROM skill_llm_budget b"));
         verify(gateway,times(2)).send(any(),anyString());
         }
+    }
+
+    private void verifyProjectionRefresh(AdvisoryRepository repository,AdvisoryComparison projector,String extraction,
+                                         long vacancy,long source) {
+        String revision=scalar("SELECT dictionary_revision::text FROM skill_llm_settings");
+        String calculations=scalar("SELECT jsonb_agg(to_jsonb(c) ORDER BY source_id)::text FROM skill_match_calculations c");
+        String exclusion="SELECT skills_vacancy_exclusion(namespace,'alex-de',"+vacancy+")::text FROM skills_refresh_scopes() WHERE profile_id='alex-de'";
+        String visible=scalar(exclusion);
+        String where=" WHERE profile_id='alex-de' AND work_id="+extraction;
+        String projection="SELECT result::text FROM skill_llm_comparisons"+where;
+        String expected=scalar(projection);
+        assertEquals(AdvisoryComparison.PROJECTION_VERSION,json.readTree(expected).path("projectionVersion").asInt());
+        assertFalse(repository.compareNext(projector));
+
+        db.update("UPDATE skill_llm_comparisons SET result=result-'projectionVersion'"+where);
+        assertTrue(repository.compareNext(projector));
+        assertEquals(expected,scalar(projection));
+        assertFalse(repository.compareNext(projector));
+
+        db.update("UPDATE skill_llm_comparisons SET result=result||'{\"projectionVersion\":\"invalid\",\"validThrough\":\"bad\"}'::jsonb"+where);
+        assertTrue(repository.compareNext(projector));
+        assertEquals(expected,scalar(projection));
+        assertFalse(repository.compareNext(projector));
+
+        db.update("UPDATE skill_llm_comparisons SET result=result||'{\"projectionVersion\":99999999999999999999}'::jsonb,context_title='stale'"+where);
+        String newer=scalar(projection);
+        assertTrue(get(vacancy,source).path("comparisonStale").asBoolean());
+        assertFalse(repository.compareNext(projector));
+        assertEquals(newer,scalar(projection));
+        assertEquals("stale",scalar("SELECT context_title FROM skill_llm_comparisons"+where));
+        assertEquals(revision,scalar("SELECT dictionary_revision::text FROM skill_llm_settings"));
+        assertEquals(calculations,scalar("SELECT jsonb_agg(to_jsonb(c) ORDER BY source_id)::text FROM skill_match_calculations c"));
+        assertEquals(visible,scalar(exclusion));
     }
 
     private String contextualJavaStrength(com.alexs.jobagent.evaluation.requirements.model.SkillDictionary dictionary) {

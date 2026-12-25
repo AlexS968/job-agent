@@ -371,31 +371,37 @@ correction. Live capture acceptance remains pending. See
 
 ## BUG-011 — Advisory importance depends on dictionary membership
 
-Status: open. The owner accepts this limitation for V63 (K1) and has
-prioritized it for the next extraction correction.
+Status: local correction prepared for independent review. Deployment and
+production acceptance remain pending.
 
-`RequirementLexicons.anotherSkill` checks the clause for other aliases from
-the entire advisory dictionary. Adding a name can therefore turn a previously
-definite REQUIRED or PREFERRED classification into UNKNOWN. In the synthetic
-quote “Java required with Kafka”, Java changed from REQUIRED to UNKNOWN when
-Kafka became recognizable. The frequency and magnitude of this effect in
-production remain unmeasured. Stored evidence and skill ID resolution remain
-available. Deterministic Skills v2 uses its pinned vocabulary, so ranking and
-automatic exclusion are isolated from this change.
+The V63 advisory path consulted all dictionary aliases when scoping a cue.
+For “Java required with Kafka”, Java changed from REQUIRED to UNKNOWN when
+Kafka became recognizable. The proposed projection uses the extracted spans
+and source clauses. The separate deterministic Skills v2 extractor and the
+evaluation lexicon retain their existing rules.
 
-The next correction covers CUE_INVALID, TERM_NOT_IN_QUOTE, dictionary-dependent
-importance ambiguity, English preference cues such as “a plus”, coordinated
-requirements and alternatives, and ambiguous raw-text matches such as German
-“Rest” against the REST alias. Measure changes by vacancy and skill using
-stored effective extractions under both vocabularies, without further inference.
-
-The owner wants verified applicable skills without established mandatory
-evidence to default to desirable. Preserve negation, alternative structure
-and the distinction between an explicit preference and an inferred fallback.
-The exact interpretation requires separate architectural agreement. V63
-retains the current extraction and interpretation rules.
+The proposed interpreter distinguishes explicit and inherited importance from
+an inferred preference. The owner-facing label requires the separate frontend
+release. Historical comparisons can be refreshed only from stored accepted
+terms. The 15 discarded groups from the earlier partial extraction cannot be
+reconstructed from diagnostics. See the [advisory handoff](PRODUCTION_LLM_HANDOFF.md).
 
 The AWS Certified Developer – Associate title retains its en dash. Other
 spellings can enter through source-backed LINK. The deferred inventory UX
 should explain why a REST APIs assessment does not cover API design or
 development. See the [advisory dictionary handoff](PRODUCTION_LLM_HANDOFF.md).
+
+### Advisory quality follow-up observations
+
+The local correction handles title-style headings, paired negative wording
+and inline section labels. Comma boundaries now scan disjoint segments.
+The long-list regression checks behavior within the request limit. Production
+timing remains unmeasured.
+
+- N2: employer and growth statements may still yield an inferred preference.
+  Defer subject classification until the language policy is refined.
+- N3: standalone years remain descriptive pending an applicability decision.
+- N4: a stored document that repeatedly throws during projection can block
+  later work in the ordered comparison queue. Item isolation remains deferred.
+- N7: the client displays Unknown and retains the negation indicator. Detailed
+  reasons for uncertain importance remain future UX work.

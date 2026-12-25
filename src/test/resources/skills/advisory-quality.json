@@ -1,0 +1,3539 @@
+[
+  {
+    "id": "with",
+    "text": "Java required with Kafka",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required with Kafka",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kafka",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required with Kafka",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE",
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "UNKNOWN/SCOPE_UNRESOLVED"
+    ]
+  },
+  {
+    "id": "with-unknown",
+    "text": "Java required with Ktor",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required with Ktor",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Ktor",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required with Ktor",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE",
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "UNKNOWN/SCOPE_UNRESOLVED"
+    ]
+  },
+  {
+    "id": "and",
+    "text": "Java and Kafka required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java and Kafka required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kafka",
+              "kind": "TECHNOLOGY",
+              "quote": "Java and Kafka required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE",
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "und",
+    "text": "Java und Kafka erforderlich",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java und Kafka erforderlich",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kafka",
+              "kind": "TECHNOLOGY",
+              "quote": "Java und Kafka erforderlich",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE",
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "mit",
+    "text": "Java mit Kafka erforderlich",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java mit Kafka erforderlich",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kafka",
+              "kind": "TECHNOLOGY",
+              "quote": "Java mit Kafka erforderlich",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE",
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/SCOPE_UNRESOLVED",
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "partial-and",
+    "text": "Java and Ktor required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/SCOPE_UNRESOLVED"
+    ]
+  },
+  {
+    "id": "partial-and-tail",
+    "text": "Java and Ktor required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Ktor",
+              "kind": "TECHNOLOGY",
+              "quote": "Ktor required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/SCOPE_UNRESOLVED"
+    ]
+  },
+  {
+    "id": "inline",
+    "text": "Required: Java, Kafka",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Required: Java, Kafka",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kafka",
+              "kind": "TECHNOLOGY",
+              "quote": "Required: Java, Kafka",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE",
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "inline-partial",
+    "text": "Required: Java, Kafka",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Required: Java, Kafka",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/SCOPE_UNRESOLVED"
+    ]
+  },
+  {
+    "id": "separate",
+    "text": "Requirements:\nJava required, Kotlin optional",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required, Kotlin optional",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required, Kotlin optional",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE",
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "plus",
+    "text": "Requirements:\nKotlin or Go a plus",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "OR",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Kotlin or Go a plus",
+              "cue": null
+            },
+            {
+              "name": "Go",
+              "kind": "TECHNOLOGY",
+              "quote": "Kotlin or Go a plus",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT",
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "plus-copula",
+    "text": "Requirements:\nKotlin or Go is a plus",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "OR",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Kotlin or Go is a plus",
+              "cue": null
+            },
+            {
+              "name": "Go",
+              "kind": "TECHNOLOGY",
+              "quote": "Kotlin or Go is a plus",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT",
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "german-plus",
+    "text": "Anforderungen:\nKotlin oder Go von Vorteil",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "OR",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Kotlin oder Go von Vorteil",
+              "cue": null
+            },
+            {
+              "name": "Go",
+              "kind": "TECHNOLOGY",
+              "quote": "Kotlin oder Go von Vorteil",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT",
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "german-desired",
+    "text": "Anforderungen:\nKotlin oder Go wünschenswert",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "OR",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Kotlin oder Go wünschenswert",
+              "cue": null
+            },
+            {
+              "name": "Go",
+              "kind": "TECHNOLOGY",
+              "quote": "Kotlin oder Go wünschenswert",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT",
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "german-mandatory",
+    "text": "Java oder Kotlin zwingend erforderlich",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "OR",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java oder Kotlin zwingend erforderlich",
+              "cue": null
+            },
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java oder Kotlin zwingend erforderlich",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "experience",
+    "text": "Experience with Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/DEFAULT"
+    ]
+  },
+  {
+    "id": "boot",
+    "text": "Experience with Spring Boot",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring Boot",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Spring Boot",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/DEFAULT"
+    ]
+  },
+  {
+    "id": "heading",
+    "text": "Requirements:\nExperience with Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/INHERITED"
+    ]
+  },
+  {
+    "id": "preferred-heading",
+    "text": "Preferred skills:\nJava",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/INHERITED"
+    ]
+  },
+  {
+    "id": "other-0",
+    "text": "Tech stack:\nExperience with Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "other-1",
+    "text": "Aufgaben:\nExperience with Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "other-2",
+    "text": "Benefits:\nExperience with Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "other-3",
+    "text": "About us:\nExperience with Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "other-4",
+    "text": "Wir bieten:\nExperience with Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "other-5",
+    "text": "Responsibilities:\nExperience with Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "description",
+    "text": "Our tech stack includes Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Our tech stack includes Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "bare",
+    "text": "Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "de-independent",
+    "text": "Kenntnisse in Java und Spring, idealerweise Kotlin oder Scala",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Kenntnisse in Java und Spring, idealerweise Kotlin oder Scala",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring",
+              "kind": "TECHNOLOGY",
+              "quote": "Kenntnisse in Java und Spring, idealerweise Kotlin oder Scala",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE",
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/DEFAULT",
+      "PREFERRED/DEFAULT"
+    ]
+  },
+  {
+    "id": "de-optional",
+    "text": "Kenntnisse in Java und Spring, idealerweise Kotlin oder Scala",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "OR",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Kenntnisse in Java und Spring, idealerweise Kotlin oder Scala",
+              "cue": null
+            },
+            {
+              "name": "Scala",
+              "kind": "TECHNOLOGY",
+              "quote": "Kenntnisse in Java und Spring, idealerweise Kotlin oder Scala",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT",
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "no",
+    "text": "No Java experience required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "No Java experience required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/NEGATED"
+    ]
+  },
+  {
+    "id": "no-short",
+    "text": "Requirements:\nNo Java experience required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java experience required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/NEGATED"
+    ]
+  },
+  {
+    "id": "no-knowledge",
+    "text": "No prior Java knowledge is required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "No prior Java knowledge is required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/NEGATED"
+    ]
+  },
+  {
+    "id": "not",
+    "text": "Java is not required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java is not required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/NEGATED"
+    ]
+  },
+  {
+    "id": "kein",
+    "text": "Java ist kein Muss",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java ist kein Muss",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/NEGATED"
+    ]
+  },
+  {
+    "id": "nicht",
+    "text": "Java nicht zwingend erforderlich",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java nicht zwingend erforderlich",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/NEGATED"
+    ]
+  },
+  {
+    "id": "negated-or",
+    "text": "No Java or Kotlin experience required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "OR",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "No Java or Kotlin experience required",
+              "cue": null
+            },
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "No Java or Kotlin experience required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "UNKNOWN/NEGATED",
+      "UNKNOWN/NEGATED"
+    ]
+  },
+  {
+    "id": "conflict",
+    "text": "Java required and preferred",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required and preferred",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/CONFLICT"
+    ]
+  },
+  {
+    "id": "outside-cue",
+    "text": "Java required, Kotlin optional",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required, Kotlin optional",
+              "cue": "optional"
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/CONFLICT"
+    ]
+  },
+  {
+    "id": "weak",
+    "text": "Java is useful",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java is useful",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "clipped",
+    "text": "Requirements:\nIdeally Java or Kotlin",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "OR",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin",
+              "cue": null
+            },
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT",
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "rest",
+    "text": "Java required with the Rest of the team",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required with the Rest of the team",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "rest-fold",
+    "text": "Der Rest des Teams",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "REST",
+              "kind": "TECHNOLOGY",
+              "quote": "Der Rest des Teams",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "noun",
+    "text": "Java required with Datenbanken",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required with Datenbanken",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "version",
+    "text": "Java 17 or higher",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java 17 or higher",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "version-required",
+    "text": "Java 17 or higher required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java 17 or higher required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "years",
+    "text": "5+ years of Java",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "5+ years of Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "literal-version",
+    "text": "Java 17 required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java 17 required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cpp17",
+    "text": "C++17 required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "C++17",
+              "kind": "TECHNOLOGY",
+              "quote": "C++17 required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "literal-CI/CD",
+    "text": "CI/CD required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "CI/CD",
+              "kind": "TECHNOLOGY",
+              "quote": "CI/CD required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "literal-PL/SQL",
+    "text": "PL/SQL required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "PL/SQL",
+              "kind": "TECHNOLOGY",
+              "quote": "PL/SQL required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "literal-TCP/IP",
+    "text": "TCP/IP required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "TCP/IP",
+              "kind": "TECHNOLOGY",
+              "quote": "TCP/IP required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "literal-UI/UX",
+    "text": "UI/UX required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "UI/UX",
+              "kind": "TECHNOLOGY",
+              "quote": "UI/UX required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "literal-A/B",
+    "text": "A/B required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "A/B",
+              "kind": "TECHNOLOGY",
+              "quote": "A/B required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "literal-Go",
+    "text": "Go required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Go",
+              "kind": "TECHNOLOGY",
+              "quote": "Go required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "literal-C",
+    "text": "C required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "C",
+              "kind": "TECHNOLOGY",
+              "quote": "C required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "literal-R",
+    "text": "R required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "R",
+              "kind": "TECHNOLOGY",
+              "quote": "R required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "literal-C#",
+    "text": "C# required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "C#",
+              "kind": "TECHNOLOGY",
+              "quote": "C# required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "literal-FluxSynth",
+    "text": "FluxSynth required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "FluxSynth",
+              "kind": "TECHNOLOGY",
+              "quote": "FluxSynth required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-0",
+    "text": "Requirements:\nJava optional",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java optional",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-1",
+    "text": "Requirements:\nJava bonus",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java bonus",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-2",
+    "text": "Requirements:\nJava advantageous",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java advantageous",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-3",
+    "text": "Requirements:\nJava desirable",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java desirable",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-4",
+    "text": "Requirements:\nJava welcome",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java welcome",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-5",
+    "text": "Requirements:\nJava ein Plus",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java ein Plus",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-6",
+    "text": "Requirements:\nJava vorteilhaft",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java vorteilhaft",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-7",
+    "text": "Requirements:\nJava gerne",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java gerne",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-8",
+    "text": "Requirements:\nJava ideally",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java ideally",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-9",
+    "text": "Requirements:\nJava preferably",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java preferably",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-10",
+    "text": "Requirements:\nJava nice to have",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java nice to have",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-11",
+    "text": "Requirements:\nJava idealerweise",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java idealerweise",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "cue-12",
+    "text": "Requirements:\nJava vorzugsweise",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java vorzugsweise",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "bad-cue-0",
+    "text": "Java required. Kotlin optional.",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required",
+              "cue": "Required"
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "bad-cue-1",
+    "text": "Java required. Kotlin optional.",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required",
+              "cue": "invented"
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "bad-cue-2",
+    "text": "Java required. Kotlin optional.",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required",
+              "cue": "optional"
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "repeated-cue",
+    "text": "Java required required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required required",
+              "cue": "required"
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "bad-cue-partial",
+    "text": "Java required",
+    "document": {
+      "complete": false,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required",
+              "cue": "invented"
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "bad-type",
+    "text": "Java required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required",
+              "cue": 42
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "recover-0",
+    "text": "📌 Spring Boot required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring Boot",
+              "kind": "TECHNOLOGY",
+              "quote": "📌 Spring Boot required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "recover-1",
+    "text": "📌 Spring   Boot required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring Boot",
+              "kind": "TECHNOLOGY",
+              "quote": "📌 Spring   Boot required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "recover-2",
+    "text": "📌 Spring–Boot required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring-Boot",
+              "kind": "TECHNOLOGY",
+              "quote": "📌 Spring–Boot required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "recover-3",
+    "text": "📌 Spring‑Boot required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring Boot",
+              "kind": "TECHNOLOGY",
+              "quote": "📌 Spring‑Boot required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "recover-4",
+    "text": "📌 Spring Boot required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring-Boot",
+              "kind": "TECHNOLOGY",
+              "quote": "📌 Spring Boot required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "recover-5",
+    "text": "📌 Spring−Boot required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring-Boot",
+              "kind": "TECHNOLOGY",
+              "quote": "📌 Spring−Boot required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "recover-6",
+    "text": "📌 Novel Stack required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Novel Stack",
+              "kind": "TECHNOLOGY",
+              "quote": "📌 Novel Stack required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "reject-0",
+    "text": "JavaScript required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "JavaScript required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-1",
+    "text": "C++ required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "C",
+              "kind": "TECHNOLOGY",
+              "quote": "C++ required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-2",
+    "text": "C# required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "C",
+              "kind": "TECHNOLOGY",
+              "quote": "C# required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-3",
+    "text": "Java required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java 17",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-4",
+    "text": "Java 21 required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java 17",
+              "kind": "TECHNOLOGY",
+              "quote": "Java 21 required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-5",
+    "text": "Java 17 required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java17",
+              "kind": "TECHNOLOGY",
+              "quote": "Java 17 required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-6",
+    "text": "CD required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Continuous delivery",
+              "kind": "TECHNOLOGY",
+              "quote": "CD required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-7",
+    "text": "JEE required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Jakarta EE",
+              "kind": "TECHNOLOGY",
+              "quote": "JEE required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-8",
+    "text": "IBM MQ required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kafka",
+              "kind": "TECHNOLOGY",
+              "quote": "IBM MQ required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-9",
+    "text": "SpringBoot required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring Boot",
+              "kind": "TECHNOLOGY",
+              "quote": "SpringBoot required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-10",
+    "text": "Spring–Boot and Spring Boot and Spring Boot required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring Boot",
+              "kind": "TECHNOLOGY",
+              "quote": "Spring–Boot and Spring Boot and Spring Boot required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-11",
+    "text": "Spring Boot and Spring–Boot required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Spring-Boot",
+              "kind": "TECHNOLOGY",
+              "quote": "Spring Boot and Spring–Boot required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-12",
+    "text": "go required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Go",
+              "kind": "TECHNOLOGY",
+              "quote": "go required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-13",
+    "text": "r required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "R",
+              "kind": "TECHNOLOGY",
+              "quote": "r required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-14",
+    "text": "c required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "C",
+              "kind": "TECHNOLOGY",
+              "quote": "c required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-15",
+    "text": "Java and Java required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java and Java required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-16",
+    "text": "C++17 required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "C++",
+              "kind": "TECHNOLOGY",
+              "quote": "C++17 required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-17",
+    "text": "CI/CD required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "CI CD",
+              "kind": "TECHNOLOGY",
+              "quote": "CI/CD required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "reject-18",
+    "text": "Versicherungsbranche required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Insurance domain",
+              "kind": "TECHNOLOGY",
+              "quote": "Versicherungsbranche required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "masked",
+    "text": "Contact: synthetic@example.invalid",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "synthetic",
+              "kind": "TECHNOLOGY",
+              "quote": "Contact: synthetic@example.invalid",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "quote-ambiguous",
+    "text": "Java required. Java required.",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "quote-inexact",
+    "text": "Java required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java preferred",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "split",
+    "text": "Java or Kotlin required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "split-de",
+    "text": "Java oder Kotlin erforderlich",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java oder Kotlin erforderlich",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java oder Kotlin erforderlich",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "split-bzw",
+    "text": "Java bzw. Kotlin erforderlich",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java bzw. Kotlin erforderlich",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java bzw. Kotlin erforderlich",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "split-serial",
+    "text": "Java, Kotlin or Scala required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java, Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java, Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Scala",
+              "kind": "TECHNOLOGY",
+              "quote": "Java, Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "REQUIRED/EXPLICIT",
+      "REQUIRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "split-incomplete",
+    "text": "Java or Kotlin or Scala required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "split-missing",
+    "text": "Java or Kotlin or Scala required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Scala",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "split-slash",
+    "text": "Java/Kotlin required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java/Kotlin required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java/Kotlin required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "split-cicd",
+    "text": "CI/CD required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "CI",
+              "kind": "TECHNOLOGY",
+              "quote": "CI/CD required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "CD",
+              "kind": "TECHNOLOGY",
+              "quote": "CI/CD required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "mixed",
+    "text": "Java and Kotlin or Scala required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java and Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java and Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Scala",
+              "kind": "TECHNOLOGY",
+              "quote": "Java and Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "mixed-and",
+    "text": "Java and Kotlin or Scala required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "AND",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java and Kotlin or Scala required",
+              "cue": null
+            },
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java and Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "partial-or",
+    "text": "Java or Kotlin or Scala required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "OR",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin or Scala required",
+              "cue": null
+            },
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin or Scala required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "duplicate",
+    "text": "Java or Java required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Java required",
+              "cue": null
+            }
+          ]
+        },
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Java required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "partial-unextracted",
+    "text": "Java or Kotlin required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [],
+    "expected": []
+  },
+  {
+    "id": "boundaries",
+    "text": "Java required. Docker preferred.",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "AND",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required. Docker preferred.",
+              "cue": null
+            },
+            {
+              "name": "Docker",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required. Docker preferred.",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "AND"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "defaults",
+    "text": "Experience with Java. Docker preferred.",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "AND",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java. Docker preferred.",
+              "cue": null
+            },
+            {
+              "name": "Docker",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java. Docker preferred.",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "AND"
+    ],
+    "expected": [
+      "PREFERRED/DEFAULT",
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "wrong-heading",
+    "text": "Requirements:\nTech stack:\nJava",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "negated-default",
+    "text": "Experience with Java is not required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Experience with Java is not required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/NEGATED"
+    ]
+  },
+  {
+    "id": "conflicting",
+    "text": "Java required, Kotlin optional",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "AND",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required, Kotlin optional",
+              "cue": null
+            },
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java required, Kotlin optional",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "AND"
+    ],
+    "expected": [
+      "REQUIRED/EXPLICIT",
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "or-no-cue",
+    "text": "Java or Kotlin",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "OR",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin",
+              "cue": null
+            },
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Java or Kotlin",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "OR"
+    ],
+    "expected": [
+      "UNKNOWN/DESCRIPTIVE",
+      "UNKNOWN/DESCRIPTIVE"
+    ]
+  },
+  {
+    "id": "with-omission",
+    "text": "Java required with Kafka",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kafka",
+              "kind": "TECHNOLOGY",
+              "quote": "Kafka",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/SCOPE_UNRESOLVED"
+    ]
+  },
+  {
+    "id": "short-pref",
+    "text": "Java required, Kotlin optional",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Kotlin",
+              "kind": "TECHNOLOGY",
+              "quote": "Kotlin",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "PREFERRED/EXPLICIT"
+    ]
+  },
+  {
+    "id": "mixed-unbound",
+    "text": "Java and Ktor required",
+    "document": {
+      "complete": true,
+      "groups": [
+        {
+          "operator": "SINGLE",
+          "terms": [
+            {
+              "name": "Java",
+              "kind": "TECHNOLOGY",
+              "quote": "Java and Ktor required",
+              "cue": null
+            }
+          ]
+        }
+      ]
+    },
+    "operators": [
+      "SINGLE"
+    ],
+    "expected": [
+      "UNKNOWN/SCOPE_UNRESOLVED"
+    ]
+  }
+]

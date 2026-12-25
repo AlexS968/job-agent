@@ -18,10 +18,14 @@ class AdvisoryHandlerTest(unittest.TestCase):
     def test_scoped_read_and_failed_database_read(self):
         request = fixture.event(view='skills', action='llm_card', vacancyId='8', sourceId='99')
         body = {'state':'CURRENT','items':[],'nextOffset':None,'extractionId':'123'}
+        body['items'] = [{'importance':'PREFERRED','importanceOrigin':'DEFAULT','alternatives':[
+            {'name':'Java','strength':'PREFERRED','strengthOrigin':'DEFAULT','interpretation':None},
+            {'name':'Docker','strength':'PREFERRED','strengthOrigin':'EXPLICIT','interpretation':None}]}]
         client = fixture.FakeDataApi([[{'stringValue':json.dumps(body)}]])
         page = fixture.page.read_skills(request,client)
         self.assertEqual(200,page['statusCode'])
         self.assertEqual('llm_card',json.loads(page['body'])['action'])
+        self.assertEqual(body['items'],json.loads(page['body'])['items'])
         call = client.calls[0]
         self.assertIn('public.skill_llm_read(',call['sql'])
         self.assertEqual('synthetic-reader',call['secretArn'])

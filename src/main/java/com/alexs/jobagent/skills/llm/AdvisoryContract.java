@@ -55,7 +55,7 @@ public final class AdvisoryContract {
     private static final Pattern EDUCATION_EQUIVALENCE=Pattern.compile("(?iu)\\b(?:or equivalent|oder gleichwertig)[ \t]*+\\z");
     private static final Pattern DEGREE_WORD=Pattern.compile("(?iu)\\b(?:degree|abschluss)\\b");
     // Only numeric version ranges with a complete, finite continuation are exempt from OR validation.
-    private static final Pattern VERSION_RANGE=Pattern.compile("(?iu)(?<![\\p{L}\\p{N}.])v?([0-9]{1,3}(?:\\.[0-9]{1,3}){0,2})[ \t]++(?:(or)[ \t]++(?-i:higher|later|newer|above)|(oder)[ \t]++(?-i:höher|neuer))(?=[ \t]*+(?:$|[.,;:!?]|\\b(?:required|mandatory|preferred|and|und|or|oder|erforderlich|vorausgesetzt|erwünscht)\\b))");
+    static final Pattern VERSION_RANGE=Pattern.compile("(?iu)(?<![\\p{L}\\p{N}.])v?([0-9]{1,3}(?:\\.[0-9]{1,3}){0,2})[ \t]++(?:(or)[ \t]++(?-i:higher|later|newer|above)|(oder)[ \t]++(?-i:höher|neuer))(?=[ \t]*+(?:$|[.,;:!?]|\\b(?:required|mandatory|preferred|and|und|or|oder|erforderlich|vorausgesetzt|erwünscht)\\b))");
     private static final Pattern NAME_VERSION=Pattern.compile("[0-9]{1,3}(?:\\.[0-9]{1,3}){0,2}\\+?\\z");
     private static final Set<String> OPERATORS=Set.of("SINGLE","AND","OR");
     private static final Set<String> KINDS=Set.of("TECHNOLOGY","COMPETENCY","LANGUAGE","EDUCATION","CERTIFICATION");
@@ -98,27 +98,136 @@ public final class AdvisoryContract {
         fields(root,"DOCUMENT",Set.of("complete","groups"),Set.of());
         if(!root.path("complete").isBoolean()||!root.path("groups").isArray())throw invalid("DOCUMENT_VALUE_TYPE");
         if(root.path("groups").size()>RequirementsPolicy.MAX_GROUPS)throw invalid("DOCUMENT_GROUP_BOUND");
-        List<Group> groups=new ArrayList<>();List<Integer> indexes=new ArrayList<>();
-        List<Diagnostic> diagnostics=new ArrayList<>();int nodes=0;int index=0;
-        var validator=new RequirementContractValidator();var lexicons=new RequirementLexicons(dictionary);
+        var validator=new RequirementContractValidator();
+        var lexicons=new RequirementLexicons(dictionary);
         String masked=publicDescription(source.text());
-        for(var group:root.path("groups")) {
+        var attempts=new ArrayList<Attempt>();
+        for(var input:root.path("groups")) {
+            int index=attempts.size();
+            Candidate candidate=null;
+            Diagnostic error=null;
             try {
-                Group decoded=group(group,source,masked,validator,lexicons);
-                int next=decoded.terms().size()+1;
-                if(nodes+next>RequirementsPolicy.MAX_NODES || json.writeValueAsBytes(decoded).length>16_000)throw invalid("GROUP_BOUND");
-                groups.add(decoded);indexes.add(index);nodes+=next;
-            } catch(RuntimeException invalidGroup) { diagnostics.add(diagnostic(index,group,invalidGroup)); }
-            index++;
+                candidate=group(input,source,masked,validator,lexicons,index);
+                validateConnectors(candidate.group().operator(),candidate.group().terms(),candidate.positions(),source.text());
+            } catch(RuntimeException failure) {
+                error=diagnostic(index,input,failure);
+            }
+            attempts.add(new Attempt(index,candidate,error));
+        }
+
+        List<Group> groups=new ArrayList<>();
+        List<Attempt> accepted=new ArrayList<>();
+        List<Diagnostic> diagnostics=new ArrayList<>();
+        int nodes=0;
+        for(var attempt:reconstruct(attempts,source,validator)) {
+            if(attempt.error()!=null) {
+                diagnostics.add(attempt.error());
+                continue;
+            }
+            var decoded=attempt.candidate().group();
+            int next=decoded.terms().size()+1;
+            if(nodes+next>RequirementsPolicy.MAX_NODES || json.writeValueAsBytes(decoded).length>16_000) {
+                diagnostics.add(new Diagnostic(attempt.index(),null,"GROUP_BOUND",decoded.operator(),decoded.terms().size()));
+                continue;
+            }
+            groups.add(decoded);
+            accepted.add(attempt);
+            nodes+=next;
         }
         while(json.writeValueAsBytes(groups).length>140_000){
             var removed=groups.removeLast();
-            diagnostics.add(new Diagnostic(indexes.removeLast(),null,"DOCUMENT_BOUND",removed.operator(),removed.terms().size()));
+            diagnostics.add(new Diagnostic(accepted.removeLast().index(),null,"DOCUMENT_BOUND",removed.operator(),removed.terms().size()));
         }
-        return new Decoded(List.copyOf(groups),root.path("complete").asBoolean()&&diagnostics.isEmpty()&&!groups.isEmpty(),diagnostics.size(),List.copyOf(diagnostics));
+        int rejected=diagnostics.size();
+        // Retain every primary error. Bound optional metadata independently of the number of terms.
+        int noticeLimit=2*RequirementsPolicy.MAX_GROUPS;
+        for(var attempt:accepted) {
+            for(var notice:attempt.candidate().notices()) {
+                if(diagnostics.size()-rejected<noticeLimit)diagnostics.add(notice);
+            }
+        }
+        diagnostics.sort(Comparator.comparingInt(Diagnostic::groupIndex));
+        return new Decoded(List.copyOf(groups),root.path("complete").asBoolean()&&rejected==0&&!groups.isEmpty(),
+            rejected,List.copyOf(diagnostics));
     }
 
-    private Group group(JsonNode group,SourceDTO source,String masked,RequirementContractValidator validator,RequirementLexicons lexicons) {
+    private record Candidate(Group group,List<Position> positions,List<Diagnostic> notices) {}
+    private record Attempt(int index,Candidate candidate,Diagnostic error) {
+        boolean split() {
+            return candidate!=null && candidate.group().operator().equals("SINGLE")
+                && error!=null && error.reason().equals("SPLIT_ALTERNATIVE");
+        }
+    }
+
+    private static final Pattern WORD_GAP=Pattern.compile("(?iu)\\s*+(?:,|,?\\s*+(?:or|oder|bzw\\.|beziehungsweise))\\s*+");
+
+    private List<Attempt> reconstruct(List<Attempt> inputs,SourceDTO source,RequirementContractValidator validator) {
+        var result=new ArrayList<Attempt>();
+        String text=source.text();
+        for(int i=0;i<inputs.size();) {
+            var first=inputs.get(i);
+            if(!first.split()) {
+                result.add(first);
+                i++;
+                continue;
+            }
+            var scope=clause(text,first.candidate().positions().getFirst());
+            int end=i+1;
+            while(end<inputs.size() && inputs.get(end).split()
+                && clause(text,inputs.get(end).candidate().positions().getFirst()).equals(scope))end++;
+            var run=inputs.subList(i,end);
+            var merged=merge(run,inputs,scope,source,validator);
+            if(merged==null)result.addAll(run);
+            else result.add(merged);
+            i=end;
+        }
+        return result;
+    }
+
+    private Attempt merge(List<Attempt> run,List<Attempt> inputs,Position scope,SourceDTO source,
+                                 RequirementContractValidator validator) {
+        if(run.size()<2||run.size()>RequirementsPolicy.MAX_CHILDREN)return null;
+        String text=source.text();
+        if(alternativeConnectors(text,scope).isEmpty()||text.substring(scope.start(),scope.end()).contains("/"))return null;
+        for(var other:inputs) {
+            if(run.contains(other)||other.candidate()==null)continue;
+            if(other.candidate().positions().stream().anyMatch(p->p.start()<scope.end()&&p.end()>scope.start()))return null;
+        }
+        var terms=new ArrayList<Term>();
+        var positions=new ArrayList<Position>();
+        var notices=new ArrayList<Diagnostic>();
+        var leaves=new ArrayList<NodeDTO>();
+        for(var input:run) {
+            var candidate=input.candidate();
+            var term=candidate.group().terms().getFirst();
+            var next=candidate.positions().getFirst();
+            if(!positions.isEmpty()) {
+                int previous=positions.getLast().end();
+                if(previous>next.start()||!WORD_GAP.matcher(text.substring(previous,next.start())).matches())return null;
+            }
+            if(!term.constraints().isEmpty())return null;
+            terms.add(term);
+            positions.add(next);
+            notices.addAll(candidate.notices());
+            leaves.add(new LeafDTO(Kind.valueOf(term.kind()),term.name(),term.evidence(),term.section(),
+                term.strengthEvidence(),term.constraints(),true));
+        }
+        try {
+            validate(validator,new GroupDTO(Operator.OR,leaves,true),source);
+            validateConnectors("OR",terms,positions,text);
+        } catch(ContractFailure|RequirementValidationException invalid) {
+            return null;
+        }
+        int index=run.getFirst().index();
+        notices.add(new Diagnostic(index,null,"OR_RECONSTRUCTED","OR",run.size()));
+        var group=new Group("OR",List.copyOf(terms));
+        if(json.writeValueAsBytes(group).length>16_000)return null;
+        return new Attempt(index,new Candidate(group,positions,notices),null);
+    }
+
+    private Candidate group(JsonNode group,SourceDTO source,String masked,RequirementContractValidator validator,
+                            RequirementLexicons lexicons,int index) {
+        var notices=new ArrayList<Diagnostic>();
         fields(group,"GROUP",Set.of("operator","terms"),Set.of());
         if(!group.path("operator").isString()||!group.path("terms").isArray())throw invalid("GROUP_VALUE_TYPE");
         String operator=group.path("operator").asString();
@@ -137,13 +246,16 @@ public final class AdvisoryContract {
                 if(name.isBlank()||!name.equals(name.strip())||name.length()>80||name.codePoints().anyMatch(c->Character.isISOControl(c)||(c>=Character.MIN_SURROGATE&&c<=Character.MAX_SURROGATE)))throw invalid("NAME_INVALID");
                 if(!KINDS.contains(kind))throw invalid("KIND_INVALID");
                 QuoteDTO evidence=unique(source.text(),masked,n.path("quote").asString());
-                int relative=termOffset(evidence.text(),name);
-                name=evidence.text().substring(relative,relative+name.length());
-                var position=new Position(evidence.start()+relative,evidence.start()+relative+name.length());
+                var match=anchor(evidence.text(),name);
+                int relative=match.span().start();
+                name=evidence.text().substring(relative,match.span().end());
+                if(name.length()>80||name.codePoints().anyMatch(Character::isISOControl))throw invalid("NAME_INVALID");
+                if(match.rule()!=null)notices.add(new Diagnostic(index,termIndex,match.rule(),operator,count));
+                var position=new Position(evidence.start()+relative,evidence.start()+match.span().end());
                 if(versionFragment(source.text(),position))throw invalid("VERSION_FRAGMENT");
                 positions.add(position);
                 QuoteDTO cue=n.hasNonNull("cue")?within(evidence,n.path("cue").asString()):null;
-                if(n.hasNonNull("cue")&&cue==null)throw invalid("CUE_INVALID");
+                if(n.hasNonNull("cue")&&cue==null)notices.add(new Diagnostic(index,termIndex,"WARNING_CUE_DROPPED",operator,count));
                 QuoteDTO section=precedingSection(source.text(),masked,evidence.start());
                 var constraints=new ArrayList<>(lexicons.scanConstraints(evidence,Kind.valueOf(kind),name));
                 // Do not lose a version embedded in a model name. Resolution still requires a reviewed base alias.
@@ -173,8 +285,7 @@ public final class AdvisoryContract {
             }
             throw invalidGroup;
         }
-        validateConnectors(operator,terms,positions,source.text());
-        return new Group(operator,List.copyOf(terms));
+        return new Candidate(new Group(operator,List.copyOf(terms)),positions,notices);
     }
     private static void validate(RequirementContractValidator validator,NodeDTO node,SourceDTO source) {
         validator.validate(new RequirementDocumentDTO(RequirementsPolicy.SCHEMA,VERSION,source.sourceItem(),source.revision(),
@@ -204,7 +315,7 @@ public final class AdvisoryContract {
             }
         }
     }
-    private record Position(int start,int end) {}
+    record Position(int start,int end) {}
     private static boolean versionFragment(String text,Position term) {
         var sentence=scope(text,term,SENTENCE_BOUNDARY,new Position(0,text.length()));
         var ranges=VERSION_RANGE.matcher(text).region(sentence.start(),sentence.end());
@@ -212,14 +323,61 @@ public final class AdvisoryContract {
         return false;
     }
     /** Locate a single whole-name occurrence, preserving the original UTF-16 source spelling. */
-    private static int termOffset(String quote,String name) {
-        TermMatch exact=findTerm(quote,name,false);
-        if(exact.offset()>=0)return exact.offset();
+    record Anchor(Position span,String rule) {}
+    static Anchor anchor(String quote,String name) {
+        var exact=findTerm(quote,name,false);
+        if(exact.offset()>=0)return literal(exact.offset(),name);
         if(name.codePointCount(0,name.length())<=2&&name.codePoints().allMatch(Character::isLetter))
             throw invalid(exact.substring()?"TERM_BOUNDARY":"TERM_NOT_IN_QUOTE");
-        TermMatch folded=findTerm(quote,name,true);
-        if(folded.offset()<0)throw invalid(folded.substring()?"TERM_BOUNDARY":"TERM_NOT_IN_QUOTE");
-        return folded.offset();
+        var folded=findTerm(quote,name,true);
+        if(folded.offset()>=0)return literal(folded.offset(),name);
+        if(folded.substring())throw invalid("TERM_BOUNDARY");
+        var source=compact(quote);
+        var target=compact(name);
+        var recovered=findTerm(source.text(),target.text(),true);
+        if(recovered.offset()<0)throw invalid(recovered.substring()?"TERM_BOUNDARY":"TERM_NOT_IN_QUOTE");
+        int start=source.offsets()[recovered.offset()];
+        int end=source.offsets()[recovered.offset()+target.text().length()];
+        String spelling=quote.substring(start,end);
+        if((start>0&&word(quote.codePointBefore(start)))||(end<quote.length()&&word(quote.codePointAt(end))))
+            throw invalid("TERM_BOUNDARY");
+        String left=spelling.replaceAll("[\\u2010-\\u2015\\u2212]","-");
+        String right=name.replaceAll("[\\u2010-\\u2015\\u2212]","-");
+        // Count a combined typographic dash and spacing repair once, under the dash rule.
+        String rule="TERM_RECOVERED_WHITESPACE";
+        if(!left.equals(spelling)||!right.equals(name))rule="TERM_RECOVERED_DASH";
+        else if(left.contains("-")!=right.contains("-"))rule="TERM_RECOVERED_HYPHEN_SPACE";
+        return new Anchor(new Position(start,end),rule);
+    }
+
+    private static Anchor literal(int start,String name) {
+        return new Anchor(new Position(start,start+name.length()),null);
+    }
+
+    private record Compact(String text,int[] offsets) {}
+    private static boolean unicodeDash(int c) {
+        return c>=0x2010&&c<=0x2015||c==0x2212;
+    }
+    private static boolean space(char c) {
+        return Character.isWhitespace(c)||Character.isSpaceChar(c);
+    }
+
+    // Each compact UTF-16 boundary points into the original spelling, including collapsed runs.
+    private static Compact compact(String value) {
+        int[] offsets=new int[value.length()+1];
+        var result=new StringBuilder();
+        for(int i=0;i<value.length();) {
+            char c=value.charAt(i++);
+            if(space(c)) {
+                while(i<value.length()&&space(value.charAt(i)))i++;
+                c=' ';
+            } else if(unicodeDash(c))c='-';
+            if(c=='-'&&i>1&&i<value.length()&&Character.isLetter(value.codePointBefore(i-1))
+                &&Character.isLetter(value.codePointAt(i)))c=' ';
+            result.append(c);
+            offsets[result.length()]=i;
+        }
+        return new Compact(result.toString(),offsets);
     }
     private record TermMatch(int offset,boolean substring) {}
     private static TermMatch findTerm(String quote,String name,boolean ignoreCase) {
@@ -319,7 +477,7 @@ public final class AdvisoryContract {
     private static Position clause(String text,Position term) {
         return scope(text,term,CONJUNCTION,localScope(text,term));
     }
-    private static Position localScope(String text,Position term) {
+    static Position localScope(String text,Position term) {
         var sentence=scope(text,term,SENTENCE_BOUNDARY,new Position(0,text.length()));
         int start=sentence.start(),end=sentence.end();
         var boundaries=PROSE_BOUNDARY.matcher(text).region(start,end);
