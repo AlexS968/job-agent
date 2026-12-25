@@ -21,6 +21,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class AdvisoryComparison {
     static final int PROJECTION_VERSION=1;
+    private static final String MATCH_STATE = "matchState";
     private final SkillScoreRefresh scoring;
     private final JsonMapper json;
     public AdvisoryComparison(SkillScoreRefresh scoring,JsonMapper json){this.scoring=scoring;this.json=json;}
@@ -85,44 +86,74 @@ public class AdvisoryComparison {
     Map<String,Object> project(AdvisoryRepository.Source source, AdvisoryContract.Decoded decoded,
                                SkillDictionary dictionary, Map<String,JsonNode> owner,
                                Map<String,String> classifications, Map<String,AdvisoryRepository.Resolved> resolved) {
-        var javaGroups=new ScoringRequirements(dictionary).extract(source.title(),source.text(),classifications).groups();
-        var importance=new AdvisoryImportance(source.text(),decoded.groups());
-        List<Map<String,Object>> rows=new ArrayList<>();
-        LocalDate validThrough=null;
-        for(var group:decoded.groups()) {
-            List<Map<String,Object>> terms=new ArrayList<>();
-            for(var leaf:group.terms()) {
-                var strength=importance.interpret(leaf);
-                var resolution=Objects.requireNonNull(resolved.get(leaf.name()));
-                String normalized=resolution.key(),id=resolution.id();
-                var row=new LinkedHashMap<String,Object>();
-                row.put("name",leaf.name());row.put("nameKey",normalized);row.put("kind",leaf.kind());row.put("evidence",leaf.evidence());
-                row.put("constraints",leaf.constraints());row.put("strength",strength.strength());row.put("negated",strength.negated());row.put("skillId",id);
-                row.put("strengthOrigin",strength.origin());
-                row.put("interpretation",strength.interpretation());
-                var matches=javaGroups.stream().flatMap(g->g.alternatives().stream()).filter(t->t.id().equals(id)&&t.evidence().stream().anyMatch(e->e.start()<leaf.evidence().end()&&e.end()>leaf.evidence().start())).toList();
-                JsonNode assessment=id==null?null:owner.get(id);
-                var state=SkillMatchCalculator.State.UNKNOWN;
-                if(!strength.negated()&&matches.size()==1&&assessment!=null) {
-                    var match=matches.getFirst();
-                    state=scoring.assessAdvisory(match,assessment).state();
-                    row.put("target",match.target());row.put("floor",match.floor());
-                    row.put("assessment",assessment.hasNonNull("level")?assessment.get("level"):assessment.get("fact"));
-                    if (match.kind().equals("CERTIFICATION")) validThrough = expiry(assessment, validThrough);
-                }
-                row.put("matchState",state);terms.add(row);
+        var groups = new ScoringRequirements(dictionary).extract(source.title(), source.text(), classifications).groups();
+        var candidates = groups.stream().flatMap(group -> group.alternatives().stream()).toList();
+        var importance = new AdvisoryImportance(source.text(), decoded.groups());
+        List<Map<String,Object>> rows = new ArrayList<>();
+        LocalDate validThrough = null;
+        for (var group : decoded.groups()) {
+            List<Map<String,Object>> terms = new ArrayList<>();
+            for (var leaf : group.terms()) {
+                var resolution = Objects.requireNonNull(resolved.get(leaf.name()));
+                var strength = importance.interpret(leaf);
+                var row = termEvidence(leaf, resolution, strength);
+                var match = strength.negated() ? null : uniqueMatch(candidates, resolution.id(), leaf.evidence());
+                JsonNode assessment = resolution.id() == null ? null : owner.get(resolution.id());
+                validThrough = applyAssessment(row, match, assessment, validThrough);
+                terms.add(row);
             }
-            var strengths=terms.stream().map(t->t.get("strength").toString()).distinct().toList();
-            String strength=strengths.size()==1?strengths.getFirst():"UNKNOWN";
-            var projected=new LinkedHashMap<String,Object>();
-            projected.put("operator",group.operator());
-            projected.put("importance",strength);
-            projected.put("importanceOrigin",strength.equals("UNKNOWN")?null:weakestOrigin(terms));
-            projected.put("alternatives",terms);
-            projected.put("matchState",groupState(group.operator(),terms));
-            rows.add(projected);
+            rows.add(projectGroup(group.operator(), terms));
         }
         return result(decoded, rows, validThrough);
+    }
+
+    private static Map<String,Object> termEvidence(AdvisoryContract.Term leaf, AdvisoryRepository.Resolved resolution,
+                                                    AdvisoryImportance.Result strength) {
+        var row = new LinkedHashMap<String,Object>();
+        row.put("name", leaf.name());
+        row.put("nameKey", resolution.key());
+        row.put("kind", leaf.kind());
+        row.put("evidence", leaf.evidence());
+        row.put("constraints", leaf.constraints());
+        row.put("strength", strength.strength());
+        row.put("negated", strength.negated());
+        row.put("skillId", resolution.id());
+        row.put("strengthOrigin", strength.origin());
+        row.put("interpretation", strength.interpretation());
+        return row;
+    }
+
+    private static ScoringRequirements.Term uniqueMatch(List<ScoringRequirements.Term> candidates, String id, QuoteDTO quote) {
+        var matches = candidates.stream().filter(term -> term.id().equals(id))
+            .filter(term -> term.evidence().stream().anyMatch(e -> e.start() < quote.end() && e.end() > quote.start()))
+            .limit(2).toList();
+        return matches.size() == 1 ? matches.getFirst() : null;
+    }
+
+    private LocalDate applyAssessment(Map<String,Object> row, ScoringRequirements.Term match,
+                                      JsonNode assessment, LocalDate validThrough) {
+        if (match == null || assessment == null) {
+            row.put(MATCH_STATE, SkillMatchCalculator.State.UNKNOWN);
+            return validThrough;
+        }
+        var state = scoring.assessAdvisory(match, assessment).state();
+        row.put("target", match.target());
+        row.put("floor", match.floor());
+        row.put("assessment", assessment.hasNonNull("level") ? assessment.get("level") : assessment.get("fact"));
+        row.put(MATCH_STATE, state);
+        return "CERTIFICATION".equals(match.kind()) ? expiry(assessment, validThrough) : validThrough;
+    }
+
+    private static Map<String,Object> projectGroup(String operator, List<Map<String,Object>> terms) {
+        var strengths = terms.stream().map(t -> t.get("strength").toString()).distinct().toList();
+        String strength = strengths.size() == 1 ? strengths.getFirst() : "UNKNOWN";
+        var projected = new LinkedHashMap<String,Object>();
+        projected.put("operator", operator);
+        projected.put("importance", strength);
+        projected.put("importanceOrigin", strength.equals("UNKNOWN") ? null : weakestOrigin(terms));
+        projected.put("alternatives", terms);
+        projected.put(MATCH_STATE, groupState(operator, terms));
+        return projected;
     }
 
     private static LocalDate expiry(JsonNode assessment, LocalDate current) {
@@ -149,7 +180,7 @@ public class AdvisoryComparison {
     }
 
     private static SkillMatchCalculator.State groupState(String operator,List<Map<String,Object>> terms) {
-        var states=terms.stream().map(t->(SkillMatchCalculator.State)t.get("matchState")).toList();
+        var states=terms.stream().map(t->(SkillMatchCalculator.State)t.get(MATCH_STATE)).toList();
         if(operator.equals("OR")) {
             if(states.contains(SkillMatchCalculator.State.MET))return SkillMatchCalculator.State.MET;
             if(states.contains(SkillMatchCalculator.State.UNKNOWN))return SkillMatchCalculator.State.UNKNOWN;

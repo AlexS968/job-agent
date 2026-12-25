@@ -32,16 +32,23 @@ public class AdvisoryRefreshService {
 
     public Summary refreshUntil(Instant deadline) {
         var progress = new AdvisoryRefreshProgress();
+        RuntimeException failure = null;
         try {
             Instant cap = clock.instant().plusSeconds(120);
-            var result = refresh(deadline.isBefore(cap) ? deadline : cap, progress);
-            if (progress.failed > 0 || progress.deadline) {
-                LOG.warn("ADVISORY_REFRESH_DEFERRED {}", progress.diagnostic(null));
+            return refresh(deadline.isBefore(cap) ? deadline : cap, progress);
+        } catch (RuntimeException error) {
+            failure = error;
+            throw error;
+        } finally {
+            if (failure != null || progress.failed > 0 || progress.deadline) {
+                reportDeferral(progress, failure);
             }
-            return result;
-        } catch (RuntimeException failure) {
+        }
+    }
+
+    private static void reportDeferral(AdvisoryRefreshProgress progress, RuntimeException failure) {
+        if (LOG.isWarnEnabled()) {
             LOG.warn("ADVISORY_REFRESH_DEFERRED {}", progress.diagnostic(failure));
-            throw failure;
         }
     }
 
@@ -87,7 +94,7 @@ public class AdvisoryRefreshService {
         int attempts = 0;
         while (hasTime(end, 30)) {
             var claim = repository.claim(LocalDate.now(clock.withZone(ZoneId.of("Europe/Berlin"))), gateway);
-            if (claim == null) break;
+            if (claim == null) return attempts;
             attempts++;
             if (stopAfterClaim(claim, key)) break;
         }
