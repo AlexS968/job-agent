@@ -10,14 +10,19 @@ import com.alexs.jobagent.source.dto.GreenhouseBoardDTO;
 import com.alexs.jobagent.source.dto.GreenhouseListingDTO;
 import com.alexs.jobagent.source.service.GreenhouseIngestionService;
 import com.alexs.jobagent.vacancy.service.CandidateAssessmentPolicy;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
@@ -119,9 +124,12 @@ class AdvisoryPipelineIT {
             }
         }
     }
-    @Test void boundedBatchDiscoveryAndReassessmentUseStoredEvidence(@org.junit.jupiter.api.io.TempDir java.nio.file.Path previousMigrations) throws Exception {
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void boundedBatchDiscoveryAndReassessmentUseStoredEvidence(@TempDir Path previousMigrations,
+                                                              CapturedOutput output) throws Exception {
         // Validate the deployed V61 migration set against the current V62 database using the old startup contract.
-        try(var files=java.nio.file.Files.list(java.nio.file.Path.of("src/main/resources/db/migration"))) {
+        try(var files=java.nio.file.Files.list(Path.of("src/main/resources/db/migration"))) {
             for(var migration:files.filter(path->path.getFileName().toString().startsWith("V")
                     &&!path.getFileName().toString().startsWith("V62__")
                     &&!path.getFileName().toString().startsWith("V63__")).toList()) {
@@ -195,7 +203,7 @@ class AdvisoryPipelineIT {
         assertEquals("NEW",evidenceA.at("/items/4/alternatives/0/suggestionState").asString());
         assertFalse(evidenceA.path("comparisonStale").asBoolean());
         String v62="V62__advisory_validation_ceiling.sql";
-        java.nio.file.Files.copy(java.nio.file.Path.of("src/main/resources/db/migration",v62),previousMigrations.resolve(v62));
+        java.nio.file.Files.copy(Path.of("src/main/resources/db/migration",v62),previousMigrations.resolve(v62));
         var previous=org.flywaydb.core.Flyway.configure().dataSource(db.getDataSource())
             .locations("filesystem:"+previousMigrations).load();
         var migration=org.flywaydb.core.Flyway.configure().dataSource(db.getDataSource()).load();
@@ -377,11 +385,92 @@ class AdvisoryPipelineIT {
         assertEquals("EXPLICIT",legacyCard.at("/items/0/alternatives/0/strengthOrigin").asString());
         assertTrue(legacyCard.at("/items/0/alternatives/0/interpretation").isNull());
         verifyProjectionRefresh(repository,projector,extraction,vacancy,source);
+        verifyPartialRecovery(service);
+        assertTrue(output.getAll().contains("completed=4 failed=2 lastRejected=DOCUMENT invalidDocuments=2 invalidAnchors=0"));
+        assertTrue(output.getAll().contains("completed=0 failed=2 lastRejected=PROJECT invalidDocuments=0 invalidAnchors=2"));
         assertEquals(legacyDocument,db.queryForObject("SELECT document::text FROM skill_llm_work WHERE id=?::bigint",String.class,extraction));
         assertEquals(legacyAttempts,scalar("SELECT jsonb_agg(to_jsonb(a) ORDER BY claim)::text FROM skill_llm_attempts a"));
         assertEquals(legacyBudget,scalar("SELECT jsonb_agg(to_jsonb(b) ORDER BY period)::text FROM skill_llm_budget b"));
         verify(gateway,times(2)).send(any(),anyString());
         }
+    }
+
+    private void verifyPartialRecovery(AdvisoryRefreshService service) {
+        // Three independent historical captures, with two granted profiles for each.
+        long first = historicalPartial("10", 11);
+        long middle = historicalPartial("11", 16);
+        long last = historicalPartial("12", 15);
+        var second = new SearchProfileDTO("alex-at","advisory-fixture-v1","DE",List.of("Java"),
+            List.of("engineer"),List.of(),List.of(),List.of(),false,null);
+        evaluations.evaluate(profiles.loadJson(json.writeValueAsString(second)),0,100,RuleEvaluationPolicy.VERSION);
+        service.refreshUntil(Instant.now().plusSeconds(90));
+        assertEquals(6, db.update("""
+            UPDATE skill_llm_comparisons SET result=result-'projectionVersion',dictionary_revision=gen_random_uuid()
+            WHERE work_id BETWEEN ? AND ?
+            """, first, last));
+
+        // Corrupt only the synthetic middle input. Neither profile may advance on that document.
+        db.update("UPDATE skill_llm_work SET document=jsonb_set(document,'{groups}','{}') WHERE id=?", middle);
+        String stale = projections(middle);
+        var mixed = service.refreshUntil(Instant.now().plusSeconds(90));
+        assertEquals(0, mixed.attempts());
+        assertEquals(4, mixed.comparisons());
+        assertEquals(2, mixed.failed());
+        assertFalse(mixed.deadlineReached());
+        assertEquals(stale, projections(middle));
+        verifyEmpty(first, 11);
+        verifyEmpty(last, 15);
+        String committed = projections(first);
+        verifyUnsupportedAnchor(service, middle, stale);
+
+        db.update("UPDATE skill_llm_work SET document=jsonb_set(document,'{groups}','[]') WHERE id=?", middle);
+        var retry = service.refreshUntil(Instant.now().plusSeconds(90));
+        assertEquals(2, retry.comparisons());
+        assertEquals(0, retry.failed());
+        verifyEmpty(middle, 16);
+        assertEquals(committed, projections(first));
+        assertEquals(0, service.refreshUntil(Instant.now().plusSeconds(90)).comparisons());
+    }
+
+    private void verifyUnsupportedAnchor(AdvisoryRefreshService service, long middle, String stale) {
+        // The entire synthetic ASCII source is an exact quote, but it does not mention Rust.
+        db.update("""
+            UPDATE skill_llm_work w SET document=jsonb_set(w.document,'{groups}',jsonb_build_array(
+              jsonb_build_object('operator','SINGLE','terms',jsonb_build_array(jsonb_build_object(
+                'name','Rust','kind','TECHNOLOGY','constraints','[]'::jsonb,
+                'evidence',jsonb_build_object('start',0,'end',length(c.source_text),'text',c.source_text))))))
+            FROM skill_public_requirements c WHERE w.id=? AND c.source_id=w.source_id
+            """, middle);
+        var rejected = service.refreshUntil(Instant.now().plusSeconds(90));
+        assertEquals(2, rejected.failed());
+        assertEquals(0, rejected.comparisons());
+        assertEquals(stale, projections(middle));
+    }
+
+    private long historicalPartial(String id, int rejected) {
+        ingest(id, "Java required. Synthetic comparison case " + id + ".");
+        return db.queryForObject("""
+            UPDATE skill_llm_work SET status='PARTIAL',document=jsonb_build_object(
+                'groups','[]'::jsonb,'complete',false,'rejectedGroups',?::int,
+                'diagnostics','[{"groupIndex":0,"reason":"GROUP_INVALID"}]'::jsonb)
+            WHERE id=(SELECT max(id) FROM skill_llm_work) AND status='PENDING' RETURNING id
+            """, Long.class, rejected);
+    }
+
+    private String projections(long work) {
+        return db.queryForObject("""
+            SELECT jsonb_agg(to_jsonb(x) ORDER BY profile_id)::text FROM skill_llm_comparisons x WHERE work_id=?
+            """, String.class, work);
+    }
+
+    private void verifyEmpty(long work, int rejected) {
+        assertEquals(2, db.queryForObject("""
+            SELECT count(*) FROM skill_llm_comparisons x JOIN skill_llm_work w ON w.id=x.work_id
+            CROSS JOIN skill_llm_settings cfg WHERE work_id=? AND w.status='PARTIAL'
+            AND x.dictionary_revision=cfg.dictionary_revision AND x.result->>'projectionVersion'='1'
+            AND x.result->>'complete'='false' AND x.result->'items'='[]'::jsonb
+            AND x.result->'rejectedGroups'=w.document->'rejectedGroups' AND (x.result->>'rejectedGroups')::int=?
+            """, Integer.class, work, rejected));
     }
 
     private void verifyProjectionRefresh(AdvisoryRepository repository,AdvisoryComparison projector,String extraction,
@@ -394,22 +483,22 @@ class AdvisoryPipelineIT {
         String projection="SELECT result::text FROM skill_llm_comparisons"+where;
         String expected=scalar(projection);
         assertEquals(AdvisoryComparison.PROJECTION_VERSION,json.readTree(expected).path("projectionVersion").asInt());
-        assertFalse(repository.compareNext(projector));
+        assertFalse(repository.compareNext(projector, new AdvisoryRefreshProgress()));
 
         db.update("UPDATE skill_llm_comparisons SET result=result-'projectionVersion'"+where);
-        assertTrue(repository.compareNext(projector));
+        assertTrue(repository.compareNext(projector, new AdvisoryRefreshProgress()));
         assertEquals(expected,scalar(projection));
-        assertFalse(repository.compareNext(projector));
+        assertFalse(repository.compareNext(projector, new AdvisoryRefreshProgress()));
 
         db.update("UPDATE skill_llm_comparisons SET result=result||'{\"projectionVersion\":\"invalid\",\"validThrough\":\"bad\"}'::jsonb"+where);
-        assertTrue(repository.compareNext(projector));
+        assertTrue(repository.compareNext(projector, new AdvisoryRefreshProgress()));
         assertEquals(expected,scalar(projection));
-        assertFalse(repository.compareNext(projector));
+        assertFalse(repository.compareNext(projector, new AdvisoryRefreshProgress()));
 
         db.update("UPDATE skill_llm_comparisons SET result=result||'{\"projectionVersion\":99999999999999999999}'::jsonb,context_title='stale'"+where);
         String newer=scalar(projection);
         assertTrue(get(vacancy,source).path("comparisonStale").asBoolean());
-        assertFalse(repository.compareNext(projector));
+        assertFalse(repository.compareNext(projector, new AdvisoryRefreshProgress()));
         assertEquals(newer,scalar(projection));
         assertEquals("stale",scalar("SELECT context_title FROM skill_llm_comparisons"+where));
         assertEquals(revision,scalar("SELECT dictionary_revision::text FROM skill_llm_settings"));

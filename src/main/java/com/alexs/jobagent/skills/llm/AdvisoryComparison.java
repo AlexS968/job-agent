@@ -1,14 +1,19 @@
 package com.alexs.jobagent.skills.llm;
 
+import com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.QuoteDTO;
 import com.alexs.jobagent.evaluation.requirements.model.SkillDictionary;
 import com.alexs.jobagent.skills.scoring.ScoringRequirements;
 import com.alexs.jobagent.skills.scoring.SkillMatchCalculator;
 import com.alexs.jobagent.skills.service.SkillScoreRefresh;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -21,17 +26,74 @@ public class AdvisoryComparison {
     public AdvisoryComparison(SkillScoreRefresh scoring,JsonMapper json){this.scoring=scoring;this.json=json;}
 
     Map<String,Object> project(AdvisoryRepository.Comparison item,SkillDictionary dictionary,Map<String,JsonNode> owner,Map<String,String> classifications,Map<String,AdvisoryRepository.Resolved> resolved) {
-        var source=item.source();
-        var decoded=json.readValue(item.document(),AdvisoryContract.Decoded.class);
+        return project(item.source(), read(item), dictionary, owner, classifications, resolved);
+    }
+
+    static final class InvalidDocument extends RuntimeException {
+        InvalidDocument() { super("INVALID_STORED_EXTRACTION"); }
+    }
+
+    AdvisoryContract.Decoded read(AdvisoryRepository.Comparison item) {
+        if (item.document() == null) throw new InvalidDocument();
+        try {
+            var root = json.readTree(item.document());
+            var rejected = root.path("rejectedGroups");
+            if (!root.path("complete").isBoolean() || !root.path("groups").isArray()
+                || !rejected.isIntegralNumber() || !rejected.canConvertToInt() || rejected.asInt() < 0) {
+                throw new InvalidDocument();
+            }
+            var decoded = json.treeToValue(root, AdvisoryContract.Decoded.class);
+            if (decoded.complete() && (decoded.groups().isEmpty() || decoded.rejectedGroups() != 0)) {
+                throw new InvalidDocument();
+            }
+            for (var group : decoded.groups()) validateGroup(group, item.source().text());
+            return decoded;
+        } catch (JacksonException ignored) {
+            // Parser messages and causes may contain stored evidence.
+            throw new InvalidDocument();
+        }
+    }
+
+    private static void validateGroup(AdvisoryContract.Group group, String text) {
+        if (group == null || group.operator() == null || group.terms() == null) throw new InvalidDocument();
+        int size = group.terms().size();
+        boolean valid = switch (group.operator()) {
+            case "SINGLE" -> size == 1;
+            case "OR", "AND" -> size >= 2;
+            default -> false;
+        };
+        if (!valid) throw new InvalidDocument();
+        for (var term : group.terms()) {
+            if (term == null || term.name() == null || term.name().isBlank() || term.kind() == null
+                || term.kind().isBlank() || term.constraints() == null || term.evidence() == null) throw new InvalidDocument();
+            validateQuote(text, term.evidence());
+            validateQuote(text, term.section());
+            validateQuote(text, term.strengthEvidence());
+        }
+    }
+
+    private static void validateQuote(String text, QuoteDTO quote) {
+        if (quote == null) return;
+        if (quote.start() < 0 || quote.end() <= quote.start() || quote.end() > text.length()
+            || !text.substring(quote.start(), quote.end()).equals(quote.text())) throw new InvalidDocument();
+    }
+
+    Map<String,Object> empty(AdvisoryContract.Decoded decoded) {
+        return result(decoded, new ArrayList<>(), null);
+    }
+
+    Map<String,Object> project(AdvisoryRepository.Source source, AdvisoryContract.Decoded decoded,
+                               SkillDictionary dictionary, Map<String,JsonNode> owner,
+                               Map<String,String> classifications, Map<String,AdvisoryRepository.Resolved> resolved) {
         var javaGroups=new ScoringRequirements(dictionary).extract(source.title(),source.text(),classifications).groups();
         var importance=new AdvisoryImportance(source.text(),decoded.groups());
         List<Map<String,Object>> rows=new ArrayList<>();
-        java.time.LocalDate validThrough=null;
+        LocalDate validThrough=null;
         for(var group:decoded.groups()) {
             List<Map<String,Object>> terms=new ArrayList<>();
             for(var leaf:group.terms()) {
                 var strength=importance.interpret(leaf);
-                var resolution=java.util.Objects.requireNonNull(resolved.get(leaf.name()));
+                var resolution=Objects.requireNonNull(resolved.get(leaf.name()));
                 String normalized=resolution.key(),id=resolution.id();
                 var row=new LinkedHashMap<String,Object>();
                 row.put("name",leaf.name());row.put("nameKey",normalized);row.put("kind",leaf.kind());row.put("evidence",leaf.evidence());
@@ -46,10 +108,7 @@ public class AdvisoryComparison {
                     state=scoring.assessAdvisory(match,assessment).state();
                     row.put("target",match.target());row.put("floor",match.floor());
                     row.put("assessment",assessment.hasNonNull("level")?assessment.get("level"):assessment.get("fact"));
-                    if(match.kind().equals("CERTIFICATION")&&assessment.path("fact").path("expiry").isString()) {
-                        var expires=java.time.LocalDate.parse(assessment.path("fact").path("expiry").asString());
-                        if(!expires.isBefore(java.time.LocalDate.now(java.time.ZoneOffset.UTC))&&(validThrough==null||expires.isBefore(validThrough)))validThrough=expires;
-                    }
+                    if (match.kind().equals("CERTIFICATION")) validThrough = expiry(assessment, validThrough);
                 }
                 row.put("matchState",state);terms.add(row);
             }
@@ -63,6 +122,19 @@ public class AdvisoryComparison {
             projected.put("matchState",groupState(group.operator(),terms));
             rows.add(projected);
         }
+        return result(decoded, rows, validThrough);
+    }
+
+    private static LocalDate expiry(JsonNode assessment, LocalDate current) {
+        var date = assessment.path("fact").path("expiry");
+        if (!date.isString()) return current;
+        var expires = LocalDate.parse(date.asString());
+        if (expires.isBefore(LocalDate.now(ZoneOffset.UTC))) return current;
+        return current == null || expires.isBefore(current) ? expires : current;
+    }
+
+    private Map<String,Object> result(AdvisoryContract.Decoded decoded, List<Map<String,Object>> rows,
+                                      LocalDate validThrough) {
         int omitted=0;
         while(json.writeValueAsBytes(rows).length>140_000){rows.removeLast();omitted++;}
         var result=new LinkedHashMap<String,Object>();result.put("projectionVersion",PROJECTION_VERSION);result.put("items",rows);result.put("complete",decoded.complete()&&omitted==0);

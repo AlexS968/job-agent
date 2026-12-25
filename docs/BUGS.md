@@ -409,6 +409,20 @@ timing remains unmeasured.
   Defer subject classification until the language policy is refined.
 - N3: standalone years remain descriptive pending an applicability decision.
 - N4: a stored document that repeatedly throws during projection can block
-  later work in the ordered comparison queue. Item isolation remains deferred.
+  later work in the ordered comparison queue. Tracked in BUG-012 below.
 - N7: the client displays Unknown and retains the negation indicator. Detailed
   reasons for uncertain importance remain future UX work.
+
+## BUG-012 — Advisory comparison drain can stop after partial progress
+
+On 2026-12-25 four of seven historical rows were updated before a generic
+deferral. Three old projections remained. Their full eligibility and the
+exception are unknown. Deterministic Skills processing continued.
+
+Confirmed in source: the first projection exception ends the drain and a
+later run can select the same stale key first. The local fix advances past
+invalid stored documents and unsupported anchors after rollback, keeps the
+failed keys stale and records sanitized progress. Database and transaction
+errors still terminate the drain. The eight-second interval does not
+establish a timeout. Aggregate SELECT diagnostics expose observable drift,
+not definitive eligibility. Keep open for [production readback](PRODUCTION_LLM_HANDOFF.md#comparison-refresh-recovery).
