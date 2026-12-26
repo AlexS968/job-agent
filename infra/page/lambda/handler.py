@@ -1999,11 +1999,29 @@ def write_page_request(event, client):
     return write_feedback(event, client)
 
 
-def remote_static_response(path, query):
+def static_route(path, query, raw_query):
+    if path != "/" or "asset" not in query:
+        return path
+    if query == {"asset": "brand-icon"}:
+        return path  # Existing legacy navigation.
+    if query.get("asset") != "favicon" or set(query) != {"asset", "v"}:
+        return None
+    # HTTP API v2 can fold repeated parameters. Accept only the two canonical fields.
+    version = query["v"]
+    if raw_query is not None and raw_query not in (
+            f"asset=favicon&v={version}", f"v={version}&asset=favicon"):
+        return None
+    return "/favicon.svg"
+
+
+def remote_static_response(path, query, raw_query=None):
     from frontend_static import StaticError, StaticReader, StaticS3, valid_version
     from botocore.config import Config
 
-    if path != "/" and (set(query) != {"v"} or not valid_version(query["v"])):
+    path = static_route(path, query, raw_query)
+    if path is None or (path != "/" and not valid_version(query.get("v"))):
+        return response(404, {"code": "STATIC_VERSION_INVALID"})
+    if path in ("/app.js", "/style.css") and set(query) != {"v"}:
         return response(404, {"code": "STATIC_VERSION_INVALID"})
     envelope = response(200, "")
     try:
@@ -2041,7 +2059,7 @@ def handler(event, _context):
     if path in ("/", "/app.js", "/style.css"):
         if event.get("requestContext", {}).get("http", {}).get("method", "GET") != "GET":
             return response(404, {"error": "Not found"})
-        return remote_static_response(path, event.get("queryStringParameters") or {})
+        return remote_static_response(path, event.get("queryStringParameters") or {}, event.get("rawQueryString"))
     if path == "/config":
         return response(200, {"feedbackEnabled": os.environ.get("PAGE_FEEDBACK_ENABLED") == "true"})
     if path == "/market-analysis":

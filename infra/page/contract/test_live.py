@@ -69,3 +69,48 @@ class LiveTest(unittest.TestCase):
             with patch.object(live.time,'sleep') as delay,self.assertRaisesRegex(ReleaseError,reason):
                 live.retry_read(probe)
             probe.assert_called_once();delay.assert_not_called()
+
+    def test_icon_fetch_is_versioned_and_hash_bound(self):
+        version = 'a' * 64
+        html = f'<link rel="icon" type="image/svg+xml" sizes="any" href="/?asset=favicon&amp;v={version}">'.encode()
+        assets = {'index.html':html, 'app.js':b'js', 'style.css':b'css', 'favicon.svg':b'icon'}
+        pointer = {'version':version, 'hashes':{k:digest(v) for k,v in assets.items()}}
+        paths = {'/':'index.html', '/app.js?v='+version:'app.js', '/style.css?v='+version:'style.css',
+                 '/?asset=favicon&v='+version:'favicon.svg'}
+
+        def request(req, timeout):
+            name = paths[req.full_url.removeprefix('https://example.test')]
+            result = BytesIO(assets[name])
+            result.status = 200
+            result.headers = {'X-Frontend-Version':version, 'Content-Security-Policy':live.CSP,
+                              'Cache-Control':'no-store' if name == 'index.html' else 'public, max-age=31536000, immutable'}
+            if name == 'favicon.svg':
+                result.headers.update({'Content-Type':'image/svg+xml', 'X-Content-Type-Options':'nosniff',
+                                       'Content-Security-Policy':"default-src 'none'; sandbox"})
+            return result
+
+        with patch.object(live, 'build_opener', return_value=Mock(open=request)):
+            self.assertEqual((pointer, assets), live.read_site_once('https://example.test', pointer))
+            assets['favicon.svg'] = b'changed'
+            with self.assertRaisesRegex(ReleaseError, 'FRONTEND_POINTER_CHANGED'):
+                live.read_site_once('https://example.test', pointer)
+
+    def test_connected_inputs_must_match_declared_inventory(self):
+        from infra.page.contract.probe import load_assets
+        version = 'a' * 64
+        html = f'<link rel="icon" type="image/svg+xml" sizes="any" href="/?asset=favicon&amp;v={version}">'.encode()
+        assets = {'index.html':html, 'app.js':b'js', 'style.css':b'css', 'favicon.svg':b'icon'}
+        pointer = {'version':version, 'hashes':{k:digest(v) for k,v in assets.items()}}
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            for k,v in assets.items():
+                (folder/k).write_bytes(v)
+            (folder/'release.json').write_text(json.dumps({'pointer':pointer}))
+            self.assertEqual(assets, load_assets(folder, version))
+            (folder/'extra').touch()
+            with self.assertRaisesRegex(ReleaseError, 'INVENTORY'):
+                load_assets(folder, version)
+            (folder/'extra').unlink()
+            (folder/'favicon.svg').unlink()
+            with self.assertRaisesRegex(ReleaseError, 'INVENTORY'):
+                load_assets(folder, version)
