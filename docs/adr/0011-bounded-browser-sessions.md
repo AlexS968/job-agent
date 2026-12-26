@@ -94,3 +94,28 @@ failed saved plan. Restore the complete cookie boundary and verify hosted login,
 access-only refresh, absolute expiry, logout and denied access. Reuse the reviewed
 image/session ZIP; do not repeat V30–V33 migrations or completed grants. See the
 [recovery record](../PHASE_6A_PAGE.md#cognito-lite-partial-rollout-recovery--2026-11-30).
+
+## Transitional origin selection (2026-12-26)
+
+For [the domain transition](../CUSTOM_DOMAIN.md), the proxy and uncached REQUEST
+authorizer both require the exact gateway domain. The configured execute-api
+PAGE_URL remains the recovery origin. The only permitted additional origin is
+https://jobs.alexsablin.dev when explicitly enabled. Client Host and forwarded
+headers cannot select it. Login, exchange and callback use the selected origin.
+Keep existing Origin, login intent, CSRF, owner, state, PKCE and expiry checks.
+
+Host-only cookies isolate browser sessions. A manually copied bearer credential
+has no server-side host binding. No origin is stored in either record type and
+no cross-host synchronization occurs. Finish pending writes on their original
+host before switching. Separate sessions require separate logout.
+
+### Same-site sibling origins
+
+HTTPS alexsablin.dev, www.alexsablin.dev and jobs.alexsablin.dev are same-site
+but cross-origin. SameSite=Lax alone cannot prevent a sibling from sending a
+request with a jobs cookie. A Secure, Path=/, host-only __Host- cookie prevents
+a sibling from setting that cookie for jobs. Both gateway paths select the
+target from requestContext.domainName. For mutations check exact Origin plus
+the existing route-specific login intent or session CSRF token. A valid token
+cannot compensate for a foreign Origin. For reads preserve the same-origin
+policy and lack of credentialed CORS. Never treat CORS as write protection.

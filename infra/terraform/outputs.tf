@@ -4,8 +4,8 @@ output "ecr_repository_url" {
 }
 
 output "vacancy_page_url" {
-  description = "Public sign-in shell; data route requires Cognito access token and owner group."
-  value       = var.enable_vacancy_page ? "${aws_apigatewayv2_api.page[0].api_endpoint}/" : null
+  description = "Canonical sign-in shell. Private data requires an authorized owner session."
+  value       = local.website_url
 }
 
 output "telegram_resources_enabled" {

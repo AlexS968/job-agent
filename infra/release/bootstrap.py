@@ -4,6 +4,7 @@ import base64
 import copy
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import boto3
@@ -122,6 +123,72 @@ def terraform_bucket_refresh_reads(state):
     ]
 
 
+JOBS_HOST = 'jobs.alexsablin.dev'
+DOMAIN_SCOPE_ERROR = 'CUSTOM_DOMAIN_SCOPE_INVALID'
+
+
+def _domain_resources(state):
+    kinds = {'aws_acm_certificate', 'aws_acm_certificate_validation',
+             'aws_apigatewayv2_domain_name', 'aws_apigatewayv2_api_mapping'}
+    result = {}
+    for resource in state['resources']:
+        kind = resource['type']
+        if resource.get('mode') != 'managed' or kind not in kinds or resource['name'] != 'jobs':
+            continue
+        instances = resource['instances']
+        if not instances:
+            continue
+        require(not resource.get('module') and kind not in result and len(instances) == 1,
+                DOMAIN_SCOPE_ERROR)
+        instance = instances[0]
+        require(instance.get('index_key') == 0 and not instance.get('deposed'), DOMAIN_SCOPE_ERROR)
+        require(instance.get('status') in (None, 'ready'), DOMAIN_SCOPE_ERROR)
+        result[kind] = instance['attributes']
+    require(not result or result.keys() == kinds, DOMAIN_SCOPE_ERROR)
+    return result
+
+
+def custom_domain_reads(state, api_id):
+    """Render only after the owner has installed and reconciled the root mapping."""
+    resources = _domain_resources(state)
+    if not resources:
+        return []
+    certificate = resources['aws_acm_certificate']
+    validation = resources['aws_acm_certificate_validation']
+    domain = resources['aws_apigatewayv2_domain_name']
+    mapping = resources['aws_apigatewayv2_api_mapping']
+    require(all(item.get('domain_name') == JOBS_HOST for item in (certificate, domain, mapping)),
+            DOMAIN_SCOPE_ERROR)
+    prefix = f'arn:aws:acm:{REGION}:{ACCOUNT}:certificate/'
+    arn = certificate['arn']
+    require(re.fullmatch(re.escape(prefix) + r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', arn),
+            DOMAIN_SCOPE_ERROR)
+    require(validation['certificate_arn'] == arn and
+            [item['certificate_arn'] for item in domain['domain_name_configuration']] == [arn],
+            DOMAIN_SCOPE_ERROR)
+    require(mapping['api_id'] == api_id and mapping['stage'] == '$default'
+            and not mapping.get('api_mapping_key'), DOMAIN_SCOPE_ERROR)
+    mapping_id = mapping['id']
+    require(re.fullmatch('[a-z0-9]{1,32}', mapping_id), DOMAIN_SCOPE_ERROR)
+    path = f'arn:aws:apigateway:{REGION}::/domainnames/{JOBS_HOST}'
+    region = {'StringEquals': {'aws:RequestedRegion': REGION}}
+    return [
+        statement(['acm:DescribeCertificate', 'acm:ListTagsForCertificate'], [arn], region),
+        statement(['apigateway:GET'], [path, f'{path}/apimappings/{mapping_id}'], region),
+    ]
+
+
+def custom_domain_policy(state, api_id):
+    """Standalone installation document. Serialize with core.encoded before hashing."""
+    try:
+        require(isinstance(api_id, str) and re.fullmatch('[a-z0-9]{10}', api_id), DOMAIN_SCOPE_ERROR)
+        statements = custom_domain_reads(state, api_id)
+    except (KeyError, TypeError, AttributeError):
+        raise ReleaseError(DOMAIN_SCOPE_ERROR) from None
+    require(statements, DOMAIN_SCOPE_ERROR)
+    return {'Version': '2012-10-17', 'Statement': statements}
+
+
 def policies(config, state):
     """Existing resource scope is derived from reviewed Terraform state, never '*'."""
     resources={}
@@ -175,6 +242,7 @@ def policies(config, state):
     common.extend(terraform_refresh_reads(state))
     common.extend(terraform_release_read_amendment(state))
     common.extend(terraform_bucket_refresh_reads(state))
+    common.extend(custom_domain_reads(state, config["api_id"]))
     task_families=sorted({v['arn_without_revision']+':*' for (kind,name),v in resources.items() if kind=='aws_ecs_task_definition'})
     ecs_roles=sorted({v[k] for (kind,name),v in resources.items() if kind=='aws_ecs_task_definition' for k in ('execution_role_arn','task_role_arn') if v.get(k)})
     scheduler_roles=[v['arn'] for (kind,name),v in resources.items() if kind=='aws_iam_role' and name in ('batch_scheduler','gmail_scheduler')]

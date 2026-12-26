@@ -1,6 +1,7 @@
 """Synthetic lifecycle/JWT tests; no credentials or external requests."""
 import copy
 import json
+import re
 from pathlib import Path
 import sys
 import time
@@ -47,7 +48,7 @@ class Provider:
 
 
 def request(method='GET', path='/session', cookies=None, csrf=None):
-    return {'rawPath':path, 'requestContext':{'http':{'method':method}},
+    return {'rawPath':path, 'requestContext':{'domainName':'page.example.test', 'http':{'method':method}},
             'cookies':cookies or [], 'headers':{'origin':'https://page.example.test',
             'x-csrf-token':csrf or '', 'x-job-agent-intent':'login'}}
 
@@ -235,6 +236,158 @@ class JwtTest(unittest.TestCase):
             with self.assertRaises(sessions.Rejected) as rejected:
                 provider.verify(token)
         self.assertEqual('INVALID_TOKEN', rejected.exception.code)
+
+
+class GatewayOriginTest(unittest.TestCase):
+    AWS = 'https://abc123def4.execute-api.us-east-1.amazonaws.com'
+    JOBS = 'https://jobs.alexsablin.dev'
+    SESSION_PATH = '/session'
+    READ = '/vacancies'
+    LOGIN = '/auth/login'
+    CALLBACK = '/auth/callback'
+    REFRESH = '/auth/refresh'
+    LOGOUT = '/logout'
+    WRITE = '/feedback'
+
+    def setUp(self):
+        self.provider = Provider(int(time.time()))
+        self.store = MemoryStore()
+        env = dict(PAGE_URL=self.AWS, CUSTOM_ORIGIN=self.JOBS, SESSION_TABLE='synthetic',
+                   COGNITO_DOMAIN=self.provider.domain, COGNITO_CLIENT_ID=self.provider.client,
+                   COGNITO_ISSUER='https://issuer.example.test')
+        self.enterContext(patch.dict(sessions.os.environ, env))
+        self.enterContext(patch.object(sessions, 'Store', return_value=self.store))
+        self.enterContext(patch.object(sessions, 'Provider', return_value=self.provider))
+
+    def event(self, origin, path, cookies=None, csrf=None):
+        method = 'GET' if path in (self.SESSION_PATH, self.CALLBACK, self.READ) else 'POST'
+        event = request(method, path, cookies, csrf)
+        event.update(version='2.0', routeKey=method + ' ' + path)
+        event['requestContext'].update(domainName=origin[8:], stage='$default')
+        event['headers'].update(origin=origin, host='spoof.invalid',
+                                **{'x-forwarded-host': 'spoof.invalid'})
+        if path in (self.WRITE, self.READ):
+            event.update(type='REQUEST', routeArn='arn:aws:execute-api:us-east-1:000000000000:abc/$default/' + method + path)
+        return event
+
+    @staticmethod
+    def send(event):
+        return sessions.handler(event, None)
+
+    def check_cookie(self, response):
+        cookie = response['cookies'][0]
+        self.assertTrue(cookie.startswith('__Host-'))
+        self.assertIn('Path=/; Secure; HttpOnly; SameSite=Lax', cookie)
+        self.assertNotIn('domain=', cookie.lower())
+        return cookie.split(';')[0]
+
+    def sign_in(self, origin):
+        from urllib.parse import parse_qs, urlsplit
+        login = self.send(self.event(origin, self.LOGIN))
+        query = parse_qs(urlsplit(json.loads(login['body'])['url']).query)
+        self.assertEqual([origin + self.CALLBACK], query['redirect_uri'])
+        self.assertEqual(['S256'], query['code_challenge_method'])
+        callback = self.event(origin, self.CALLBACK, [self.check_cookie(login)])
+        callback['queryStringParameters'] = {'code': 'synthetic', 'state': sessions.opaque()}
+        self.assertEqual(401, self.send(callback)['statusCode'])
+        callback['queryStringParameters']['state'] = query['state'][0]
+        with patch.object(self.provider, 'exchange', wraps=self.provider.exchange) as exchange:
+            result = self.send(callback)
+            grant = exchange.call_args.args[0]
+        self.assertEqual(origin + self.CALLBACK, grant['redirect_uri'])
+        digest = sessions.hashlib.sha256(grant['code_verifier'].encode()).digest()
+        self.assertEqual([sessions.base64.urlsafe_b64encode(digest).decode().rstrip('=')], query['code_challenge'])
+        self.assertEqual(303, result['statusCode'])
+        self.assertEqual(origin + '/', result['headers']['Location'])
+        return [self.check_cookie(result)]
+
+    def test_approved_host_matches_session_terraform_and_release_policy(self):
+        from infra.release.bootstrap import JOBS_HOST
+        terraform = (ROOT.parents[1] / 'terraform' / 'custom_domain.tf').read_text()
+        self.assertEqual(self.JOBS, sessions.CUSTOM_ORIGIN)
+        self.assertEqual(self.JOBS, 'https://' + JOBS_HOST)
+        self.assertRegex(terraform, rf'(?m)^  jobs_host\s*= "{re.escape(JOBS_HOST)}"$')
+
+    def test_same_site_siblings_cannot_mutate_or_read_credentialed_responses(self):
+        cookies = self.sign_in(self.JOBS)
+        session = self.event(self.JOBS, self.SESSION_PATH, cookies)
+        csrf = json.loads(self.send(session)['body'])['csrf']
+        for sibling in ('https://alexsablin.dev', 'https://www.alexsablin.dev'):
+            session['headers']['origin'] = sibling
+            self.check_no_cors(self.send(session))
+            for path in (self.LOGIN, self.REFRESH, self.LOGOUT, self.WRITE):
+                with self.subTest(origin=sibling, path=path):
+                    event = self.event(self.JOBS, path, cookies, csrf)
+                    event['headers'].update(origin=sibling, host=sibling[8:],
+                                            **{'x-forwarded-host': sibling[8:]})
+                    self.check_denied(event)
+            self.assertTrue(self.send(self.event(self.JOBS, self.WRITE, cookies, csrf))['isAuthorized'])
+        self.assertEqual(1, self.provider.calls)
+
+    def check_no_cors(self, result):
+        headers = {key.lower() for key in result['headers']}
+        self.assertNotIn('access-control-allow-origin', headers)
+        self.assertNotIn('access-control-allow-credentials', headers)
+
+    def test_gateway_lifecycle_on_both_hosts(self):
+        for origin in (self.AWS, self.JOBS):
+            with self.subTest(origin=origin):
+                cookies = self.sign_in(origin)
+                session = json.loads(self.send(self.event(origin, self.SESSION_PATH, cookies))['body'])
+                self.assertEqual('ACTIVE', session['state'])
+                read = self.event(origin, self.READ, cookies)
+                self.assertEqual('true', self.send(read)['context']['owner'])
+                csrf = session['csrf']
+                self.assertTrue(self.send(self.event(origin, self.WRITE, cookies, csrf))['isAuthorized'])
+                self.assertEqual(200, self.send(self.event(origin, self.REFRESH, cookies, csrf))['statusCode'])
+                self.assertEqual(200, self.send(self.event(origin, self.LOGOUT, cookies, csrf))['statusCode'])
+                self.assertFalse(self.send(read)['isAuthorized'])
+
+    def test_spoofed_headers_cannot_replace_domain_context(self):
+        cookies = self.sign_in(self.AWS)
+        for domain in (None, '', [], 'jobs.alexsablin.dev.', self.JOBS, 'jobs.alexsablin.dev:443',
+                       'alexsablin.dev', 'www.alexsablin.dev', 'JOBS.alexsablin.dev', 'jobs.alexsablin.dev.invalid'):
+            for path in (self.SESSION_PATH, self.READ):
+                event = self.event(self.AWS, path, cookies)
+                event['headers'].update(host=self.AWS[8:], **{'x-forwarded-host': self.JOBS[8:]})
+                context = event['requestContext']
+                if domain is None:
+                    del context['domainName']
+                else:
+                    context['domainName'] = domain
+                result = self.send(event)
+                if path == self.SESSION_PATH:
+                    self.assertEqual(403, result['statusCode'])
+                else:
+                    self.assertEqual({'isAuthorized': False}, result)
+
+    def test_cross_origin_and_missing_csrf_denied_even_with_active_cookie(self):
+        for origin, foreign in ((self.AWS, self.JOBS), (self.JOBS, self.AWS)):
+            cookies = self.sign_in(origin)
+            csrf = json.loads(self.send(self.event(origin, self.SESSION_PATH, cookies))['body'])['csrf']
+            for path in (self.LOGIN, self.REFRESH, self.LOGOUT, self.WRITE):
+                event = self.event(origin, path, cookies, csrf)
+                for invalid in (foreign, origin + '/', 'null'):
+                    event['headers']['origin'] = invalid
+                    self.check_denied(event)
+                event['headers']['origin'] = origin
+                del event['headers']['x-job-agent-intent' if path == self.LOGIN else 'x-csrf-token']
+                self.check_denied(event)
+
+    def check_denied(self, event):
+        result = self.send(event)
+        if event.get('type') == 'REQUEST':
+            self.assertFalse(result['isAuthorized'])
+        else:
+            self.assertEqual(403, result['statusCode'])
+            self.check_no_cors(result)
+
+    def test_recovery_only_configuration(self):
+        del sessions.os.environ['CUSTOM_ORIGIN']
+        self.assertEqual(403, self.send(self.event(self.JOBS, self.LOGIN))['statusCode'])
+        self.sign_in(self.AWS)
+        sessions.os.environ['CUSTOM_ORIGIN'] = 'https://unexpected.invalid'
+        self.assertEqual(403, self.send(self.event('https://unexpected.invalid', self.LOGIN))['statusCode'])
 
 
 if __name__ == '__main__':

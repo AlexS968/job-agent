@@ -379,7 +379,7 @@ def bridge(handler, session, provider):
             url = urlsplit(self.path)
             event = {'rawPath': url.path, 'queryStringParameters': dict(parse_qsl(url.query)),
                      'headers': dict(self.headers), 'cookies': self.headers.get_all('Cookie', []),
-                     'requestContext': {'http': {'method': self.command}}}
+                     'requestContext': {'domainName': '127.0.0.1', 'http': {'method': self.command}}}
             if self.command == 'POST':
                 length = int(self.headers.get('Content-Length', '0'))
                 if not 0 <= length <= 16000:

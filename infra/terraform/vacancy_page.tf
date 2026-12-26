@@ -50,9 +50,10 @@ resource "aws_cognito_user_pool_domain" "page" {
 }
 
 resource "aws_apigatewayv2_api" "page" {
-  count         = var.enable_vacancy_page ? 1 : 0
-  name          = "${var.name_prefix}-vacancies"
-  protocol_type = "HTTP"
+  count                        = var.enable_vacancy_page ? 1 : 0
+  name                         = "${var.name_prefix}-vacancies"
+  protocol_type                = "HTTP"
+  disable_execute_api_endpoint = false
 }
 
 resource "aws_cognito_user_pool_client" "page" {
@@ -67,8 +68,8 @@ resource "aws_cognito_user_pool_client" "page" {
   allowed_oauth_flows_user_pool_client = true
   allowed_oauth_flows                  = ["code"]
   allowed_oauth_scopes                 = ["openid"]
-  callback_urls                        = ["${aws_apigatewayv2_api.page[0].api_endpoint}/auth/callback"]
-  logout_urls                          = ["${aws_apigatewayv2_api.page[0].api_endpoint}/"]
+  callback_urls                        = ["${aws_apigatewayv2_api.page[0].api_endpoint}/auth/callback", "${local.jobs_origin}/auth/callback"]
+  logout_urls                          = ["${aws_apigatewayv2_api.page[0].api_endpoint}/", "${local.jobs_origin}/"]
   access_token_validity                = 1
   id_token_validity                    = 1
   refresh_token_validity               = 1

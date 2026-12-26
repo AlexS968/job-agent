@@ -1,5 +1,10 @@
 # Independent frontend delivery: publication and local rehearsal
 
+For the one-time [custom HTTPS migration](CUSTOM_DOMAIN.md), both repositories
+must agree on the verified HTTPS origin before merging the cutover. Keep the
+exact frontend pointer fixed across the move. Normal independent publication
+resumes after acceptance.
+
 ## Current operating contract (December 19, 2026)
 
 D1/D2 is installed. B1 `b202bb0ac6676d4ed1a638b2e239f78fcf8a47ef` ([production run 50531483436](https://github.com/AlexS968/job-agent/actions/runs/50531483436))

@@ -32,6 +32,22 @@ class IngressTest(unittest.TestCase):
             "body": json.dumps({"update_id": update, "message": message}),
             "isBase64Encoded": False}
 
+    def test_both_gateway_hosts_require_the_same_webhook_secret(self):
+        for host in ("abc123def4.execute-api.us-east-1.amazonaws.com", "jobs.alexsablin.dev"):
+            event = self.event()
+            event.update(version="2.0", rawPath="/telegram/webhook",
+                         requestContext={"domainName": host, "http": {"method": "POST"}})
+            header = "X-Telegram-Bot-Api-Secret-Token"
+            secret = event["headers"].pop(header)
+            self.sqs.reset_mock()
+            self.assertEqual(403, self.app.handle(event)["statusCode"])
+            event["headers"][header] = "incorrect"
+            self.assertEqual(403, self.app.handle(event)["statusCode"])
+            self.sqs.send_message.assert_not_called()
+            event["headers"][header] = secret
+            self.assertEqual(200, self.app.handle(event)["statusCode"])
+            self.sqs.send_message.assert_called_once()
+
     def test_precedence_and_no_ssm_for_missing_header(self):
         event = self.event()
         event["body"] = "%%%"

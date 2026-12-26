@@ -221,7 +221,7 @@ resource "aws_lambda_function" "telegram_worker" {
       TELEGRAM_BOT_TOKEN_PARAMETER = local.telegram_bot_token_parameter_name
       TELEGRAM_CLUSTER_ARN         = aws_rds_cluster.db.arn
       TELEGRAM_DATABASE            = "job_agent"
-      TELEGRAM_WEBSITE_URL         = "${aws_apigatewayv2_api.page[0].api_endpoint}/"
+      TELEGRAM_WEBSITE_URL         = local.website_url
       TELEGRAM_WORKER_SECRET_ARN   = var.telegram_worker_secret_arn
       TELEGRAM_QUEUE_URL           = aws_sqs_queue.telegram_source[0].id
     }
@@ -232,7 +232,8 @@ resource "aws_lambda_function" "telegram_worker" {
       error_message = "The worker credential ARN must belong to the current reviewed AWS account."
     }
   }
-  depends_on = [aws_iam_role_policy.telegram_worker, aws_cloudwatch_log_group.telegram_worker]
+  # Do not publish new links before the Session package supports their origin.
+  depends_on = [aws_iam_role_policy.telegram_worker, aws_cloudwatch_log_group.telegram_worker, aws_lambda_function.page_session]
 }
 
 resource "aws_apigatewayv2_integration" "telegram_ingress" {

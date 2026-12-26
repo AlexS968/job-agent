@@ -58,13 +58,13 @@ resource "aws_lambda_function" "page_session" {
   memory_size      = 256
   timeout          = 30
   environment {
-    variables = {
+    variables = merge({
       SESSION_TABLE     = aws_dynamodb_table.page_sessions[0].name
       COGNITO_CLIENT_ID = aws_cognito_user_pool_client.page[0].id
       COGNITO_DOMAIN    = "https://${aws_cognito_user_pool_domain.page[0].domain}.auth.${var.aws_region}.amazoncognito.com"
       COGNITO_ISSUER    = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.page[0].id}"
       PAGE_URL          = aws_apigatewayv2_api.page[0].api_endpoint
-    }
+    }, var.custom_domain_primary ? { CUSTOM_ORIGIN = local.jobs_origin } : {})
   }
   depends_on = [aws_iam_role_policy.page_session, aws_cloudwatch_log_group.page_session]
 }
