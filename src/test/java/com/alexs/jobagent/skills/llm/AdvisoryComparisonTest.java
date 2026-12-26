@@ -7,6 +7,7 @@ import com.alexs.jobagent.skills.service.SkillScoreRefresh;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -91,5 +92,37 @@ class AdvisoryComparisonTest {
         var preferred=project("Anforderungen:\nJava erwünscht","SINGLE",List.of(term("Java","TECHNOLOGY","Java erwünscht")),Map.of());
         assertEquals("PREFERRED",preferred.at("/items/0/importance").asString());
         assertEquals("UNKNOWN",com.alexs.jobagent.evaluation.requirements.service.RequirementLexicons.section("Erwünschte Kenntnisse:").name());
+    }
+
+    @Test void malformedStoredJsonDoesNotRetainParserDetails() {
+        String marker = "PRIVATE_SYNTHETIC_725";
+        var source = new AdvisoryRepository.Source(1,1,"rev","digest","title","Java","CANDIDATE","synthetic");
+        var item = new AdvisoryRepository.Comparison(source, "synthetic", "alex-de", UUID.randomUUID(),
+            UUID.randomUUID(), "{\"groups\":[" + marker + "]}");
+
+        var failure = assertThrows(AdvisoryComparison.InvalidDocument.class, () -> comparison.read(item));
+        assertEquals("INVALID_STORED_EXTRACTION", failure.getMessage());
+        assertNull(failure.getCause());
+        assertEquals(0, failure.getSuppressed().length);
+        assertFalse(failure.toString().contains(marker));
+        var progress = new AdvisoryRefreshProgress();
+        progress.stage = AdvisoryRefreshProgress.Stage.DOCUMENT;
+        progress.rejected(true);
+        var diagnostic = progress.diagnostic(null);
+        assertTrue(diagnostic.contains("lastRejected=DOCUMENT invalidDocuments=1 invalidAnchors=0"));
+        assertFalse(diagnostic.contains(marker));
+    }
+
+    @Test void unsupportedStoredDocumentsCannotProduceAnEmptySuccess() {
+        var source = new AdvisoryRepository.Source(1,1,"rev","digest","title","Java","CANDIDATE","synthetic");
+        String prefix = "{\"complete\":false,\"rejectedGroups\":1,\"groups\":";
+        for (String document : Arrays.asList(null, "null", "{}", prefix + "[null]}",
+            prefix + "[{\"operator\":\"SINGLE\",\"terms\":[null]}]}",
+            prefix + "[{\"operator\":\"OR\",\"terms\":[]}]}",
+            prefix + "[{\"operator\":\"SINGLE\",\"terms\":[{\"kind\":\"TECHNOLOGY\",\"name\":\"Java\","
+                + "\"constraints\":[],\"evidence\":{\"start\":0,\"end\":4,\"text\":\"Rust\"}}]}]}")) {
+            var item = new AdvisoryRepository.Comparison(source,"synthetic","alex-de",UUID.randomUUID(),UUID.randomUUID(),document);
+            assertThrows(AdvisoryComparison.InvalidDocument.class, () -> comparison.read(item));
+        }
     }
 }

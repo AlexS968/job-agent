@@ -342,3 +342,52 @@ artifact verification, offline Terraform static validation and isolated Linux
 connected browser check using exact reviewed sources and the existing Chromium
 sandbox. Confirm real CI and Sonar on both PRs and scan the final Java image.
 A separate staged D2 and controlled live acceptance still gate completion.
+
+### Comparison refresh recovery
+
+The 2026-12-25 deferral happened about eight seconds after the last
+persisted comparison. The transaction timeout is eight seconds, but there
+is no historical exception category. A final provider queue count can also
+fail after all eligible comparisons have committed. Historical row counts
+alone cannot distinguish these cases.
+
+The local correction keeps one locked transaction per comparison. A saved
+READY or PARTIAL extraction with the same digest is necessary for both
+direct selection and duplicate reuse. Resolve effective work before profile
+expansion and check population only for stale candidates. The invocation
+cursor follows the existing order of effective work, namespace and profile.
+After rollback of a malformed document or unsupported anchor, continue
+strictly after its key. A new invocation starts from the beginning. Keys
+that become stale behind the cursor also wait for that invocation. Empty
+PARTIAL projections retain the rejection count and no items.
+
+For ADVISORY_REFRESH_DEFERRED inspect stage, category, SQLSTATE, completed
+commits, rejected comparisons and deadline/cancellation flags. The failed
+count covers isolated rejections only. A transaction error may leave the
+last outcome unknown. Check stored rows before drawing conclusions. A
+drained scan describes its last observation, not a guarantee against
+concurrent changes. Provider pending counts concern inference only. A null
+count means it was not obtained. SQLSTATE 57014 alone does not distinguish
+a timeout from other database cancellation.
+
+DRAIN denotes the interval between comparison transactions. COMMIT is
+retained for an exception during commit. DOCUMENT and PROJECT identify
+the last rejected document or unsupported anchor, respectively. Parser
+exceptions are discarded to avoid retaining sensitive input. Cancellation
+propagates out of the advisory step and prevents the remaining Skills
+refresh and digest work in that batch. The primary work is already durable.
+
+After ordinary delivery, use authorized aggregate SELECT access only.
+Compare projection and dictionary upgrades separately from observable
+inventory, stored context and validity drift. Check empty partial results,
+attempts and active claims. Where available, compare dictionary event
+counts and the difference between reserved and estimated amounts for
+each budget scope separately. Never sum daily and monthly accounting.
+
+These aggregates cannot establish grants, latest effective extraction or
+population membership. Remaining stale rows do not prove ineligibility.
+Correlate with the batch summary and sanitized deferrals. A completed
+drain describes only the eligible queue observed at that time. Keep
+BUG-012 open pending live evidence. Do not reset work, change limits or
+repeat inference to repair projections. Ordinary rollback requires no
+migration and restores the previous queue behavior.

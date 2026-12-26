@@ -84,7 +84,7 @@ public class ScheduledBatchService {
         // Primary work is durably complete before supplementary work starts.
         // Preserve at least one minute for existing Skills refresh and digest work.
         try { LOGGER.info("Advisory refresh: {}",advisory.refreshUntil(deadline.minusSeconds(60))); }
-        catch(RuntimeException failure) { preserveCancellation(failure);LOGGER.warn("ADVISORY_REFRESH_DEFERRED"); }
+        catch(RuntimeException failure) { preserveCancellation(failure); /* AdvisoryRefreshService logged sanitized progress. */ }
         try { LOGGER.info("Skills refresh: {}",skills.refreshUntil(deadline)); }
         catch(RuntimeException failure) { preserveCancellation(failure);LOGGER.warn("SKILLS_REFRESH_DEFERRED"); }
         try { LOGGER.info("Skills digest: {}",digest.afterBatch(deadline)); }

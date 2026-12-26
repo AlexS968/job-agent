@@ -3,6 +3,7 @@ package com.alexs.jobagent.skills.llm;
 import com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.Kind;
 import com.alexs.jobagent.evaluation.requirements.model.SkillDictionary;
 import com.alexs.jobagent.evaluation.requirements.model.SkillId;
+import com.alexs.jobagent.skills.llm.AdvisoryRefreshProgress.Stage;
 import com.alexs.jobagent.vacancy.service.CandidateAssessmentPolicy;
 import java.sql.Timestamp;
 import java.time.LocalDate;
@@ -188,35 +189,75 @@ public class AdvisoryRepository {
             rs->{if(rs.getString(2)!=null)result.put(rs.getString(1),rs.getString(2));},namespace);
         return result;
     }
-    boolean compareNext(AdvisoryComparison projector) {
-        return Boolean.TRUE.equals(tx.execute(status->{
-            // Dictionary writers use the same transaction advisory lock. Inventory edits racing the calculation make its revision stale on read.
+    boolean compareNext(AdvisoryComparison projector, AdvisoryRefreshProgress progress) {
+        progress.stage = Stage.LOCK;
+        return Boolean.TRUE.equals(tx.execute(status -> {
+            // Dictionary writers use the same transaction advisory lock.
             lock();
-            var rows=jdbc.query("""
-                SELECT effective.id,si.id,si.content_digest,c.source_digest,v.title,c.source_text,NULL,si.source_namespace,
-                 s.namespace,s.profile_id,cfg.dictionary_revision,h.revision,effective.document::text
-                FROM skill_llm_work current_work JOIN skill_public_requirements c ON c.source_id=current_work.source_id AND c.source_digest=current_work.source_digest
-                JOIN source_items si ON si.id=current_work.source_id AND si.content_digest=current_work.source_revision
-                JOIN vacancy_evaluation_inputs i ON i.source_item_id=si.id JOIN vacancies v ON v.id=i.vacancy_id AND v.content_digest=si.content_digest
-                JOIN skill_llm_work effective ON effective.id=skill_llm_effective_extraction(v.id,si.id)
+            progress.stage = Stage.SELECT;
+            var rows = selectComparison(progress.cursor);
+            if (rows.isEmpty()) return false;
+            var item = rows.getFirst();
+            progress.cursor = new Cursor(item.source().workId(), item.namespace(), item.profile());
+            progress.stage = Stage.DOCUMENT;
+            var decoded = projector.read(item);
+            progress.stage = Stage.PROJECT;
+            var result = decoded.groups().isEmpty() ? projector.empty(decoded)
+                : projector.project(item.source(), decoded, dictionary(), assessments(item.namespace()),
+                    classifications(item.namespace()), resolved(item.source().workId()));
+            progress.stage = Stage.WRITE;
+            saveComparison(item, result);
+            progress.stage = Stage.COMMIT;
+            return true;
+        }));
+    }
+
+    record Cursor(long work, String namespace, String profile) {}
+
+    private List<Comparison> selectComparison(Cursor after) {
+        // Direct and duplicate resolution both require a saved extraction with this digest.
+        // Resolve once per source. Only stale keys need the population check.
+        return jdbc.query("""
+            WITH candidates AS MATERIALIZED (
+                SELECT si.id AS source_id,si.content_digest AS revision,si.source_namespace,c.source_digest,
+                       v.title,v.id AS vacancy_id,skill_llm_effective_extraction(v.id,si.id) AS work_id
+                FROM skill_llm_work w JOIN skill_public_requirements c ON c.source_id=w.source_id
+                    AND c.source_revision=w.source_revision AND c.source_digest=w.source_digest
+                JOIN source_items si ON si.id=w.source_id AND si.content_digest=w.source_revision
+                JOIN vacancy_evaluation_inputs i ON i.source_item_id=si.id
+                JOIN vacancies v ON v.id=i.vacancy_id AND v.content_digest=si.content_digest
+                WHERE w.status IN('READY','PARTIAL','PENDING','DUPLICATE')
+                  AND EXISTS(SELECT FROM skill_llm_work saved WHERE saved.source_digest=w.source_digest
+                             AND saved.status IN('READY','PARTIAL'))
+            ), stale AS MATERIALIZED (
+                SELECT a.*,s.namespace,s.profile_id,cfg.dictionary_revision,h.revision AS inventory_revision
+                FROM candidates a
                 CROSS JOIN skills_refresh_scopes() s JOIN skill_match_accounts h ON h.namespace=s.namespace AND h.activated_at IS NOT NULL
                 CROSS JOIN skill_llm_settings cfg
-                LEFT JOIN skill_llm_comparisons x ON x.work_id=effective.id AND x.namespace=s.namespace AND x.profile_id=s.profile_id
+                LEFT JOIN skill_llm_comparisons x ON x.work_id=a.work_id AND x.namespace=s.namespace AND x.profile_id=s.profile_id
                 CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(x.result->'projectionVersion')='number'
                     THEN (x.result->>'projectionVersion')::numeric ELSE 0 END AS version) projection
-                WHERE current_work.status IN('READY','PARTIAL','PENDING','DUPLICATE')
+                WHERE (a.work_id,s.namespace,s.profile_id) > (?,?,?)
                  AND projection.version<=?
                  AND (projection.version<? OR x.dictionary_revision IS DISTINCT FROM cfg.dictionary_revision OR x.inventory_revision IS DISTINCT FROM h.revision
-                 OR x.context_source_id IS DISTINCT FROM si.id OR x.context_source_revision IS DISTINCT FROM si.content_digest
-                 OR x.context_title IS DISTINCT FROM v.title
+                 OR x.context_source_id IS DISTINCT FROM a.source_id OR x.context_source_revision IS DISTINCT FROM a.revision
+                 OR x.context_title IS DISTINCT FROM a.title
                  OR (x.result->>'validThrough') < to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD')
                  OR (x.result->>'validThrough') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-                 AND EXISTS(SELECT FROM skills_match_population(s.profile_id,s.namespace,v.id,NULL,true))
-                ORDER BY effective.id,s.namespace,s.profile_id LIMIT 1
-                """,(rs,n)->new Comparison(source(rs),rs.getString(9),rs.getString(10),rs.getObject(11,UUID.class),rs.getObject(12,UUID.class),rs.getString(13)),AdvisoryComparison.PROJECTION_VERSION,AdvisoryComparison.PROJECTION_VERSION);
-            if(rows.isEmpty())return false;
-            var item=rows.getFirst();var result=projector.project(item,dictionary(),assessments(item.namespace()),classifications(item.namespace()),resolved(item.source().workId()));
-            jdbc.update("""
+            )
+            SELECT a.work_id,a.source_id,a.revision,a.source_digest,a.title,c.source_text,NULL,a.source_namespace,
+                   a.namespace,a.profile_id,a.dictionary_revision,a.inventory_revision,effective.document::text
+            FROM stale a JOIN skill_llm_work effective ON effective.id=a.work_id
+            JOIN skill_public_requirements c ON c.source_id=a.source_id AND c.source_revision=a.revision AND c.source_digest=a.source_digest
+            WHERE EXISTS(SELECT FROM skills_match_population(a.profile_id,a.namespace,a.vacancy_id,NULL,true))
+            ORDER BY a.work_id,a.namespace,a.profile_id LIMIT 1
+            """, (rs,n) -> new Comparison(source(rs),rs.getString(9),rs.getString(10),rs.getObject(11,UUID.class),
+                rs.getObject(12,UUID.class),rs.getString(13)), after.work(), after.namespace(), after.profile(),
+            AdvisoryComparison.PROJECTION_VERSION, AdvisoryComparison.PROJECTION_VERSION);
+    }
+
+    private void saveComparison(Comparison item, Map<String,Object> result) {
+        int changed = jdbc.update("""
                 INSERT INTO skill_llm_comparisons(namespace,profile_id,work_id,dictionary_revision,inventory_revision,result,
                  context_source_id,context_source_revision,context_title) VALUES(?,?,?,?,?,?::jsonb,?,?,?)
                 ON CONFLICT(namespace,profile_id,work_id) DO UPDATE SET dictionary_revision=excluded.dictionary_revision,
@@ -226,9 +267,9 @@ public class AdvisoryRepository {
                     THEN (skill_llm_comparisons.result->>'projectionVersion')::numeric ELSE 0 END <= ?
                 """,item.namespace(),item.profile(),item.source().workId(),item.dictionaryRevision(),item.inventoryRevision(),json.writeValueAsString(result),
                 item.source().sourceId(),item.source().revision(),item.source().title(),AdvisoryComparison.PROJECTION_VERSION);
-            return true;
-        }));
+        if (changed != 1) throw new IllegalStateException("ADVISORY_PROJECTION_CONFLICT");
     }
+
     private static Source source(java.sql.ResultSet rs)throws java.sql.SQLException {
         return new Source(rs.getLong(1),rs.getLong(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8));
     }
