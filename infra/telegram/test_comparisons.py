@@ -25,6 +25,11 @@ class ComparisonTest(unittest.TestCase):
             self.assertIn(f'https://example.test?assess={skill}&skillProfile=alex-de&skillVacancy=&skillSource=5&skillContext=context#skills', urls)
             self.assertIn(f'https://example.test?assess={skill}&draft=zero&skillProfile=alex-de&skillVacancy=&skillSource=5&skillContext=context#skills', urls)
             self.assertIn('🟢', result['text'])
+        for root in ('https://abc123def4.execute-api.us-east-1.amazonaws.com/', 'https://jobs.alexsablin.dev/'):
+            result = ui.render_screen(self.screen(data, True), root)
+            buttons = result['reply_markup']['inline_keyboard']
+            link = f'{root}?assess={skill}&skillProfile=alex-de&skillVacancy=&skillSource=5&skillContext=context#skills'
+            self.assertIn(link, [button.get('url') for row in buttons for button in row])
         data['items'][0]['assessed'][skill] = 0
         self.assertNotIn('draft=zero', str(ui.render_screen(self.screen(data, True), 'https://example.test')))
 

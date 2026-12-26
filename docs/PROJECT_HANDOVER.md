@@ -1,5 +1,15 @@
 # Job Agent — Project Handover Summary
 
+## 2026-12-26 — Custom domain before Phase 10.4
+
+The owner selected jobs.alexsablin.dev on existing Porkbun DNS. This supersedes
+earlier placement and selection notes below. [Migration procedure](CUSTOM_DOMAIN.md)
+covers the local implementation, temporary two-origin operation, read-only
+release-role delta and abort. No installation or public cutover is implied.
+Retain the validation CNAME for renewal, monitor ACM renewal notices and keep both
+Cognito URL pairs until separate retirement approval. Avoid the advisory batch
+and the outstanding BUG-012 production verification window.
+
 ## 2026-12-25 — Phase 10.3 model comparison and subsequent delivery
 
 [PR #145](https://github.com/AlexS968/job-agent/pull/145) publishes the

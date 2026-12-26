@@ -127,7 +127,7 @@ class ExtendedProbeFixturesTest(unittest.TestCase):
         session = session_service(session_handler, origin, refresh_required=True)
 
         def req(path, method='GET', cookie=COOKIE, csrf=CSRF):
-            return {'rawPath': path, 'requestContext': {'http': {'method': method}},
+            return {'rawPath': path, 'requestContext': {'domainName': '127.0.0.1', 'http': {'method': method}},
                     'headers': {'origin': origin, 'x-csrf-token': csrf},
                     'cookies': [session_handler.SESSION + '=' + cookie]}
 

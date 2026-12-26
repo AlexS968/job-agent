@@ -11,13 +11,14 @@ import re
 import secrets
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request
 
 import jwt
 
 from session_store import Conflict, Store
 
+CUSTOM_ORIGIN = 'https://jobs.alexsablin.dev'
 SESSION = '__Host-job-agent-session'
 FLOW = '__Host-job-agent-flow'
 LIFETIME = 7200
@@ -308,7 +309,20 @@ class Sessions:
                 'issuer': item['issuer'], 'sub': item['subject'], 'owner': 'true',
                 'sessionExpires': int(item['expires']), 'accessExpires': int(item['accessExpires'])}}
 
-    def handle(self, event):
+    def handle(self, event, custom_origin=None):
+        # API Gateway supplies domainName independently of client headers.
+        context = event.get('requestContext')
+        domain = context.get('domainName') if isinstance(context, dict) else None
+        if isinstance(domain, str) and domain and domain == urlsplit(self.origin).hostname:
+            return self._dispatch(event)
+        if custom_origin == CUSTOM_ORIGIN and domain == urlsplit(CUSTOM_ORIGIN).hostname:
+            # Keep even a reused service's recovery origin immutable across requests.
+            return Sessions(self.store, self.provider, CUSTOM_ORIGIN, self.clock)._dispatch(event)
+        if event.get('type') == 'REQUEST':
+            return {'isAuthorized': False}
+        return response(403, {'code': 'ORIGIN_DENIED'})
+
+    def _dispatch(self, event):
         if event.get('type') == 'REQUEST':
             try:
                 return self.authorize(event)
@@ -337,4 +351,4 @@ def handler(event, _context):
     service = Sessions(Store(os.environ['SESSION_TABLE']),
                        Provider(os.environ['COGNITO_DOMAIN'], os.environ['COGNITO_ISSUER'],
                                 os.environ['COGNITO_CLIENT_ID']), os.environ['PAGE_URL'])
-    return service.handle(event)
+    return service.handle(event, os.environ.get('CUSTOM_ORIGIN'))
