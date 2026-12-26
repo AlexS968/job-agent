@@ -1,5 +1,6 @@
 """Verify React-only delivery using the extracted Lambda package."""
 import importlib.util
+from importlib import import_module
 import io
 import json
 from pathlib import Path
@@ -37,6 +38,33 @@ class FixtureS3:
         return {'Body': io.BytesIO(data), 'ETag': digest(data)}
 
 
+class IconContractTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.static = import_module('infra.page.lambda.frontend_static')
+        cls.icon = Path(__file__).with_name('fixtures').joinpath('favicon.svg').read_bytes()
+
+    def test_standalone_brand_icon_snapshot(self):
+        self.assertEqual('38da4268ba96fc8e77ae486e6ed97923ccd6a8d6780d863fa8c680c8eb57dfa1',
+                         digest(self.icon))
+        self.static.validate_icon(self.icon)
+
+    def test_only_three_or_six_hex_digits_are_supported(self):
+        for color in (b'#fff', b'#153e75', b'#f0a04b', b'#ABCDEF'):
+            with self.subTest(color=color):
+                self.static.validate_icon(self.icon.replace(b'#fff', color))
+        for color in (b'#ff', b'#ffff', b'#12345', b'#1234567', b'#12345678', b'#ffg'):
+            with self.subTest(color=color), self.assertRaisesRegex(self.static.StaticError, 'STATIC_ICON_INVALID'):
+                self.static.validate_icon(self.icon.replace(b'#fff', color))
+
+    def test_object_limits(self):
+        prefix = 'versions/' + 'a' * 64 + '/'
+        for key, limit in [('pointer.json', 4096), (prefix + 'favicon.svg', 4096),
+                           (prefix + 'app.js', 2_000_000)]:
+            with self.subTest(key=key):
+                self.assertEqual(limit, self.static.object_limit(key))
+
+
 class RemotePageTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -69,7 +97,8 @@ class RemotePageTest(unittest.TestCase):
         static = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(static)
         path = urlsplit(route)
-        event = {'rawPath': path.path, 'queryStringParameters': dict(parse_qsl(path.query)),
+        event = {'rawPath': path.path, 'rawQueryString': path.query,
+                 'queryStringParameters': dict(parse_qsl(path.query, keep_blank_values=True)),
                  'requestContext': {'http': {'method': method}}}
         with patch.dict(sys.modules, {'frontend_static': static}), \
                 patch.dict('os.environ', self.variables, clear=True), \
@@ -163,3 +192,58 @@ class RemotePageTest(unittest.TestCase):
             db.execute_statement.assert_not_called()
             db.execute_statement.side_effect = RuntimeError("private synthetic error")
             self.assertEqual({"ok": False}, self.handler.handler({"releaseProbe": "database"}, None))
+
+    def test_retained_icon_is_independent_of_current_pointer(self):
+        old = 'b' * 64
+        icon = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64"/></svg>'
+        self.store[f'versions/{old}/favicon.svg'] = icon
+        response = self.invoke('/?asset=favicon&v=' + old)
+        self.assertEqual(200, response['statusCode'])
+        self.assertEqual(icon, response['body'].encode())
+        self.assertEqual([f'release/frontend/versions/{old}/favicon.svg'], self.s3.reads)
+        headers = response['headers']
+        self.assertEqual(old, headers['X-Frontend-Version'])
+        self.assertEqual('image/svg+xml', headers['Content-Type'])
+        self.assertEqual("default-src 'none'; sandbox", headers['Content-Security-Policy'])
+        self.assertEqual('public, max-age=31536000, immutable', headers['Cache-Control'])
+        self.assertEqual(404, self.invoke('/?asset=favicon&v=' + self.version)['statusCode'])
+
+    def test_invalid_favicon_selection_never_reads_storage(self):
+        valid = 'asset=favicon&v=' + self.version
+        for query in ('asset=favicon', 'asset=favicon&v=', 'asset=favicon&v=../x',
+                      'asset=app.js&v=' + self.version, valid + '&extra=x', valid + '&asset=favicon',
+                      valid + '&v=' + self.version, 'v=&' + valid, valid + '0', 'asset=favicon&v=' + 'A' * 64):
+            with self.subTest(query=query):
+                self.assertEqual(404, self.invoke('/?' + query)['statusCode'])
+        self.assertEqual([], self.s3.reads)
+
+    def test_unsafe_or_oversized_svg_is_not_served(self):
+        for body in (b'<script/>', b'<image href="https://invalid.test"/>', b'<path onclick="x"/>',
+                     b'<rect fill="url(x)"/>', b'<?xml-stylesheet href="x"?>', b'x' * 4097, b'<bad'):
+            self.store[f'versions/{self.version}/favicon.svg'] = (
+                b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' + body + b'</svg>')
+            result = self.invoke('/?asset=favicon&v=' + self.version)
+            self.assertEqual(503, result['statusCode'])
+            self.assertEqual('no-store', result['headers']['Cache-Control'])
+
+    def test_icon_declaration_is_exact_and_unique_even_with_matching_html_hash(self):
+        link = f'<link rel="icon" type="image/svg+xml" sizes="any" href="/?asset=favicon&amp;v={self.version}">'.encode()
+        stale = link.replace(self.version.encode(), b'2' * 64)
+        for html in (link + link, link + stale, stale, b'<head></head>', b'/?asset=favicon&amp;v=' + self.version.encode()):
+            with self.subTest(html=html):
+                self.store[f'versions/{self.version}/index.html'] = html
+                self.pointer['hashes'].update({'index.html': digest(html), 'favicon.svg': 'a' * 64})
+                self.store['pointer.json'] = encoded(self.pointer)
+                result = self.invoke('/')
+                self.assertEqual(503, result['statusCode'])
+                self.assertEqual('no-store', result['headers']['Cache-Control'])
+
+    def test_four_file_root_and_invalid_pointer_inventories(self):
+        html = f'<link rel="icon" type="image/svg+xml" sizes="any" href="/?asset=favicon&amp;v={self.version}">'.encode()
+        self.store[f'versions/{self.version}/index.html'] = html
+        hashes = dict(self.pointer['hashes'], **{'index.html': digest(html), 'favicon.svg': 'a' * 64})
+        for names, status in ((hashes, 200), (dict(hashes, extra='a' * 64), 503),
+                              ({k:v for k,v in hashes.items() if k != 'style.css'}, 503),
+                              ({k:v for k,v in hashes.items() if k != 'favicon.svg'}, 503)):
+            self.store['pointer.json'] = encoded({'version': self.version, 'hashes': names})
+            self.assertEqual(status, self.invoke('/')['statusCode'])

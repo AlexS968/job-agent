@@ -16,6 +16,7 @@ import time
 from urllib.parse import parse_qsl, urlsplit
 from unittest.mock import patch
 
+from infra.page.contract.live import ICON, favicon_path
 from infra.release.core import ReleaseError as DeliveryError, digest, encoded, require
 
 CHECKS = ('owner-read-boundary', 'vacancies-normal-excluded', 'skills-inventory',
@@ -377,7 +378,8 @@ def bridge(handler, session, provider):
 
         def dispatch(self):
             url = urlsplit(self.path)
-            event = {'rawPath': url.path, 'queryStringParameters': dict(parse_qsl(url.query)),
+            event = {'rawPath': url.path, 'rawQueryString': url.query,
+                     'queryStringParameters': dict(parse_qsl(url.query, keep_blank_values=True)),
                      'headers': dict(self.headers), 'cookies': self.headers.get_all('Cookie', []),
                      'requestContext': {'domainName': '127.0.0.1', 'http': {'method': self.command}}}
             if self.command == 'POST':
@@ -565,6 +567,29 @@ def build_report(revision, version, served, browser, status):
             all(outcome == 'pass' for outcome in checks.values())}
 
 
+def load_assets(directory, version):
+    # Frontend candidates carry release.json, backend live reads carry pointer + revision.
+    candidate = (directory / 'release.json').exists()
+    metadata = {'release.json'} if candidate else {'pointer.json', 'revision.txt'}
+    filename = 'release.json' if candidate else 'pointer.json'
+    record = strict_json((directory / filename).read_bytes())
+    pointer = record['pointer'] if candidate else record
+    names = set(pointer['hashes'])
+    require(names in (set(ASSET_NAMES), {*ASSET_NAMES, ICON}) and
+            {p.name for p in directory.iterdir()} == names | metadata, 'COMPATIBILITY_INVENTORY_INVALID')
+    served = {}
+    for name in names:
+        with (directory / name).open('rb') as asset:
+            raw = asset.read(MAX_ASSET_BYTES + 1)
+        require(0 < len(raw) <= MAX_ASSET_BYTES, 'COMPATIBILITY_ASSET_INVALID')
+        served[name] = raw
+    require(pointer == {'version': version, 'hashes': {k: digest(v) for k, v in served.items()}},
+            'COMPATIBILITY_POINTER_INVALID')
+    require(bool(favicon_path(served['index.html'], version)) == (ICON in names),
+            'COMPATIBILITY_ICON_INVALID')
+    return served
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--assets', type=Path, required=True)
@@ -580,12 +605,7 @@ def main():
     journey = options.journey.resolve(strict=True)
     require(journey.is_file() and journey.name == 'probe_browser.cjs', 'COMPATIBILITY_JOURNEY_INVALID')
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-    served = {}
-    for name in ASSET_NAMES:
-        with (options.assets / name).open('rb') as asset:
-            raw = asset.read(MAX_ASSET_BYTES + 1)
-        require(0 < len(raw) <= MAX_ASSET_BYTES, 'COMPATIBILITY_ASSET_INVALID')
-        served[name] = raw
+    served = load_assets(options.assets, options.version)
     with tempfile.TemporaryDirectory(prefix='page-compatibility-') as name:
         directory = Path(name)
         with (directory / 'backend.tar').open('wb') as bundle:

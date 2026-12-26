@@ -1590,3 +1590,30 @@ permissions from granting replacement, including overlapping JSON keys.
 Journal creation uses the same create condition. Updates use an observed
 ETag. No flag, policy, pair or live approval was installed in this pass.
 Local evidence is under /private/tmp/frontend-cutover-f1-f4/.
+
+## Versioned browser favicon and rollback order
+
+Deploy the four-file-capable Page reader and compatibility probe first. Verify
+the active legacy frontend before publishing a frontend with the optional
+fourth file. Both inventories require index.html, app.js and style.css. Only
+the new inventory includes favicon.svg, bound to the same immutable version
+and pointer hashes. A four-file root must declare exactly one versioned icon.
+`GET /?asset=favicon&v=VERSION` reads only that immutable version, including
+retained releases. Supply exactly one `asset=favicon` and one `v` in either
+order, with 64 lowercase hexadecimal digits and no extra parameters. Unknown
+asset selectors and malformed favicon requests return 404. The exact legacy
+query `/?asset=brand-icon` still navigates to the application HTML. It does
+not serve an image. Ordinary root navigation without an asset selector stays
+unchanged.
+
+The icon is a passive SVG with its own restrictive response CSP. The file
+`infra/page/contract/fixtures/favicon.svg` is a test-only compatibility snapshot.
+Update it only from the frontend build when coordinating changes to the
+supported SVG subset. BrandIcon remains the sole production source. The application CSP and public route inventory are unchanged.
+
+If a backend rollback would restore a three-file-only reader, first restore a
+known three-file frontend through the normal frontend restore workflow. Verify
+the pointer, public hashes, connected compatibility and both origins before
+rolling back the reader. Keep four-file publication paused until a compatible
+reader is deployed again. Never delete retained versions or edit the pointer
+manually. A missing declared icon is a failed release, not a legacy fallback.
