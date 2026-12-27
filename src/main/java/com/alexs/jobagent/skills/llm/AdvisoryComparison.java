@@ -20,7 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Comparison uses the real v2 assessment semantics, with no writes to v2 calculations or ranking. */
 @Component
 public class AdvisoryComparison {
-    static final int PROJECTION_VERSION=1;
+    static final int PROJECTION_VERSION=3;
     private static final String MATCH_STATE = "matchState";
     private final SkillScoreRefresh scoring;
     private final JsonMapper json;
@@ -34,24 +34,89 @@ public class AdvisoryComparison {
         InvalidDocument() { super("INVALID_STORED_EXTRACTION"); }
     }
 
+    private static final JsonMapper STORED = JsonMapper.builder()
+        .enable(tools.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        .enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .disable(tools.jackson.databind.DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+        .disable(tools.jackson.databind.MapperFeature.ALLOW_COERCION_OF_SCALARS).build();
+
     AdvisoryContract.Decoded read(AdvisoryRepository.Comparison item) {
-        if (item.document() == null) throw new InvalidDocument();
-        try {
-            var root = json.readTree(item.document());
-            var rejected = root.path("rejectedGroups");
-            if (!root.path("complete").isBoolean() || !root.path("groups").isArray()
-                || !rejected.isIntegralNumber() || !rejected.canConvertToInt() || rejected.asInt() < 0) {
-                throw new InvalidDocument();
-            }
-            var decoded = json.treeToValue(root, AdvisoryContract.Decoded.class);
-            if (decoded.complete() && (decoded.groups().isEmpty() || decoded.rejectedGroups() != 0)) {
-                throw new InvalidDocument();
-            }
-            for (var group : decoded.groups()) validateGroup(group, item.source().text());
-            return decoded;
-        } catch (JacksonException ignored) {
-            // Parser messages and causes may contain stored evidence.
+        if (item.document() == null || item.document().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 256_000) {
             throw new InvalidDocument();
+        }
+        try {
+            var root = STORED.readTree(item.document());
+            if (!root.path("complete").isBoolean() || !root.path("groups").isArray()
+                    || !root.path("rejectedGroups").isIntegralNumber()) throw new InvalidDocument();
+            boolean current = requiresRole(item.configuration());
+            for (var raw : root.path("groups")) {
+                validateTypes(raw);
+                validateRole(raw, current);
+            }
+            var decoded = STORED.treeToValue(root, AdvisoryContract.Decoded.class);
+            validateStoredGroups(decoded, item.source().text());
+            return decoded;
+        } catch (JacksonException invalid) {
+            throw new InvalidDocument();
+        }
+    }
+
+    private static boolean requiresRole(String configuration) {
+        if (configuration == null || !configuration.matches("advisory-requirements-v[2-5]:claude-haiku-5-5:[a-f0-9]{64}")) {
+            throw new InvalidDocument();
+        }
+        return configuration.startsWith(AdvisoryConfiguration.VERSION + ":");
+    }
+
+    private static void validateRole(JsonNode group, boolean current) {
+        if (!current) {
+            if (group.has(AdvisoryContract.ROLE)) throw new InvalidDocument();
+            return;
+        }
+        var role = AdvisoryContract.Role.parse(group.path(AdvisoryContract.ROLE));
+        var importance = group.path(AdvisoryContract.FIELD);
+        if (role == null || !importance.isString() || !AdvisoryContract.DIRECTIONS.contains(importance.asString())) {
+            throw new InvalidDocument();
+        }
+        boolean discovery = role != AdvisoryContract.Role.QUALIFICATION || group.path("incomplete").asBoolean(false);
+        if (discovery && !AdvisoryContract.UNSPECIFIED.equals(importance.asString())) throw new InvalidDocument();
+    }
+
+    private static void validateTypes(JsonNode group) {
+        if (!group.path("operator").isString() || group.hasNonNull("importance") && !group.get("importance").isString()) {
+            throw new InvalidDocument();
+        }
+        if (group.hasNonNull(AdvisoryContract.OPEN) && !group.get(AdvisoryContract.OPEN).isBoolean()) throw new InvalidDocument();
+        if (group.hasNonNull("incomplete") && !group.get("incomplete").isBoolean()) throw new InvalidDocument();
+        checkOffsets(group.path("importanceQuote"));
+        for (var term : group.path("terms")) {
+            if (!term.path("name").isString() || !term.path("kind").isString()) throw new InvalidDocument();
+            checkOffsets(term.path("evidence"));
+            checkOffsets(term.path("section"));
+            checkOffsets(term.path("strengthEvidence"));
+            for (var constraint : term.path("constraints")) {
+                if (!constraint.path("kind").isString()) throw new InvalidDocument();
+                checkOffsets(constraint.path("evidence"));
+            }
+        }
+    }
+
+    private static void checkOffsets(JsonNode quote) {
+        if (quote.isMissingNode() || quote.isNull()) return;
+        if (!quote.path("start").isIntegralNumber() || !quote.path("end").isIntegralNumber()
+                || !quote.path("text").isString()) throw new InvalidDocument();
+    }
+
+    private static void validateStoredGroups(AdvisoryContract.Decoded decoded, String text) {
+        var groups = decoded.groups();
+        if (groups.size() > 64 || decoded.rejectedGroups() < 0
+                || decoded.diagnostics() != null && decoded.diagnostics().size() > 192
+                || decoded.complete() && (groups.isEmpty() || decoded.rejectedGroups() != 0)) throw new InvalidDocument();
+        int nodes = groups.size();
+        for (var group : groups) {
+            validateGroup(group, text);
+            nodes += group.terms().size();
+            if (nodes > 1024 || group.unresolved() && decoded.complete()) throw new InvalidDocument();
         }
     }
 
@@ -60,23 +125,37 @@ public class AdvisoryComparison {
         int size = group.terms().size();
         boolean valid = switch (group.operator()) {
             case "SINGLE" -> size == 1;
-            case "OR", "AND" -> size >= 2;
+            case "OR" -> size >= 2;
+            case "AND" -> size >= 2 && !group.open();
             default -> false;
         };
-        if (!valid) throw new InvalidDocument();
-        for (var term : group.terms()) {
-            if (term == null || term.name() == null || term.name().isBlank() || term.kind() == null
-                || term.kind().isBlank() || term.constraints() == null || term.evidence() == null) throw new InvalidDocument();
-            validateQuote(text, term.evidence());
-            validateQuote(text, term.section());
-            validateQuote(text, term.strengthEvidence());
+        if (!valid || size > 16 || group.importance() != null && !AdvisoryContract.DIRECTIONS.contains(group.importance())) {
+            throw new InvalidDocument();
+        }
+        validateQuote(text, group.importanceQuote());
+        if (group.importanceQuote() != null && group.importanceQuote().text().length() > 200) throw new InvalidDocument();
+        for (var term : group.terms()) validateTerm(term, text);
+    }
+
+    private static void validateTerm(AdvisoryContract.Term term, String text) {
+        if (term == null || !AdvisoryEvidence.validName(term.name()) || term.kind() == null
+                || !AdvisoryContract.KINDS.contains(term.kind()) || term.evidence() == null
+                || term.constraints() == null || term.constraints().size() > 8) throw new InvalidDocument();
+        validateQuote(text, term.evidence());
+        validateQuote(text, term.section());
+        validateQuote(text, term.strengthEvidence());
+        for (var constraint : term.constraints()) {
+            if (constraint == null || constraint.kind() == null || constraint.evidence() == null) throw new InvalidDocument();
+            validateQuote(text, constraint.evidence());
         }
     }
 
     private static void validateQuote(String text, QuoteDTO quote) {
         if (quote == null) return;
         if (quote.start() < 0 || quote.end() <= quote.start() || quote.end() > text.length()
-            || !text.substring(quote.start(), quote.end()).equals(quote.text())) throw new InvalidDocument();
+                || quote.end() - quote.start() > 2048 || Character.isLowSurrogate(text.charAt(quote.start()))
+                || Character.isHighSurrogate(text.charAt(quote.end() - 1))
+                || !text.substring(quote.start(), quote.end()).equals(quote.text())) throw new InvalidDocument();
     }
 
     Map<String,Object> empty(AdvisoryContract.Decoded decoded) {
@@ -88,70 +167,62 @@ public class AdvisoryComparison {
                                Map<String,String> classifications, Map<String,AdvisoryRepository.Resolved> resolved) {
         var groups = new ScoringRequirements(dictionary).extract(source.title(), source.text(), classifications).groups();
         var candidates = groups.stream().flatMap(group -> group.alternatives().stream()).toList();
-        var importance = new AdvisoryImportance(source.text(), decoded.groups());
+        var resolver = new AdvisoryMatchResolver(scoring, dictionary, candidates);
         List<Map<String,Object>> rows = new ArrayList<>();
         LocalDate validThrough = null;
         for (var group : decoded.groups()) {
             List<Map<String,Object>> terms = new ArrayList<>();
             for (var leaf : group.terms()) {
                 var resolution = Objects.requireNonNull(resolved.get(leaf.name()));
-                var strength = importance.interpret(leaf);
-                var row = termEvidence(leaf, resolution, strength);
-                var match = strength.negated() ? null : uniqueMatch(candidates, resolution.id(), leaf.evidence());
-                JsonNode assessment = resolution.id() == null ? null : owner.get(resolution.id());
-                validThrough = applyAssessment(row, match, assessment, validThrough);
+                var row = termEvidence(leaf, resolution, group);
+                JsonNode assessment = resolution.id() == null || !eligible(group) ? null : owner.get(resolution.id());
+                resolver.resolve(row, leaf, resolution.id(), assessment);
+                if (assessment != null && "CERTIFICATION".equals(leaf.kind()) && row.get("matchOrigin") != null) {
+                    validThrough = expiry(assessment, validThrough);
+                }
                 terms.add(row);
             }
-            rows.add(projectGroup(group.operator(), terms));
+            rows.add(projectGroup(group, terms));
         }
         return result(decoded, rows, validThrough);
     }
 
+    private static boolean eligible(AdvisoryContract.Group group) {
+        return (group.role() == null || group.role() == AdvisoryContract.Role.QUALIFICATION)
+            && !group.unresolved() && ("REQUIRED".equals(group.importance()) || "PREFERRED".equals(group.importance()));
+    }
+
     private static Map<String,Object> termEvidence(AdvisoryContract.Term leaf, AdvisoryRepository.Resolved resolution,
-                                                    AdvisoryImportance.Result strength) {
+                                                   AdvisoryContract.Group group) {
         var row = new LinkedHashMap<String,Object>();
         row.put("name", leaf.name());
         row.put("nameKey", resolution.key());
         row.put("kind", leaf.kind());
         row.put("evidence", leaf.evidence());
         row.put("constraints", leaf.constraints());
-        row.put("strength", strength.strength());
-        row.put("negated", strength.negated());
+        row.put("strength", eligible(group) ? group.importance() : "UNKNOWN");
+        row.put("negated", false);
         row.put("skillId", resolution.id());
-        row.put("strengthOrigin", strength.origin());
-        row.put("interpretation", strength.interpretation());
+        row.put("strengthOrigin", eligible(group) ? "MODEL" : null);
+        row.put("interpretation", group.unresolved() ? "INCOMPLETE_GROUP" : null);
         return row;
     }
 
-    private static ScoringRequirements.Term uniqueMatch(List<ScoringRequirements.Term> candidates, String id, QuoteDTO quote) {
-        var matches = candidates.stream().filter(term -> term.id().equals(id))
-            .filter(term -> term.evidence().stream().anyMatch(e -> e.start() < quote.end() && e.end() > quote.start()))
-            .limit(2).toList();
-        return matches.size() == 1 ? matches.getFirst() : null;
-    }
-
-    private LocalDate applyAssessment(Map<String,Object> row, ScoringRequirements.Term match,
-                                      JsonNode assessment, LocalDate validThrough) {
-        if (match == null || assessment == null) {
-            row.put(MATCH_STATE, SkillMatchCalculator.State.UNKNOWN);
-            return validThrough;
+    private static Map<String,Object> projectGroup(AdvisoryContract.Group group, List<Map<String,Object>> terms) {
+        String operator = group.effectiveOperator();
+        if (group.open()) {
+            for (var term : terms) {
+                if (group.unresolved() || term.get(MATCH_STATE) != SkillMatchCalculator.State.MET) {
+                    term.put(MATCH_STATE, SkillMatchCalculator.State.UNKNOWN);
+                }
+            }
         }
-        var state = scoring.assessAdvisory(match, assessment).state();
-        row.put("target", match.target());
-        row.put("floor", match.floor());
-        row.put("assessment", assessment.hasNonNull("level") ? assessment.get("level") : assessment.get("fact"));
-        row.put(MATCH_STATE, state);
-        return "CERTIFICATION".equals(match.kind()) ? expiry(assessment, validThrough) : validThrough;
-    }
-
-    private static Map<String,Object> projectGroup(String operator, List<Map<String,Object>> terms) {
-        var strengths = terms.stream().map(t -> t.get("strength").toString()).distinct().toList();
-        String strength = strengths.size() == 1 ? strengths.getFirst() : "UNKNOWN";
         var projected = new LinkedHashMap<String,Object>();
         projected.put("operator", operator);
-        projected.put("importance", strength);
-        projected.put("importanceOrigin", strength.equals("UNKNOWN") ? null : weakestOrigin(terms));
+        projected.put("importance", terms.getFirst().get("strength"));
+        projected.put("importanceOrigin", terms.getFirst().get("strengthOrigin"));
         projected.put("alternatives", terms);
+        if (group.open()) projected.put(AdvisoryContract.OPEN, true);
         projected.put(MATCH_STATE, groupState(operator, terms));
         return projected;
     }
@@ -172,13 +243,6 @@ public class AdvisoryComparison {
         result.put("rejectedGroups",decoded.rejectedGroups()+omitted);result.put("validThrough",validThrough==null?null:validThrough.toString());
         return result;
     }
-    private static String weakestOrigin(List<Map<String,Object>> terms) {
-        for(var origin:List.of("DEFAULT","INHERITED","EXPLICIT")) {
-            if(terms.stream().anyMatch(t->origin.equals(t.get("strengthOrigin"))))return origin;
-        }
-        throw new IllegalStateException("MISSING_IMPORTANCE_ORIGIN");
-    }
-
     private static SkillMatchCalculator.State groupState(String operator,List<Map<String,Object>> terms) {
         var states=terms.stream().map(t->(SkillMatchCalculator.State)t.get(MATCH_STATE)).toList();
         if(operator.equals("OR")) {

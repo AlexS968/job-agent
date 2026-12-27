@@ -1,5 +1,12 @@
 # Job Agent bug register
 
+## Phase 10.3 — Advisory alternative and importance display
+
+N5, deferred by owner for frontend follow-up. The current advisory UI renders
+incomplete alternatives as “Any alternative (OR)” with unknown results and
+MODEL like other confirmed evidence. Distinguish incomplete structures and
+model-owned provenance without changing match or exclusion semantics.
+
 ## Phase 10.3 — Advisory dictionary expansion
 
 Deferred Skills Inventory UX follow-up. Add name and alias search, assessed/unassessed filtering, demand-based sorting, professional categories and prioritization of skills observed in actual vacancies. This is separate from the V63 dictionary seed. No UI work is included in that release.

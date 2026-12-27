@@ -39,10 +39,10 @@ class AdvisoryRefreshServiceTest {
         for(boolean internal:new boolean[]{false,true}) {
             var repo=mock(AdvisoryRepository.class);var gateway=mock(AdvisoryGateway.class);var key=mock(AdvisoryCredential.class);
             var projector=mock(AdvisoryComparison.class);String text="Java required";
-            var source=new AdvisoryRepository.Source(1,1,"r",AdvisoryContract.sha(text),"title",text,"CANDIDATE","synthetic");
+            var source=spy(new AdvisoryRepository.Source(1,1,"r",AdvisoryContract.sha(text),"title",text,"CANDIDATE","synthetic"));
             var claim=new AdvisoryRepository.Claim(source,UUID.randomUUID(),new AdvisoryGateway.Prepared(new byte[0],100,"synthetic"),"d","m");
             when(repo.enabled(any())).thenReturn(true);when(repo.pending()).thenReturn(1L);when(key.availableKey()).thenReturn("synthetic");when(repo.claim(any(),any())).thenReturn(claim);
-            if(internal)when(repo.dictionary()).thenThrow(new IllegalStateException("synthetic internal details"));
+            if(internal)when(source.digest()).thenThrow(new IllegalStateException("synthetic internal details"));
             var response=new AdvisoryGateway.Result("{",null,7L,20,10,"req_synthetic",1,null);
             when(gateway.send(any(),anyString())).thenReturn(response);
             var result=new AdvisoryRefreshService(repo,gateway,key,projector,clock).refreshUntil(now.plusSeconds(90));

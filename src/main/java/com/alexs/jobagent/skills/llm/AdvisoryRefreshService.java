@@ -109,7 +109,7 @@ public class AdvisoryRefreshService {
                 var source = claim.source();
                 var identity = new SourceDTO(Long.toString(source.sourceId()), source.revision(), source.text());
                 if (identity.digest().equals(source.digest())) {
-                    decoded = contract.decode(response.content(), identity, repository.dictionary());
+                    decoded = contract.decode(response.content(), identity);
                 } else {
                     response = response.decodeFailure("SOURCE_DIGEST_MISMATCH");
                 }

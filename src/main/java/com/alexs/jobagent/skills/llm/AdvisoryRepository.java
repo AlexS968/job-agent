@@ -33,7 +33,7 @@ public class AdvisoryRepository {
     }
     record Source(long workId,long sourceId,String revision,String digest,String title,String text,String candidateDecision,String channel) {}
     record Claim(Source source,UUID token,AdvisoryGateway.Prepared request,String day,String month) {}
-    record Comparison(Source source,String namespace,String profile,UUID dictionaryRevision,UUID inventoryRevision,String document) {}
+    record Comparison(Source source,String namespace,String profile,UUID dictionaryRevision,UUID inventoryRevision,String document,String configuration) {}
     private Settings settings() {
         return jdbc.queryForObject("SELECT enabled,price_reviewed_through,daily_micro_usd,monthly_micro_usd,request_micro_usd,validation_attempt_limit FROM skill_llm_settings WHERE singleton",
             (rs,n)->new Settings(rs.getBoolean(1),rs.getObject(2,LocalDate.class),rs.getLong(3),rs.getLong(4),rs.getLong(5),rs.getObject(6,Integer.class)));
@@ -246,13 +246,13 @@ public class AdvisoryRepository {
                  OR (x.result->>'validThrough') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
             )
             SELECT a.work_id,a.source_id,a.revision,a.source_digest,a.title,c.source_text,NULL,a.source_namespace,
-                   a.namespace,a.profile_id,a.dictionary_revision,a.inventory_revision,effective.document::text
+                   a.namespace,a.profile_id,a.dictionary_revision,a.inventory_revision,effective.document::text,effective.configuration
             FROM stale a JOIN skill_llm_work effective ON effective.id=a.work_id
             JOIN skill_public_requirements c ON c.source_id=a.source_id AND c.source_revision=a.revision AND c.source_digest=a.source_digest
             WHERE EXISTS(SELECT FROM skills_match_population(a.profile_id,a.namespace,a.vacancy_id,NULL,true))
             ORDER BY a.work_id,a.namespace,a.profile_id LIMIT 1
             """, (rs,n) -> new Comparison(source(rs),rs.getString(9),rs.getString(10),rs.getObject(11,UUID.class),
-                rs.getObject(12,UUID.class),rs.getString(13)), after.work(), after.namespace(), after.profile(),
+                rs.getObject(12,UUID.class),rs.getString(13),rs.getString(14)), after.work(), after.namespace(), after.profile(),
             AdvisoryComparison.PROJECTION_VERSION, AdvisoryComparison.PROJECTION_VERSION);
     }
 

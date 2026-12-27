@@ -79,6 +79,32 @@ class AdvisoryPipelineIT {
     @Autowired EvaluationService evaluations;
     @Autowired ProfileFileService profiles;
     @Autowired CandidateAssessmentPolicy candidate;
+    public record V2Group(String operator, List<AdvisoryContract.Term> terms) {}
+    public record V2Document(List<V2Group> groups, boolean complete, int rejectedGroups,
+                             List<AdvisoryContract.Diagnostic> diagnostics) {}
+
+    @Test void previousApplicationMapperShapeRoundTripsNamedOpenBranch() {
+        var source = new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO(
+            "1", "rev", "Experience with Java or equivalent");
+        var output = """
+            {"complete":true,"groups":[{"role":"QUALIFICATION","operator":"OR","openAlternative":true,
+            "importance":"REQUIRED","importanceQuote":"Experience with Java",
+            "terms":[{"name":"Java","kind":"TECHNOLOGY","quote":"Experience with Java or equivalent"}]}]}
+            """;
+        var current = new AdvisoryContract().decode(output, source);
+        assertTrue(current.complete());
+        assertEquals("REQUIRED", current.groups().getFirst().importance());
+        assertTrue(current.groups().getFirst().open());
+        var previous = json.readValue(json.writeValueAsString(current), V2Document.class);
+        assertEquals("SINGLE", previous.groups().getFirst().operator());
+        assertEquals(current.groups().getFirst().terms(), previous.groups().getFirst().terms());
+        var historical = json.readValue(json.writeValueAsString(previous), AdvisoryContract.Decoded.class);
+        var group = historical.groups().getFirst();
+        assertNull(group.importance());
+        assertFalse(group.open());
+        assertEquals(current.groups().getFirst().terms(), group.terms());
+    }
+
     public record PreviousDiagnostic(int groupIndex,String reason) {}
     public record PreviousDecoded(List<AdvisoryContract.Group> groups,boolean complete,int rejectedGroups,List<PreviousDiagnostic> diagnostics) {}
 
@@ -87,10 +113,10 @@ class AdvisoryPipelineIT {
         var source=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO("1","rev",text);
         String providerOutput="""
             {"complete":true,"groups":[
-             {"operator":"SINGLE","terms":[{"name":"Java","kind":"TECHNOLOGY","quote":"Java required.","cue":"required"}]},
-             {"operator":"SINGLE","terms":[{"name":"invented","kind":"TECHNOLOGY","quote":"invented requirement","cue":null}]}]}
+             {"role":"QUALIFICATION","operator":"SINGLE","importance":"REQUIRED","terms":[{"name":"Java","kind":"TECHNOLOGY","quote":"Java required.","cue":"required"}]},
+             {"role":"QUALIFICATION","operator":"SINGLE","importance":"REQUIRED","terms":[{"name":"invented","kind":"TECHNOLOGY","quote":"invented requirement","cue":null}]}]}
             """;
-        var current=new AdvisoryContract().decode(providerOutput,source,new SkillDictionaryConfiguration().reviewedSkillDictionary());
+        var current=new AdvisoryContract().decode(providerOutput,source);
         assertEquals(1,current.groups().size());assertFalse(current.complete());assertEquals(1,current.rejectedGroups());
         String stored=json.writeValueAsString(current);
         var diagnostic=json.readTree(stored).at("/diagnostics/0");
@@ -102,7 +128,7 @@ class AdvisoryPipelineIT {
         assertEquals(current.complete(),previous.complete());assertEquals(current.rejectedGroups(),previous.rejectedGroups());
         assertEquals(List.of(new PreviousDiagnostic(1,"QUOTE_NOT_EXACT")),previous.diagnostics());
         var recovered=new AdvisoryContract().decode(providerOutput.replace("\"cue\":\"required\"","\"cue\":\"incorrect\""),
-            source,new SkillDictionaryConfiguration().reviewedSkillDictionary());
+            source);
         var previousRecovered=json.readValue(json.writeValueAsString(recovered),PreviousDecoded.class);
         assertEquals(List.of(new PreviousDiagnostic(0,"WARNING_CUE_DROPPED"),new PreviousDiagnostic(1,"QUOTE_NOT_EXACT")),
             previousRecovered.diagnostics());
@@ -203,11 +229,11 @@ class AdvisoryPipelineIT {
         when(gateway.prepare(anyString())).thenAnswer(call->real.prepare(call.getArgument(0)));
         String content="""
             {"complete":true,"groups":[
-             {"operator":"SINGLE","terms":[{"name":"Java","kind":"TECHNOLOGY","quote":"Java required","cue":"required"}]},
-             {"operator":"SINGLE","terms":[{"name":"NewDB","kind":"TECHNOLOGY","quote":"NewDB required","cue":"required"}]},
-             {"operator":"SINGLE","terms":[{"name":"NewJava","kind":"TECHNOLOGY","quote":"NewJava preferred","cue":"preferred"}]},
-             {"operator":"SINGLE","terms":[{"name":"OtherDB","kind":"TECHNOLOGY","quote":"OtherDB preferred","cue":"preferred"}]},
-             {"operator":"SINGLE","terms":[{"name":"JUnit 5","kind":"TECHNOLOGY","quote":"JUnit 5 preferred","cue":"preferred"}]}]}
+             {"role":"QUALIFICATION","operator":"SINGLE","importance":"REQUIRED","terms":[{"name":"Java","kind":"TECHNOLOGY","quote":"Java required","cue":"required"}]},
+             {"role":"QUALIFICATION","operator":"SINGLE","importance":"REQUIRED","terms":[{"name":"NewDB","kind":"TECHNOLOGY","quote":"NewDB required","cue":"required"}]},
+             {"role":"QUALIFICATION","operator":"SINGLE","importance":"PREFERRED","terms":[{"name":"NewJava","kind":"TECHNOLOGY","quote":"NewJava preferred","cue":"preferred"}]},
+             {"role":"QUALIFICATION","operator":"SINGLE","importance":"PREFERRED","terms":[{"name":"OtherDB","kind":"TECHNOLOGY","quote":"OtherDB preferred","cue":"preferred"}]},
+             {"role":"QUALIFICATION","operator":"SINGLE","importance":"PREFERRED","terms":[{"name":"JUnit 5","kind":"TECHNOLOGY","quote":"JUnit 5 preferred","cue":"preferred"}]}]}
             """;
         when(gateway.send(any(),anyString())).thenReturn(new AdvisoryGateway.Result(content,null,7L,20,10,"req_synthetic",1,null));
         return gateway;
@@ -254,6 +280,7 @@ class AdvisoryPipelineIT {
         String attemptsBefore=scalar(ATTEMPTS_SQL);
         String budgetBefore=scalar(BUDGET_SQL);
         String stored=scalar("SELECT document::text FROM skill_llm_work WHERE id="+extraction);
+        verifyNormalizedDocument(stored);
         String revision=scalar(DICTIONARY_REVISION_SQL);
         var beforeDictionary=repository.dictionary();
         assertEquals(19,beforeDictionary.aliases().size());
@@ -271,6 +298,19 @@ class AdvisoryPipelineIT {
         assertEquals(budgetBefore,scalar(BUDGET_SQL));
         verify(gateway,times(1)).send(any(),anyString());
         return new Capture(vacancy, source, extraction, evidenceA, attemptsBefore, budgetBefore);
+    }
+
+    private void verifyNormalizedDocument(String stored) {
+        var document = json.readTree(stored);
+        assertEquals(5, document.path("groups").size());
+        for (int i = 0; i < 2; i++) {
+            var group = document.path("groups").get(i);
+            assertEquals("SINGLE", group.path("operator").asString());
+            assertEquals("REQUIRED", group.path("importance").asString());
+            assertFalse(group.hasNonNull("importanceQuote"));
+        }
+        assertTrue(document.path("diagnostics").isEmpty());
+        assertEquals("QUALIFICATION", document.at("/groups/0/role").asString());
     }
 
     private void migrateToV63(Path previousMigrations) throws IOException {
@@ -299,8 +339,8 @@ class AdvisoryPipelineIT {
         assertEquals(scalar("SELECT id::text FROM skill_dictionary WHERE name='JUnit'"),junit.path("skillId").asString());
         assertEquals("UNKNOWN",junit.path("matchState").asString());
         assertEquals("PREFERRED",junit.path("strength").asString());
-        assertEquals("VERSION",junit.at("/constraints/0/kind").asString());
-        assertEquals("5",junit.at("/constraints/0/evidence/text").asString());
+        assertTrue(junit.path("constraints").isEmpty());
+        assertEquals("JUnit 5 preferred",junit.at("/evidence/text").asString());
     }
 
     private long verifyRecapture(Capture capture, AdvisoryRefreshService service, AdvisoryGateway gateway) {
@@ -314,6 +354,9 @@ class AdvisoryPipelineIT {
         assertNotEquals(source,recaptured);
         assertEquals(vacancy,db.queryForObject("SELECT vacancy_id FROM vacancy_sources WHERE source_item_id=?",Long.class,recaptured));
         assertEquals("DUPLICATE",scalar("SELECT skill_llm_queue_state(id) FROM skill_llm_work WHERE source_id="+recaptured));
+        assertNull(scalar("SELECT configuration FROM skill_llm_work WHERE source_id="+recaptured));
+        assertTrue(scalar("SELECT configuration FROM skill_llm_work WHERE id="+extraction)
+            .startsWith(AdvisoryConfiguration.VERSION + ":"));
         var evidenceB=get(vacancy,recaptured);
         assertEquals("CURRENT",evidenceB.path("state").asString());
         assertEquals(extraction,evidenceB.path("extractionId").asString());
@@ -368,7 +411,20 @@ class AdvisoryPipelineIT {
         ingest("2",DESCRIPTION+"\nA second synthetic vacancy.");
         assertEquals(0,service.refreshUntil(Instant.now().plusSeconds(90)).attempts());
         assertEquals(1,count("skill_llm_work WHERE status='PENDING'"));
-        db.update("UPDATE skill_llm_settings SET validation_attempt_limit=NULL");
+        String history = scalar(ATTEMPTS_SQL);
+        String ledger = scalar(BUDGET_SQL);
+        String fence = "SELECT first_activated_at::text FROM skill_llm_settings";
+        String activated = scalar(fence);
+        assertNotNull(activated);
+        assertEquals(1, db.update("""
+            UPDATE skill_llm_settings SET validation_attempt_limit=NULL,
+              daily_micro_usd=100000, monthly_micro_usd=1500000, request_micro_usd=50000,
+              price_reviewed_through=greatest(current_date+1, DATE '2027-03-31')
+            WHERE singleton AND validation_attempt_limit=1
+            """));
+        assertEquals(history, scalar(ATTEMPTS_SQL));
+        assertEquals(ledger, scalar(BUDGET_SQL));
+        assertEquals(activated, scalar(fence));
         assertEquals(1,service.refreshUntil(Instant.now().plusSeconds(90)).attempts());
         assertEquals(2,count("skill_llm_attempts"));
         assertEquals(2,count("skill_llm_work WHERE status='READY'"));
@@ -395,6 +451,33 @@ class AdvisoryPipelineIT {
         verifyRetryCeiling(repository, secondRepo, gateway, day, runtimeJdbc);
         verifyProviderSuspension(repository, gateway, day);
         verifyRetryHeaders(repository, gateway, day);
+        verifyPaidTruncation(repository, gateway, day);
+    }
+
+    private void verifyPaidTruncation(AdvisoryRepository repository, AdvisoryGateway gateway, LocalDate day) {
+        ingest("13", DESCRIPTION + "\nSynthetic truncated output.");
+        screenPending(repository);
+        var claim = repository.claim(day,gateway);
+        assertNotNull(claim);
+        var result = AdvisoryGatewayTest.truncated(json);
+        var periods = List.of(claim.day(),claim.month());
+        var budgets = periods.stream().map(this::budget).toList();
+        repository.finish(claim,result,null);
+        repository.finish(claim,result,null);
+        assertTerminalRejection(claim,"FAILED");
+        assertNull(scalar("SELECT document::text FROM skill_llm_work WHERE id="+claim.source().workId()));
+        for (int i = 0; i < periods.size(); i++) {
+            var after = budget(periods.get(i));
+            assertEquals(budgets.get(i).reserved() - claim.request().reservation() + result.estimatedCost(), after.reserved());
+            assertEquals(budgets.get(i).estimated() + result.estimatedCost(), after.estimated());
+        }
+    }
+
+    private record Budget(long reserved, long estimated) {}
+
+    private Budget budget(String period) {
+        return db.queryForObject("SELECT reserved_micro_usd,estimated_micro_usd FROM skill_llm_budget WHERE period=?",
+            (rs,index) -> new Budget(rs.getLong(1),rs.getLong(2)),period);
     }
 
     private void verifyConcurrentAdmission(AdvisoryRepository repository, AdvisoryRepository secondRepo,
@@ -511,7 +594,13 @@ class AdvisoryPipelineIT {
         String extraction = capture.extraction();
         long vacancy = capture.vacancy();
         // Initialize an old-format PARTIAL document in the isolated fixture, retaining its accepted evidence.
-        db.update("UPDATE skill_llm_work SET status='PARTIAL',reason='PARTIAL_CONTRACT',document=document||?::jsonb WHERE id=?::bigint",
+        db.update("""
+            UPDATE skill_llm_work SET status='PARTIAL',reason='PARTIAL_CONTRACT',
+              configuration='advisory-requirements-v4:claude-haiku-5-5:'||repeat('0',64),
+              document=jsonb_set(document,'{groups}',(SELECT jsonb_agg(g-'role' ORDER BY i)
+                  FROM jsonb_array_elements(document->'groups') WITH ORDINALITY AS entries(g,i)))||?::jsonb
+            WHERE id=?::bigint
+            """,
             "{\"complete\":false,\"rejectedGroups\":1,\"diagnostics\":[{\"groupIndex\":5,\"reason\":\"GROUP_INVALID\"}]}",extraction);
         String legacyDocument=db.queryForObject("SELECT document::text FROM skill_llm_work WHERE id=?::bigint",String.class,extraction);
         var legacy=json.readValue(legacyDocument,AdvisoryContract.Decoded.class);
@@ -532,7 +621,7 @@ class AdvisoryPipelineIT {
         verifyProjectionRefresh(repository,projector,extraction,vacancy,source);
         verifyPartialRecovery(service);
         assertTrue(output.getAll().contains("completed=4 failed=2 lastRejected=DOCUMENT invalidDocuments=2 invalidAnchors=0"));
-        assertTrue(output.getAll().contains("completed=0 failed=2 lastRejected=PROJECT invalidDocuments=0 invalidAnchors=2"));
+        assertTrue(output.getAll().contains("completed=0 failed=2 lastRejected=DOCUMENT invalidDocuments=2 invalidAnchors=0"));
         assertEquals(legacyDocument,db.queryForObject("SELECT document::text FROM skill_llm_work WHERE id=?::bigint",String.class,extraction));
         assertEquals(legacyAttempts,scalar(ATTEMPTS_SQL));
         assertEquals(legacyBudget,scalar(BUDGET_SQL));
@@ -548,8 +637,8 @@ class AdvisoryPipelineIT {
         assertEquals(1,legacyCard.path("rejectedGroups").asInt());
         assertEquals(5,legacyCard.path("items").size());
         assertFalse(legacyCard.path("comparisonStale").asBoolean());
-        assertEquals("EXPLICIT",legacyCard.at("/items/0/importanceOrigin").asString());
-        assertEquals("EXPLICIT",legacyCard.at("/items/0/alternatives/0/strengthOrigin").asString());
+        assertEquals("MODEL",legacyCard.at("/items/0/importanceOrigin").asString());
+        assertEquals("MODEL",legacyCard.at("/items/0/alternatives/0/strengthOrigin").asString());
         assertTrue(legacyCard.at("/items/0/alternatives/0/interpretation").isNull());
     }
 
@@ -579,7 +668,7 @@ class AdvisoryPipelineIT {
         verifyEmpty(first, 11);
         verifyEmpty(last, 15);
         String committed = projections(first);
-        verifyUnsupportedAnchor(service, middle, stale);
+        verifyInvalidOffset(service, middle, stale);
 
         db.update("UPDATE skill_llm_work SET document=jsonb_set(document,'{groups}','[]') WHERE id=?", middle);
         var retry = service.refreshUntil(Instant.now().plusSeconds(90));
@@ -590,13 +679,13 @@ class AdvisoryPipelineIT {
         assertEquals(0, service.refreshUntil(Instant.now().plusSeconds(90)).comparisons());
     }
 
-    private void verifyUnsupportedAnchor(AdvisoryRefreshService service, long middle, String stale) {
-        // The entire synthetic ASCII source is an exact quote, but it does not mention Rust.
+    private void verifyInvalidOffset(AdvisoryRefreshService service, long middle, String stale) {
+        // An offset beyond the historical source must fail before projection.
         db.update("""
             UPDATE skill_llm_work w SET document=jsonb_set(w.document,'{groups}',jsonb_build_array(
               jsonb_build_object('operator','SINGLE','terms',jsonb_build_array(jsonb_build_object(
                 'name','Rust','kind','TECHNOLOGY','constraints','[]'::jsonb,
-                'evidence',jsonb_build_object('start',0,'end',length(c.source_text),'text',c.source_text))))))
+                'evidence',jsonb_build_object('start',0,'end',length(c.source_text)+1,'text',c.source_text))))))
             FROM skill_public_requirements c WHERE w.id=? AND c.source_id=w.source_id
             """, middle);
         var rejected = service.refreshUntil(Instant.now().plusSeconds(90));
@@ -608,7 +697,9 @@ class AdvisoryPipelineIT {
     private long historicalPartial(String id, int rejected) {
         ingest(id, "Java required. Synthetic comparison case " + id + ".");
         return db.queryForObject("""
-            UPDATE skill_llm_work SET status='PARTIAL',document=jsonb_build_object(
+            UPDATE skill_llm_work SET status='PARTIAL',
+                configuration='advisory-requirements-v2:claude-haiku-5-5:'||repeat('0',64),
+                document=jsonb_build_object(
                 'groups','[]'::jsonb,'complete',false,'rejectedGroups',?::int,
                 'diagnostics','[{"groupIndex":0,"reason":"GROUP_INVALID"}]'::jsonb)
             WHERE id=(SELECT max(id) FROM skill_llm_work) AND status='PENDING' RETURNING id
@@ -625,7 +716,7 @@ class AdvisoryPipelineIT {
         assertEquals(2, db.queryForObject("""
             SELECT count(*) FROM skill_llm_comparisons x JOIN skill_llm_work w ON w.id=x.work_id
             CROSS JOIN skill_llm_settings cfg WHERE work_id=? AND w.status='PARTIAL'
-            AND x.dictionary_revision=cfg.dictionary_revision AND x.result->>'projectionVersion'='1'
+            AND x.dictionary_revision=cfg.dictionary_revision AND x.result->>'projectionVersion'='3'
             AND x.result->>'complete'='false' AND x.result->'items'='[]'::jsonb
             AND x.result->'rejectedGroups'=w.document->'rejectedGroups' AND (x.result->>'rejectedGroups')::int=?
             """, Integer.class, work, rejected));
@@ -643,6 +734,9 @@ class AdvisoryPipelineIT {
         assertEquals(AdvisoryComparison.PROJECTION_VERSION,json.readTree(expected).path("projectionVersion").asInt());
         assertFalse(repository.compareNext(projector, new AdvisoryRefreshProgress()));
 
+        db.update("UPDATE skill_llm_comparisons SET result=result||'{\"projectionVersion\":2}'::jsonb"+where);
+        assertTrue(repository.compareNext(projector, new AdvisoryRefreshProgress()));
+        assertEquals(expected,scalar(projection));
         db.update("UPDATE skill_llm_comparisons SET result=result-'projectionVersion'"+where);
         assertTrue(repository.compareNext(projector, new AdvisoryRefreshProgress()));
         assertEquals(expected,scalar(projection));
@@ -669,9 +763,9 @@ class AdvisoryPipelineIT {
         String text="Java required with Kafka";
         var source=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.SourceDTO("1","rev",text);
         var decoded=new AdvisoryContract().decode("""
-            {"complete":true,"groups":[{"operator":"SINGLE","terms":[
+            {"complete":true,"groups":[{"role":"QUALIFICATION","operator":"SINGLE","importance":"REQUIRED","terms":[
               {"name":"Java","kind":"TECHNOLOGY","quote":"Java required with Kafka","cue":"required"}]}]}
-            """,source,new SkillDictionaryConfiguration().reviewedSkillDictionary());
+            """,source);
         var term=decoded.groups().getFirst().terms().getFirst();
         var leaf=new com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.LeafDTO(
             com.alexs.jobagent.evaluation.requirements.dto.RequirementDocumentDTO.Kind.TECHNOLOGY,

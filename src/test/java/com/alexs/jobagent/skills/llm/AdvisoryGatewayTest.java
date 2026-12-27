@@ -151,4 +151,20 @@ class AdvisoryGatewayTest {
             assertTrue(Thread.currentThread().isInterrupted());verify(client).sendAsync(any(HttpRequest.class),any(HttpResponse.BodyHandler.class));
         }finally{Thread.interrupted();}
     }
+
+    static AdvisoryGateway.Result truncated(JsonMapper json) {
+        return reject(json,200,"""
+            {"model":"claude-haiku-5-5","stop_reason":"max_tokens","usage":{"input_tokens":20,"output_tokens":8192},
+             "content":[{"type":"text","text":"{}"}]}
+            """,Map.of());
+    }
+
+    @Test void truncationIsChargeableEvenWhenTextParses() {
+        var result = truncated(new JsonMapper());
+        assertNull(result.content());
+        assertEquals("INVALID_RESPONSE",result.reason());
+        assertEquals(8192,result.outputTokens());
+        assertEquals(AdvisoryGateway.estimatedCost(20,0,0,8192),result.estimatedCost());
+        assertFalse(result.transientRejection());
+    }
 }
