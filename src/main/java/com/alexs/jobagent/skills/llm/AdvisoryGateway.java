@@ -65,20 +65,20 @@ public class AdvisoryGateway {
     }
 
     public Prepared prepare(String source) {
-        byte[] body=json.writeValueAsBytes(Map.of("model",AdvisoryContract.MODEL,"system",AdvisoryContract.PROMPT,
-            "max_tokens",AdvisoryContract.MAX_OUTPUT_TOKENS,"thinking",Map.of("type","disabled"),"service_tier","standard_only",
+        byte[] body=json.writeValueAsBytes(Map.of("model",AdvisoryConfiguration.MODEL,"system",AdvisoryConfiguration.PROMPT,
+            "max_tokens",AdvisoryConfiguration.MAX_OUTPUT_TOKENS,"thinking",Map.of("type","disabled"),"service_tier","standard_only",
             "output_config",Map.of("effort","medium"),"messages",List.of(Map.of("role","user","content",AdvisoryContract.publicDescription(source)))));
-        if(body.length>AdvisoryContract.MAX_REQUEST_BYTES)throw new IllegalArgumentException("LLM_INPUT_BOUND");
+        if(body.length>AdvisoryConfiguration.MAX_REQUEST_BYTES)throw new IllegalArgumentException("LLM_INPUT_BOUND");
         // Bound both the UTF-8 input token count and provider envelope overhead, at the reviewed high tier.
-        long reservation=ExtractionPolicy.cost(AdvisoryContract.MODEL,Math.addExact(body.length,4096),AdvisoryContract.MAX_OUTPUT_TOKENS);
-        return new Prepared(body,reservation,AdvisoryContract.VERSION+":"+AdvisoryContract.MODEL+":"+AdvisoryContract.sha(AdvisoryContract.VERSION+API_VERSION+AdvisoryContract.MODEL+AdvisoryContract.PROMPT+"8192/medium/standard_only"));
+        long reservation=ExtractionPolicy.cost(AdvisoryConfiguration.MODEL,Math.addExact(body.length,4096),AdvisoryConfiguration.MAX_OUTPUT_TOKENS);
+        return new Prepared(body,reservation,AdvisoryConfiguration.VERSION+":"+AdvisoryConfiguration.MODEL+":"+AdvisoryContract.sha(AdvisoryConfiguration.VERSION+API_VERSION+AdvisoryConfiguration.MODEL+AdvisoryConfiguration.PROMPT+"8192/medium/standard_only"));
     }
     public Result send(Prepared prepared,String key) {
         long start=System.nanoTime();
         var request=HttpRequest.newBuilder(endpoint).timeout(TIMEOUT).header("Content-Type","application/json")
             .header("x-api-key",key).header("anthropic-version",API_VERSION)
             .POST(HttpRequest.BodyPublishers.ofByteArray(prepared.bytes())).build();
-        var future=client.sendAsync(request,ignored->new BoundedBodySubscriber(AdvisoryContract.MAX_RESPONSE_BYTES,IllegalStateException::new));
+        var future=client.sendAsync(request,ignored->new BoundedBodySubscriber(AdvisoryConfiguration.MAX_RESPONSE_BYTES,IllegalStateException::new));
         try {
             var response=future.get(TIMEOUT.toMillis(),TimeUnit.MILLISECONDS);
             if(response.statusCode()!=200)return rejected(response,start);
@@ -89,8 +89,8 @@ public class AdvisoryGateway {
             long cost=estimatedCost(input,created,cached,output);
             String req=response.headers().firstValue("request-id").filter(v->v.matches("[A-Za-z0-9_-]{1,128}")).orElse(null);
             String content=null;String reason="INVALID_RESPONSE";
-            if(AdvisoryContract.MODEL.equals(root.path("model").asString())&&(!usage.has("service_tier")||"standard".equals(usage.path("service_tier").asString()))
-                &&output<=AdvisoryContract.MAX_OUTPUT_TOKENS&&"end_turn".equals(root.path("stop_reason").asString())
+            if(AdvisoryConfiguration.MODEL.equals(root.path("model").asString())&&(!usage.has("service_tier")||"standard".equals(usage.path("service_tier").asString()))
+                &&output<=AdvisoryConfiguration.MAX_OUTPUT_TOKENS&&"end_turn".equals(root.path("stop_reason").asString())
                 &&root.path("content").isArray()&&root.path("content").size()==1&&"text".equals(root.path("content").get(0).path("type").asString())
                 &&root.path("content").get(0).path("text").isString()) {
                 content=root.path("content").get(0).path("text").asString();reason=null;

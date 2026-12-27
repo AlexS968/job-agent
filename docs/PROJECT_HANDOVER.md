@@ -1,5 +1,11 @@
 # Job Agent — Project Handover Summary
 
+## Phase 10.3 — Advisory extraction V5
+
+Local role-aware implementation only. Development D and independent Stage C remain pending. See the [V5 operator procedure](PRODUCTION_LLM_HANDOFF.md).
+Live evaluation, publication, deployment and recurring admission are separate gates.
+Pause the entire batch for any incompatible rollback. Track BUG-012 independently.
+
 ## 2026-12-26 — Custom domain before Phase 10.4
 
 The owner selected jobs.alexsablin.dev on existing Porkbun DNS. This supersedes

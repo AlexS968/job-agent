@@ -1,5 +1,243 @@
 # Phase 10.3 | Production LLM advisory skills and dynamic dictionary
 
+## Phase 10.3 | V5.1 candidate after Development D
+
+The gateway binds advisory-requirements-v5, the revised Haiku 5.5 prompt and
+provider settings in its configuration digest. The V3 responses from stages A
+and B are development data. Replay measures Java changes only. A fresh approved
+evaluation, review and release checks are required before production admission.
+Earlier pilot descriptions below are historical where they differ.
+
+The model identifies the role of each occurrence before assigning importance.
+Only directed QUALIFICATION groups are eligible for comparison in V5.
+RESPONSIBILITY, TECH_STACK, EXAMPLE and UNKNOWN retain grounded discoveries.
+Missing or malformed roles and directions and contradictory directions cause
+partial recovery. Stored UNSPECIFIED projects as UNKNOWN. Java checks structure,
+bounds, case-sensitive boundaries and unique unmasked evidence. It does not
+infer headings, connectors, optionality or negation. A grounded assertion can
+still be semantically wrong. The short evidence request omits importanceQuote.
+The decoder still accepts valid optional provenance.
+
+Ordinary multi-term SINGLE children are unresolved discoveries. With an explicit
+open alternative the same structure becomes one open OR. Loss of a branch
+prevents confirmation. Conflicting claims about one occurrence invalidate
+directions before deduplication, retaining a choice over a standalone claim.
+Decoder occurrence lookup assumes a quote mapped by the same masked source
+index. Never pass stored spans to that lookup. Independently validate original
+UTF-16 offsets, substring identity and bounds when reading.
+
+Projection 3 uses MODEL for supported directions. A missing or unspecified
+direction and a damaged group retain terms for discovery without comparison.
+An explicitly open choice may be satisfied but cannot establish a gap.
+A compatible unique deterministic overlap retains its own target and floor.
+Otherwise ADVISORY_FALLBACK compares numeric and CEFR levels only at 0 and 4,
+uses held and expiry for certificates and leaves education unknown. No default
+target or floor is assigned. Suggestions, assessment, deterministic Skills v2,
+ranking, exclusion and the V63 inventory boundary remain owner-controlled.
+
+Read the configuration of the effective extraction, including on duplicate reuse.
+Accept role-free V2–V4 documents and require consistent roles in V5. Null or
+unsupported extraction configurations are isolated through `InvalidDocument`.
+Later comparison drains can select those records again, adding database work
+without paid re-extraction. No reliable legacy discriminator exists for a null
+configuration. When refreshed under the V4/V5 eligibility policy, historical V2
+terms without model importance remain discoverable but lose Java-derived labels
+and comparisons. The reader checks original offsets without reapplying masking.
+No historical deletion, migration or automatic paid re-extraction is required.
+
+### Development D and the V5.1 correction
+
+Development D used V5 at c6716554 on the 20 historical A+B descriptions.
+All 20 requests completed. Java decoded 19 documents, including 17 partial
+documents. Fourteen met the usability rule. Compared with the V4 M2 replay,
+intact reference alternatives increased from 3/11 to 6/11 and supported
+additional mandatory groups from 140/216 to 142/189. Correctly classified
+anchors fell from 92/115 to 89/115. These are development observations on
+reused cases. Source judgments and frozen reference labels are separate.
+
+V5.1 keeps extraction version V5 and projection 3. The prompt asks the model
+to preserve complete choices, including unnamed alternatives, check shared
+quotes and copy inflected names verbatim. Java adds no semantic inference.
+An extra scalar at the JSON root previously invalidated a whole response.
+The decoder now discards unknown root strings, numbers, booleans and nulls.
+Only for UNKNOWN_ROOT_FIELD, groupIndex is -1 and termCount counts discarded
+root fields. This single bounded warning records no field names or values,
+counts no rejected groups or lost skills and does not change completeness.
+Unknown containers, extra nested fields, duplicate keys and trailing content
+remain subject to the existing strict checks.
+
+### Evaluation gates before activation
+
+Replay saved D responses to isolate decoder recovery. Review recovered claims
+against their sources before drawing conclusions about usefulness. Replay
+cannot measure the revised prompt. The proposed seven-case smoke and independent
+Stage C each require separate owner authorization. Confirm the latest hosted
+checks, zero open new-code findings, frozen request identities, pricing and
+financial limits before any authorized inference. Production disposition and
+any limited release mode remain open for owner discussion after Stage C.
+No such mode is implemented.
+
+#### Independent Stage C — owner decision, 2026-12-27
+
+These release minimums and improvement targets apply only to Stage C. They
+leave the historical A/B decisions and Development D unchanged. Each live
+evaluation and production activation still require separate owner approval.
+
+Use 10 new German and 10 new English vacancies
+disjoint from A+B. Freeze occurrence annotations and scoring rules before
+inference. Double-annotate four independently and report agreement on matched
+occurrences plus unmatched spans. Separate confirmed, unsupported and ambiguous
+evidence. Report counts and denominators overall and separately for DE and EN.
+
+| Metric | Release minimum | Target |
+|---|---:|---:|
+| Usable documents | 16/20 | 18/20 |
+| Additional REQUIRED precision | 80% | 90% |
+| Conservative additional REQUIRED precision | 75% | 85% |
+| REQUIRED recall | 75% | 85% |
+| PREFERRED recall | Report only | 75% |
+| Fully correct reference alternatives | Report only | 80% |
+| Documents rated useful or partly useful by the owner | 16/20 | 18/20 |
+
+Count source occurrences. Divide supported additional REQUIRED claims by all
+supported and unsupported additional REQUIRED claims. For conservative precision,
+also include ambiguous claims in the denominator. REQUIRED recall is the share
+of annotated REQUIRED occurrences correctly retained and classified. Require
+at least 40 unambiguous additional REQUIRED judgments for precision and 40
+annotated REQUIRED occurrences for recall. A smaller denominator gives
+insufficient evidence for the corresponding gate.
+
+Require zero REQUIRED labels contradicting explicit optionality or negation,
+zero confirmed mandatory branches detached from explicit alternatives, zero
+confirmed comparisons for non-QUALIFICATION roles and zero confirmed arithmetic
+errors in the target-independent fallback (C1).
+
+### Operator preflight (separate authorization)
+
+1. Verify main, deployed revision and image digest against the completed journal,
+   CI, Sonar new issues and image security evidence. Confirm release idle, no
+   recovery, unchanged V63 and application grants. Require owner acceptance of
+   development and fresh results or an explicit bounded fallback decision.
+2. Verify credential availability without printing it. Check provider service,
+   billing, configuration failures and current official model pricing against
+   the deployed cost formula. Confirm standard service and no cache creation.
+   Record the price evidence, date and operator privately. Stop on mismatch,
+   missing access, an unresolved pause or a request exceeding its reservation.
+3. Save exact private before values using the following readback in one stable
+   snapshot. Do not infer settings from migration defaults. Use an authorized
+   role with queue function access. Store only aggregates outside the private
+   operator record. Check the current Europe/Berlin day and month, including
+   pending and uncertain reservations. The reserved balance includes reconciled
+   estimates, so do not sum these two columns to calculate spending.
+
+```sql
+SELECT to_jsonb(s) AS before_settings FROM public.skill_llm_settings s WHERE singleton;
+SELECT period,reserved_micro_usd,estimated_micro_usd FROM public.skill_llm_budget ORDER BY period;
+SELECT outcome,count(*),sum(reserved_micro_usd),sum(estimated_micro_usd)
+FROM public.skill_llm_attempts GROUP BY outcome;
+SELECT count(*) AS unresolved FROM public.skill_llm_attempts a
+CROSS JOIN public.skill_llm_settings s
+WHERE a.outcome='CLAIMED' OR a.estimated_micro_usd>a.reserved_micro_usd
+   OR (a.outcome='CONFIGURATION_FAILED' AND
+       (s.provider_resume_at IS NULL OR a.started_at>=s.provider_resume_at));
+WITH q AS MATERIALIZED (
+ SELECT public.skill_llm_queue_state(id) AS state,retry_after FROM public.skill_llm_work
+)
+SELECT state,count(*) AS total,
+ count(*) FILTER (WHERE state IN ('PENDING','VALIDATION_LIMIT')
+ AND (retry_after IS NULL OR retry_after<=statement_timestamp())) AS due
+FROM q GROUP BY state ORDER BY state;
+```
+
+Report due PENDING and newly released VALIDATION_LIMIT counts separately,
+including explicit zeros for PRE_ACTIVATION and EXPIRED. Exclude retry waits,
+duplicates and terminal work. List SCREENING separately. If DISABLED or
+PRICE_REVIEW_REQUIRED hides the limit, assess the otherwise eligible PENDING
+rows from the same queue function with due retry dates, separately from
+validation-only releases, after confirming all other guards. Stop if exact
+counts cannot be established. Queue eligibility precedes request size and
+budget checks. Report the backlog before approval. Never reset intake or
+trigger an unscheduled replay.
+
+### Conditional change (only after separate owner authorization)
+
+Use bound parameters in one transaction on a single connection. Acquire the
+same lock as claim and settlement. Repeat the preflight under the lock and
+stop on any changed snapshot, concurrent claim, unavailable tariff or provider
+pause. Do not hold a transaction while obtaining approval or calling a provider.
+
+```sql
+BEGIN;
+SELECT pg_advisory_xact_lock(61003001);
+SELECT to_jsonb(s) FROM public.skill_llm_settings s WHERE singleton FOR UPDATE;
+UPDATE public.skill_llm_settings s
+SET enabled=true, daily_micro_usd=100000, monthly_micro_usd=1500000,
+    request_micro_usd=50000, validation_attempt_limit=NULL,
+    price_reviewed_through=DATE '2027-03-31'
+WHERE singleton AND to_jsonb(s)=CAST(:before_settings AS jsonb)
+  AND first_activated_at IS NOT NULL
+  AND (statement_timestamp() AT TIME ZONE 'Europe/Berlin')::date<=DATE '2027-03-31'
+RETURNING to_jsonb(s);
+```
+
+Require one returned row, exact intended values and unchanged first activation,
+source ceiling, provider resume marker, dictionary revision, attempt history
+and period balances. Otherwise ROLLBACK. Only then COMMIT, repeat readback and
+save the exact after image. Renew official pricing review before expiry.
+PRICE_REVIEW_REQUIRED stops new paid admissions after the reviewed date.
+The proposed limits are USD 0.10/day, 1.50/month and 0.05/request.
+The nullable pilot limit removes only the cumulative count fence.
+
+### Pause, recovery and acceptance
+
+For an immediate paid-admission pause use the same transaction, lock and row
+readback, substituting this update with the current exact snapshot. Require
+one affected row, commit and verify. Reconcile any already admitted requests.
+
+```sql
+UPDATE public.skill_llm_settings s SET enabled=false
+WHERE singleton AND to_jsonb(s)=CAST(:current_settings AS jsonb) RETURNING to_jsonb(s);
+```
+
+For authorized settings recovery, check for intervening changes under the
+same lock. Bind the private before row and exact expected current row. Stop on
+any discrepancy. Restore enabled only with renewed approval and valid pricing,
+otherwise keep the pause. Never edit attempts, balances or provider health.
+
+```sql
+UPDATE public.skill_llm_settings s
+SET enabled=b.enabled AND :resume_authorized,
+    daily_micro_usd=b.daily_micro_usd, monthly_micro_usd=b.monthly_micro_usd,
+    request_micro_usd=b.request_micro_usd, validation_attempt_limit=b.validation_attempt_limit,
+    price_reviewed_through=b.price_reviewed_through
+FROM jsonb_populate_record(NULL::public.skill_llm_settings,CAST(:before_settings AS jsonb)) b
+WHERE s.singleton AND to_jsonb(s)=CAST(:current_settings AS jsonb) RETURNING to_jsonb(s);
+```
+
+Before any incompatible downgrade, pause the entire batch and drain in-flight
+work. Keep it paused until V5 is restored and verified. Disabling paid admission
+alone leaves free refresh running. Preserve all evidence and newer projections.
+Review the release controller's schedule restoration before rollback.
+
+The contact heuristics cover
+common phone, address and recruiting patterns, including inline contact clauses.
+Unusual names, titles, phone formats and ambiguous technical numbers can still
+cause missed or excess masking. Only standalone contact headings mask the remaining description. Inline
+introductions are bounded. Google libphonenumber checks DE and AT national
+formats and international numbers at VALID leniency. The owner accepts residual
+contact risk for personal use of employer-published descriptions. Report residuals
+without values. Further inference requires separate approval.
+
+
+
+Observe the next ordinary eligible source in newest-first processing. Confirm
+one expected attempt, V5 configuration, validated extraction, resolution,
+discovery, owner comparison, UI, ledger reconciliation and duplicate prevention.
+Check unchanged deterministic ranking and exclusion and unresolved failures,
+including BUG-012 independently. Without an eligible vacancy report insufficient
+live evidence and seek separate approval for a bounded observation. Deployment
+alone does not demonstrate recurring operation.
+
 ## Phase 10.3 | Candidate 02 advisory vocabulary (V63, local implementation)
 
 The owner approved a one-time bulk seed as an exception to source-backed admission.
