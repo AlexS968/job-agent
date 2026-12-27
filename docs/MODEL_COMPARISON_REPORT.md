@@ -386,6 +386,8 @@ availability must remain separately visible.
 
 ### Production follow-up — 2026-12-25
 
+Updated through 2026-12-27.
+
 The owner approved a separate production design. [PR #146](https://github.com/AlexS968/job-agent/pull/146)
 introduced controlled Claude advisory extraction and owner-reviewed vocabulary
 changes. [PR #147](https://github.com/AlexS968/job-agent/pull/147) refined
@@ -394,6 +396,9 @@ source-grounded extraction and the cumulative validation ceiling.
 dictionary to 96 identities and 245 forms with V63.
 [PR #149](https://github.com/AlexS968/job-agent/pull/149) separated importance
 from dictionary membership and versioned the interpretation of stored evidence.
+[PR #150](https://github.com/AlexS968/job-agent/pull/150) updated comparison refresh.
+[PR #153](https://github.com/AlexS968/job-agent/pull/153) delivered role-aware V5.1
+on 2026-12-27 and enabled it for regular weekday processing.
 See the [implementation handoff](PRODUCTION_LLM_HANDOFF.md) and
 [ADR 0013](adr/0013-model-comparison-outcome.md), which remains proposed.
 

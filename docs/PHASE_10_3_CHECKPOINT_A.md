@@ -1,5 +1,7 @@
 # Phase 10.3 checkpoint A: pure offline requirements contract
 
+> Historical record. Phase 10.3 — CLOSED. See the [production operator guide](PRODUCTION_LLM_HANDOFF.md) for current behavior.
+
 ## Owner-approved B product and technical dispositions — 2026-12-10
 
 After the limited S1-R confirmation (READY FOR S1/S2), the owner approved the

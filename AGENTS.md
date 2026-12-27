@@ -96,6 +96,6 @@ These shared rules apply to local planning and every project AI task, including 
 - Maintain README, master plan and architecture documents. Record significant decisions in ADRs or appropriate existing documents; avoid unnecessary duplicates.
 - After each task, record a concise result, verification evidence and limitations. Planning, implementation, merge and cloud validation are distinct states.
 - Use the existing AI Career Board and AI Career Narrative shared with Dev Assistant AI. Do not create a competing career-progress tracker.
-- After each merged PR, record the verified step, evidence, limitations and public-safe material in `CAREER_EVIDENCE.md`, AI Career Board and Narrative. The local evidence log does not replace the Board.
+- Record verified steps, limitations and evidence after each merge in the private AI Career repository under career/CAREER_EVIDENCE.md, the Board and the Narrative.
 - Plan integration with the existing merged-PR synchronization mechanism. Do not claim Job Agent integration works before configuration and verification.
 - LinkedIn, CV and interview material must describe actual contribution and verified results. Plans are not shipped achievements; confidential information must not enter public stories.

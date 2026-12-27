@@ -62,12 +62,9 @@ The Architect and owner decide disposition before Codex fixes anything. Escalate
 architectural questions before implementation. Re-review the affected corrections
 and concrete regression risks without restarting unrelated successful verification.
 
-## First audit at the Phase 9 transition
+## Documentation review before publication
 
-Audit **9A, 9B and 9C together**, not only the latest PR or the former 9C-only prompt.
-Follow the current handover for source/PR entry points and actual evidence limits.
-BUG-001–006 are owner-deferred to 10.2. BUG-007 and the older 9A employer-board
-acceptance gap need triage; neither may be silently marked resolved. Existing image
-risk acceptance is limited to its documented artifact/findings/review deadline and
-does not authorize acceptance of a new critical finding. The owner closes Phase 9
-after the audit/disposition/fix/re-review cycle, not because this file exists.
+Check the assigned material against the implementation and release evidence.
+Distinguish deployment and queue activation from completed runs and measured
+quality. Check diagrams, links, English and privacy. Report discrepancies and
+unverified claims together to the Architect. Keep private records out of public drafts.

@@ -26,11 +26,11 @@ future retrieval design remain separate.
 
 ## Verified foundation versus missing work
 
-The repository has extraction gateway, validation, versioned pilot work and source
-provenance as described in the 10.3 plan. It does not follow that approved career
-facts, a production drafting workflow or secure CV delivery already exist. Confirm
-actual schema and code at implementation start; reuse existing source, identity,
-feedback and application primitives where verified, without claiming plans shipped.
+[Advisory Extraction V5.1](PRODUCTION_LLM_HANDOFF.md) supplies validated
+public vacancy evidence and owner-controlled inventory comparisons. Verify
+the source, identity and feedback contracts before reusing them for private
+drafting. Approval for public extraction does not authorize sending career facts.
+
 Do not enable the old manual pilot's dated authority as a shortcut.
 
 ## Product workflow
@@ -132,7 +132,7 @@ backup, retention and deletion of private DB facts in the initial privacy design
 
 Approve provider handling and exact private fields before a drafting call. Initially
 send only needed approved facts and the relevant public vacancy excerpt, not an
-entire CV. Public extraction remains the five-field-only 10.3 contract; private
+entire CV. Public extraction uses the masked vacancy description. Private
 10.4 drafting uses a separate approved data envelope and cache. Untrusted vacancy
 text cannot select extra private facts, tools or system instructions. Rejection
 reasons, including any free text, stay out of provider requests.
@@ -162,10 +162,7 @@ and regressions. If it does not beat the baseline, retain selection-only behavio
 and report that LLM sub-scope incomplete/deferred rather than claiming success.
 Use approved provider controls; a static mock is not live validation. If no model
 advantage is shown, a usable deterministic 10.4 release can be accepted with its
-LLM drafting sub-scope explicitly deferred. This is not failure of the portfolio
-LLM objective: that objective is demonstrated by accepted 10.3 bounded extraction,
-provided its live integration/evaluation actually completed; do not claim it if
-only the offline pilot or dictionary release exists.
+LLM drafting sub-scope explicitly deferred. Phase 10.3 has a separate production extraction workflow.
 
 C. Outcomes and targeted refinement: owner-confirmed submission/status history,
 optional cover-letter draft if worthwhile, and one bounded owner acceptance using
@@ -247,9 +244,7 @@ validated state without resubmitting an uncertain request.
   release. Do not expand to a general document editor.
 - Application/outcome labels and the initial manual confirmation workflow.
 
-These are phase-specific design decisions, not reasons to stall pure offline
-10.3 A, authorized by the owner on 2026-12-10 with BUG-001/003 observation retained
-at checkpoint close under MASTER_PLAN. Rule suggestions from rejection reasons
+These decisions apply to Phase 10.4. Rule suggestions from rejection reasons
 remain a deferred owner wish: revisit after enough distinct owner decisions reveal
 repeatable patterns, with a sample threshold and each rule approved before use.
 They are not dropped or part of the current 10.3/10.4 implementation core.

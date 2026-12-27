@@ -1,5 +1,28 @@
 # Job Agent: Complete delivery plan
 
+## Phase 10.3 — CLOSED
+
+**Advisory Extraction V5.1 — IN PRODUCTION** · **Regular LLM processing — ACTIVE**
+
+On 2026-12-27, [PR #153](https://github.com/AlexS968/job-agent/pull/153) shipped in
+[production release 52156388168](https://github.com/AlexS968/job-agent/actions/runs/52156388168). The weekday batch extracts skills
+from eligible vacancies, records supporting quotes and compares applicant
+qualifications with the owner's assessed inventory. The owner can review
+unknown skills and link or accept them. Deterministic Skills v2 continues
+to control ranking and exclusion.
+
+See [production settings and operating procedures](docs/PRODUCTION_LLM_HANDOFF.md)
+and the [release record](docs/PROJECT_HANDOVER.md). The dated planning decisions
+below describe earlier milestones. The current release record takes precedence
+for Phase 10.3.
+
+## Current delivery priority
+
+Prepare the project documentation, architecture diagrams and synthetic product
+examples before starting another feature. This priority supersedes the README
+placement in the phase table below. Verify scheduled processing separately
+from extraction accuracy. Keep personal materials and interview notes private.
+
 ## 2026-12-25 — Phase 10.3 model comparison and subsequent delivery
 
 The owner accepted the [bilingual evaluation](docs/MODEL_COMPARISON_REPORT.md).
@@ -17,7 +40,7 @@ no runtime behavior and supplies no new production accuracy measurement.
 
 ## Phase 10.3 — Advisory dictionary expansion
 
-The owner approved a one-time advisory dictionary seed with 96 skills. V63 is in local verification. The deterministic dictionary remains pinned. See [the Phase 10.3 handoff](docs/PRODUCTION_LLM_HANDOFF.md).
+The owner approved a one-time advisory dictionary seed with 96 skills. V63 shipped in [PR #148](https://github.com/AlexS968/job-agent/pull/148) and was verified in production. The deterministic dictionary remains pinned. See [the Phase 10.3 handoff](docs/PRODUCTION_LLM_HANDOFF.md).
 
 
 ## December 19, 2026 — independent delivery transition
@@ -31,14 +54,12 @@ D2 authority review. F1 frontend `1707076` published automatically in
 succeeded in [run 50545364613](https://github.com/AlexS968/job-agent-frontend/actions/runs/50545364613) and [run 50545934350](https://github.com/AlexS968/job-agent-frontend/actions/runs/50545934350); the
 frontend version, asset hashes, backend packages and release lock were read back.
 
-B2 is the final planned implementation increment. It uses the exact deployed
-frontend consumer journey, removes the one-time IAM import exception, fixes the
-terminal release retry lock leak and rejects empty immutable assets. The final
-unattended backend deployment, required CI and production readback remain pending.
-The [release runbook](docs/FRONTEND_DELIVERY.md) is authoritative. After acceptance,
-the next product priority is comparison of the two models; that work is separate.
+[PR #144](https://github.com/AlexS968/job-agent/pull/144) completed B2 in
+[production run 50550464954](https://github.com/AlexS968/job-agent/actions/runs/50550464954).
+The [release runbook](docs/FRONTEND_DELIVERY.md) describes the connected browser
+check and the independent deployment model.
 
-## Current owner delivery order — 2026-12-09
+## Historical delivery order — 2026-12-09
 
 This dated disposition supersedes conflicting sequencing and pending-release
 wording in the historical records below and in supporting documents. Keep those
@@ -475,7 +496,7 @@ Then introduce `evaluation_criteria`, `vacancy_evaluations`, `review_feedback`, 
 | 9C. LinkedIn review readiness and shared vacancy browsing | Apply dates, freshness, filters and sorting to all current and future source channels. Make the dominant LinkedIn-alert stream useful before mobile review: preserve and explain advertised geography separately from evidence of permission to work from DE/AT; correct supported old cards through a reviewed bounded repair; show original posting links, known posting date or age, alert receipt and first-stored time without conflating them; show freshness and uncertainty so returning after several days does not lose unseen vacancies. Review the owner session behavior and page usability needed for Telegram handoff. | Real LinkedIn cards can be reviewed with source, role, location, date provenance and an honest next action. A missing posting date or work-country permission stays unknown. The owner can distinguish newly seen, previously seen and availability-unverified vacancies; no arbitrary fixed three-day cutoff silently hides them. |
 | 10.1. Telegram vacancy review and web filters | Review vacancies on demand in a private Telegram chat with enough evidence and the original posting link to make a decision. Save Interested, Not a fit, or Needs clarification with the applicable reason for reviewable stored vacancies, including LinkedIn observations with unknown country eligibility. Use the same per-profile decision history on the web. Show undecided, interested and needs-clarification vacancies by default; provide a separate filter for rejected vacancies and allow revisions. Keep reports on the protected website. | A decision made in either interface appears in the other for the same vacancy and profile. Repeated delivery creates no duplicate feedback. Rejected vacancies are hidden by default and remain reviewable. Unknown geography or missing evidence is shown, not promoted to a recommendation. |
 | 10.2. Website redesign and retained data/link corrections | Implementation/releases and website UI acceptance are complete. BUG-001/003 remain open, deployed and awaiting suitable new production observations; owner disposition 2026-12-10 permits pure offline 10.3 A without waiting. | Check both bugs at each checkpoint close/after a real deployment; retain PASS/FAIL/NO_SUITABLE_DATA evidence. No synthetic closure, historical backfill or manufactured collection. README and BUG-005/006 retain their deferred positions. |
-| 10.3. Skill demand, owner proficiency and explainable matching | Follow the [10.3 plan](docs/PHASE_10_3_SKILLS_MATCHING_PLAN.md): two PRs A+B/calls disabled, then C. A builds a pure scanner, v4 schema/constraints, immutable IDs and matching properties beside frozen v3; review A before B. C drains durable pending work in existing batch, outside transactions. | Honest incomplete/unknown coverage; dictionary baseline first, cloud/local deltas under bounded authorization. Period caps, assumed-billed uncertainty, two-layer cache and reviewed secret wiring. No hidden paid re-extraction on lexicon edits. |
+| 10.3. Skill demand, owner proficiency and explainable matching | **CLOSED** — [Advisory Extraction V5.1](docs/PRODUCTION_LLM_HANDOFF.md) runs in the weekday batch. | Evidence-backed skill discovery, inventory comparison and budget controls are active. Skills v2 retains ranking and exclusion. |
 | 10.4. Evidence-grounded application preparation and outcomes | Follow the [10.4 plan](docs/PHASE_10_4_GROUNDED_APPLICATIONS_PLAN.md): proposed manual owner-scoped DB facts, exact-bullet selection, approval and streamed non-persisted export first; no CV upload/S3 file. | Guard all model owner prose, not only rewriting; scope/canonicalize invariants with no initial translation. Model must beat baseline or drafting is deferred; accepted live 10.3 extraction still demonstrates application-level LLM. Review later document storage before real CV uploads; manual applications need not wait. |
 | Between 10.4 and 10.5. Deferred accounting, notices and README | Establish verified provider-period/accounting evidence for BUG-005, deliver deduplicated Telegram warnings for BUG-006, and publish an evidence-based portfolio README with architecture/CI/CD/data-flow diagrams and approved screenshots. | Keep spending safeguards, unresolved-work accounting and truthful delivery state; no assumed monthly refill or paid continuation. README distinguishes deployed behaviour from plans and contains no private inputs. These tasks do not block 10.3/10.4. |
 | 10.5. Evidence-linked AI career analysis | After owner decisions, skill evidence and application outcomes are available, analyze the Market Analysis report and stored evidence to propose cited career directions and next actions. Select paid LLM/search providers and costs before integration. | AI output distinguishes observed facts from inference; the owner reviews every proposed action. No automatic criteria changes, skill claims or applications. |
@@ -590,7 +611,7 @@ Every phase ends with a review of code security findings, affected dependencies 
 
 The original sequence covered contract/source/cost design, application foundation, safe persistence, the first source, the second source/deduplication, LLM/shortlist and AWS monitoring/restore. Phase 1 has now landed in PR #2. Insert the separate JaCoCo/Sonar quality increment before Phase 2 business logic; PR numbering is assigned by GitHub, not fixed by this illustrative sequence.
 
-Use separate subsequent PRs for feedback, Gmail OAuth, import/reconciliation, cutover and each product increment. After each merged PR, update existing Career Board status from facts and preserve verified CV/LinkedIn/interview material in `CAREER_EVIDENCE.md` and Narrative. No automatic publication.
+Use separate subsequent PRs for feedback, Gmail OAuth, import/reconciliation, cutover and each product increment. After each merged PR, update existing Career Board status from facts and preserve verified CV/LinkedIn/interview material in the private AI Career repository. No automatic publication.
 
 ## 8. Critical rules
 

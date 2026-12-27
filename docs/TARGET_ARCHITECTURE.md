@@ -1,5 +1,21 @@
 # Target Job Agent architecture
 
+## Production skills processing — 2026-12-27
+
+The weekday Java batch reads eligible public vacancy descriptions from the
+PostgreSQL queue. It masks contact data, reserves a request budget and calls
+Claude Haiku 5.5 outside the database transaction. The model classifies
+occurrences, their importance and alternatives. Java validates each term
+against its quote and records evidence, usage and processing versions.
+
+The owner sees the advisory result beside deterministic Skills v2. Only
+required or preferred applicant qualifications can produce a profile
+comparison. The owner reviews unfamiliar terms before dictionary changes.
+Inventory changes refresh comparisons from stored evidence without another
+model call. Skills v2 remains responsible for ranking and exclusion.
+
+See [Advisory Extraction V5.1 operations](PRODUCTION_LLM_HANDOFF.md).
+
 ## December 18, 2026 — delivery architecture
 
 The owner accepted separate automatic frontend/backend repositories and React-only

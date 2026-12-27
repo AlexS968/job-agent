@@ -1,5 +1,21 @@
 # Job Agent bug register
 
+## Operational backlog — 2026-12-27
+
+### BUG-013 — ECS recovery comparison rejects provider defaults
+
+The [PR #153 incident](PRODUCTION_RELEASE_AUTOMATION.md) is resolved.
+The general comparator still compares serialized container definitions
+as strings. In an interrupted apply, absent empty arrays and the differences
+between null and empty IPC/PID modes can prevent recognition of completed
+work. Limit any permanent change to verified ECS equivalences. Retain strict
+checks for image, roles, commands, secrets, permissions and nonempty values.
+
+### BUG-014 — Runtime image review
+
+Open. The operator maintains the findings and follow-up details in the private
+operations record. Track remediation separately from the documentation work.
+
 ## Phase 10.3 — Advisory alternative and importance display
 
 N5, deferred by owner for frontend follow-up. The current advisory UI renders
@@ -16,8 +32,7 @@ Deferred Skills Inventory UX follow-up. Add name and alias search, assessed/unas
 
 - N1 (terminal deployment retry): B2 checks the journal phase before acquiring
   the release lock. Focused tests cover completed, restored, abandoned, failed and
-  missing journals, both absent and foreign-owned locks. Deployment acceptance is
-  pending. For an existing pre-B2 terminal own-lock leak, the documented
+  missing journals, both absent and foreign-owned locks. [B2 deployed](https://github.com/AlexS968/job-agent/actions/runs/50550464954). For an existing pre-B2 terminal own-lock leak, the documented
   `prepare` action for the original SHA/CI run reconciles the terminal lock.
 - Empty immutable frontend objects previously returned HTTP 200, with long-lived
   caching for JS/CSS. B2 returns an explicit 503/no-store for empty objects;
@@ -385,20 +400,12 @@ capture changes do not repair that snapshot or measure live v2 recall.
 
 ## BUG-011 — Advisory importance depends on dictionary membership
 
-Status: local correction prepared for independent review. Deployment and
-production acceptance remain pending.
-
-The V63 advisory path consulted all dictionary aliases when scoping a cue.
-For “Java required with Kafka”, Java changed from REQUIRED to UNKNOWN when
-Kafka became recognizable. The proposed projection uses the extracted spans
-and source clauses. The separate deterministic Skills v2 extractor and the
-evaluation lexicon retain their existing rules.
-
-The proposed interpreter distinguishes explicit and inherited importance from
-an inferred preference. The owner-facing label requires the separate frontend
-release. Historical comparisons can be refreshed only from stored accepted
-terms. The 15 discarded groups from the earlier partial extraction cannot be
-reconstructed from diagnostics. See the [advisory handoff](PRODUCTION_LLM_HANDOFF.md).
+The dictionary-dependent interpretation was replaced in
+[PR #149](https://github.com/AlexS968/job-agent/pull/149).
+[PR #153](https://github.com/AlexS968/job-agent/pull/153) now takes importance
+from the model for grounded qualifications. Dictionary changes can affect
+resolution and profile comparisons. They leave the stored model label intact.
+Previously discarded groups cannot be recovered from diagnostics.
 
 The AWS Certified Developer – Associate title retains its en dash. Other
 spellings can enter through source-backed LINK. The deferred inventory UX
@@ -407,13 +414,9 @@ development. See the [advisory dictionary handoff](PRODUCTION_LLM_HANDOFF.md).
 
 ### Advisory quality follow-up observations
 
-The local correction handles title-style headings, paired negative wording
-and inline section labels. Comma boundaries now scan disjoint segments.
-The long-list regression checks behavior within the request limit. Production
-timing remains unmeasured.
+The earlier heading and cue interpreter has been retired. Check employer-stack
+classification against the supporting quote when reviewing advisory suggestions.
 
-- N2: employer and growth statements may still yield an inferred preference.
-  Defer subject classification until the language policy is refined.
 - N3: standalone years remain descriptive pending an applicability decision.
 - N4: a stored document that repeatedly throws during projection can block
   later work in the ordered comparison queue. Tracked in BUG-012 below.
@@ -426,8 +429,8 @@ On 2026-12-25 four of seven historical rows were updated before a generic
 deferral. Three old projections remained. Their full eligibility and the
 exception are unknown. Deterministic Skills processing continued.
 
-Confirmed in source: the first projection exception ends the drain and a
-later run can select the same stale key first. The local fix advances past
+[PR #150](https://github.com/AlexS968/job-agent/pull/150) shipped the recovery
+path included in the deployed revision. The worker advances past
 invalid stored documents and unsupported anchors after rollback, keeps the
 failed keys stale and records sanitized progress. Database and transaction
 errors still terminate the drain. The eight-second interval does not

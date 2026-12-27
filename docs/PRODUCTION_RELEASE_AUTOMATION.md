@@ -1,5 +1,29 @@
 # Automated production release — implementation and activation handoff
 
+## PR #153 release record — 2026-12-27
+
+**Production deployment — SUCCESSFUL** · [Final run](https://github.com/AlexS968/job-agent/actions/runs/52156388168)
+· GitHub deployment 8886665534
+
+| Artifact | Verified identity |
+| --- | --- |
+| Revision | `cd68863679a0aa4a314a5cfa892093e9e751a78e` |
+| Image digest | `sha256:913fe9c08a3985f4450a2d953aa19fa62d5a05bbfc6b0d64f83c3d9c2b6fd87f` |
+| ECS batch | Revision 36, enabled weekdays at 19:00 Europe/Berlin |
+
+The [first run](https://github.com/AlexS968/job-agent/actions/runs/52137061555)
+completed Terraform apply and stopped before the controller recorded completion.
+The original exception remains unidentified. The recovery check isolated
+six ECS representation differences. Live readback verified nine task definitions,
+four supporting updates and one unchanged queue policy against the approved plan.
+An incident-specific helper repeated the checks and conditionally recorded
+the completed operation against the original journal ETag.
+
+The final run resumed the original release without a second apply. It verified
+compatibility, updated the baseline, registered the deployment and released
+the lock. The journal reached `complete`. The recovery helper was local to
+this incident. Continue to follow the normal recovery controls below.
+
 ## December 18, 2026 — replacement release controls
 
 D1 makes a green main PR merge the ordinary release authorization. D2 retains

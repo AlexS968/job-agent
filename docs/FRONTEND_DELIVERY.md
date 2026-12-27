@@ -1,9 +1,10 @@
 # Independent frontend delivery: publication and local rehearsal
 
-For the one-time [custom HTTPS migration](CUSTOM_DOMAIN.md), both repositories
-must agree on the verified HTTPS origin before merging the cutover. Keep the
-exact frontend pointer fixed across the move. Normal independent publication
-resumes after acceptance.
+The owner site runs at [jobs.alexsablin.dev](https://jobs.alexsablin.dev).
+The [custom HTTPS migration](CUSTOM_DOMAIN.md) shipped in
+[PR #151](https://github.com/AlexS968/job-agent/pull/151).
+[PR #153](https://github.com/AlexS968/job-agent/pull/153) verified the
+frontend and backend pair in the [production release](https://github.com/AlexS968/job-agent/actions/runs/52156388168).
 
 ## Current operating contract (December 19, 2026)
 

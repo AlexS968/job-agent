@@ -1,14 +1,15 @@
 # Phase 10.3 — Skill demand, owner inventory and explainable matching
 
-Status: independent technical incorporation confirmation ACCEPTED, 2026-12-09.
-The earlier interview-preparation advice and independent technical review are
-distinct. A1-A6, C1-C9 and evaluation/10.4 corrections are incorporated; final
-confirmation found no contradiction blocking A. L1/L2 wording is tidied here.
-The owner authorized pure offline A on 2026-12-10 while BUG-001/003 remain open
-production-observation follow-ups. Technical acceptance is of the plan text;
-model execution and production activation are not authorized.
-The owner requested both phase plans be retained in MASTER_PLAN. The installed
-local qwen3:14b comparison is planned; no execution is authorized here.
+## Phase 10.3 — CLOSED
+
+[Advisory Extraction V5.1](PRODUCTION_LLM_HANDOFF.md) is in production.
+The weekday batch processes eligible vacancies under the active admission
+limits. The [handover](PROJECT_HANDOVER.md) records deployment and activation.
+
+## Historical implementation plan
+
+The following checkpoints document design and sequencing. Use the operator
+guide above for the deployed contract and current settings.
 
 ## Owner-approved B product and technical dispositions — 2026-12-10
 
