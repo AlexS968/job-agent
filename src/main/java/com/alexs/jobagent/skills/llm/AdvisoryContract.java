@@ -39,6 +39,7 @@ public final class AdvisoryContract {
     static final String TERMS = "terms";
     private static final String GROUPS = "groups";
     private static final String COMPLETE = "complete";
+    private static final Set<String> ROOT_FIELDS = Set.of(COMPLETE, GROUPS);
     static final Set<String> DIRECTIONS = Set.of("REQUIRED", "PREFERRED", UNSPECIFIED);
     static final Set<String> OPERATORS = Set.of(SINGLE, "OR", "AND");
     static final Set<String> KINDS = Set.of("TECHNOLOGY","COMPETENCY","LANGUAGE","EDUCATION","CERTIFICATION");
@@ -55,6 +56,7 @@ public final class AdvisoryContract {
         boolean unresolved() { return Boolean.TRUE.equals(incomplete); }
         String effectiveOperator() { return open() ? "OR" : operator; }
     }
+    /** Only for UNKNOWN_ROOT_FIELD, termCount counts discarded root fields and groupIndex is -1. */
     public record Diagnostic(int groupIndex,Integer termIndex,String reason,String operator,Integer termCount) {}
     public record Decoded(List<Group> groups, boolean complete, int rejectedGroups,List<Diagnostic> diagnostics) {}
 
@@ -81,12 +83,13 @@ public final class AdvisoryContract {
     private static final String KIND = "kind";
     private static final String EVIDENCE = "quote";
     private static final String CUE = "cue";
+    private static final String INVALID_FIELDS = "INVALID_FIELDS";
     private static final String INVALID_GROUP = "GROUP_INVALID";
 
     public Decoded decode(String content, SourceDTO source) {
         if (source.text().length() > RequirementsPolicy.MAX_INPUT_CHARACTERS) throw new ContractFailure("SOURCE_BOUND");
         var root = document(content);
-        var batch = new Batch(new AdvisoryEvidence(source.text()));
+        var batch = new Batch(new AdvisoryEvidence(source.text()), root.size() - ROOT_FIELDS.size());
         int index = 0;
         for (var input : root.path(GROUPS)) batch.accept(input, index++);
         return batch.finish(root.path(COMPLETE).asBoolean());
@@ -98,7 +101,7 @@ public final class AdvisoryContract {
         }
         try {
             var root = JSON.readTree(content);
-            fields(root, Set.of(COMPLETE, GROUPS));
+            validateRootFields(root);
             if (!root.path(COMPLETE).isBoolean() || !root.path(GROUPS).isArray()) {
                 throw new ContractFailure("DOCUMENT_VALUE_TYPE");
             }
@@ -111,9 +114,22 @@ public final class AdvisoryContract {
         }
     }
 
+    private static void validateRootFields(JsonNode root) {
+        if (root == null || !root.isObject()) throw new ContractFailure(INVALID_FIELDS);
+        for (String name : root.propertyNames()) {
+            if (!ROOT_FIELDS.contains(name) && !isScalar(root.get(name))) {
+                throw new ContractFailure(INVALID_FIELDS);
+            }
+        }
+    }
+
+    private static boolean isScalar(JsonNode value) {
+        return value.isString() || value.isNumber() || value.isBoolean() || value.isNull();
+    }
+
     private static void fields(JsonNode node, Set<String> allowed) {
         if (node == null || !node.isObject() || !allowed.containsAll(node.propertyNames())) {
-            throw new ContractFailure("INVALID_FIELDS");
+            throw new ContractFailure(INVALID_FIELDS);
         }
     }
 
@@ -136,8 +152,11 @@ public final class AdvisoryContract {
         private int bytes = 2;
         private boolean partial;
 
-        Batch(AdvisoryEvidence evidence) {
+        Batch(AdvisoryEvidence evidence, int discardedFields) {
             this.evidence = evidence;
+            if (discardedFields > 0) {
+                diagnostics.add(new Diagnostic(-1, null, "UNKNOWN_ROOT_FIELD", null, discardedFields));
+            }
         }
 
         private static String string(JsonNode node, String key) {

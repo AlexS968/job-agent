@@ -85,6 +85,60 @@ class AdvisoryContractTest {
         return contract.decode(content, new SourceDTO("1", "rev", TEXT));
     }
 
+    @Test void discardedRootScalarsOnlyAddAnAnonymousCount() {
+        var original = extraction(group(SINGLE, term(JAVA, TEXT)));
+        var extras = """
+            "privateKey":"privateValue","fraction":1.5,"flag":false,"empty":null,
+            """;
+        for (boolean complete : new boolean[]{true, false}) {
+            var document = original.replace("true", Boolean.toString(complete));
+            var decoded = decode("{" + extras + document.substring(1));
+            assertEquals(complete, decoded.complete());
+            assertEquals(0, decoded.rejectedGroups());
+            assertEquals(decode(document).groups(), decoded.groups());
+            assertEquals(java.util.List.of(new AdvisoryContract.Diagnostic(-1, null,
+                "UNKNOWN_ROOT_FIELD", null, 4)), decoded.diagnostics());
+            var stored = json.writeValueAsString(decoded);
+            assertFalse(stored.contains("private"));
+            assertEquals(decoded, json.readValue(stored, AdvisoryContract.Decoded.class));
+        }
+    }
+
+    @Test void scalarToleranceDoesNotAdmitContainersDuplicatesOrTrailingContent() {
+        var body = extraction(group(SINGLE, term(JAVA, TEXT))).substring(1);
+        for (String prefix : java.util.List.of("{\"x\":{},", "{\"x\":[],", "{\"x\":0,\"x\":1,")) {
+            assertThrows(AdvisoryContract.ContractFailure.class, () -> decode(prefix + body));
+        }
+        var valid = "{\"x\":1," + body;
+        assertThrows(AdvisoryContract.ContractFailure.class, () -> decode(valid + " false"));
+        assertThrows(AdvisoryContract.ContractFailure.class, () -> decode(valid.replace("complete", "missing")));
+        assertThrows(AdvisoryContract.ContractFailure.class, () -> decode(valid.replace("groups", "missing")));
+    }
+
+    @Test void nestedExtraScalarsStillRejectTheirGroupOrTerm() {
+        var child = term(JAVA, TEXT);
+        var valid = group(SINGLE, child);
+        var extra = "{\"extra\":true,";
+        var value = decode(extraction(extra + valid.substring(1),
+            group(SINGLE, extra + child.substring(1)), valid));
+        assertFalse(value.complete());
+        assertEquals(2, value.rejectedGroups());
+        assertEquals(decode(extraction(valid)).groups(), value.groups());
+        assertEquals(2, value.diagnostics().size());
+        assertTrue(value.diagnostics().stream().allMatch(d -> "INVALID_FIELDS".equals(d.reason())));
+    }
+
+    @Test void rootWarningSurvivesDiagnosticSaturationWithoutChangingLossCounts() {
+        var damaged = group("AND", term("Rust", TEXT), term("Scala", TEXT), term("Go", TEXT));
+        var input = extraction(java.util.Collections.nCopies(64, damaged).toArray(String[]::new));
+        var decoded = decode("{\"extra\":null," + input.substring(1));
+        assertEquals(64, decoded.rejectedGroups());
+        assertFalse(decoded.complete());
+        assertEquals(128, decoded.diagnostics().size());
+        assertEquals(new AdvisoryContract.Diagnostic(-1, null, "UNKNOWN_ROOT_FIELD", null, 1),
+            decoded.diagnostics().getFirst());
+    }
+
     @Test void strictDocumentAndCollectionBounds() {
         var valid = group(SINGLE, term(JAVA, TEXT));
         for (var raw : java.util.List.of("null", "{}", extraction(valid) + " {}",

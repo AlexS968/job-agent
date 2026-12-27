@@ -1,6 +1,6 @@
 # Phase 10.3 | Production LLM advisory skills and dynamic dictionary
 
-## Phase 10.3 | V5 candidate, offline only
+## Phase 10.3 | V5.1 candidate after Development D
 
 The gateway binds advisory-requirements-v5, the revised Haiku 5.5 prompt and
 provider settings in its configuration digest. The V3 responses from stages A
@@ -45,23 +45,37 @@ terms without model importance remain discoverable but lose Java-derived labels
 and comparisons. The reader checks original offsets without reapplying masking.
 No historical deletion, migration or automatic paid re-extraction is required.
 
-Production admission and owner disposition of these residual limitations remain
-pending. V5 semantic quality has not yet been measured live.
+### Development D and the V5.1 correction
+
+Development D used V5 at c6716554 on the 20 historical A+B descriptions.
+All 20 requests completed. Java decoded 19 documents, including 17 partial
+documents. Fourteen met the usability rule. Compared with the V4 M2 replay,
+intact reference alternatives increased from 3/11 to 6/11 and supported
+additional mandatory groups from 140/216 to 142/189. Correctly classified
+anchors fell from 92/115 to 89/115. These are development observations on
+reused cases. Source judgments and frozen reference labels are separate.
+
+V5.1 keeps extraction version V5 and projection 3. The prompt asks the model
+to preserve complete choices, including unnamed alternatives, check shared
+quotes and copy inflected names verbatim. Java adds no semantic inference.
+An extra scalar at the JSON root previously invalidated a whole response.
+The decoder now discards unknown root strings, numbers, booleans and nulls.
+Only for UNKNOWN_ROOT_FIELD, groupIndex is -1 and termCount counts discarded
+root fields. This single bounded warning records no field names or values,
+counts no rejected groups or lost skills and does not change completeness.
+Unknown containers, extra nested fields, duplicate keys and trailing content
+remain subject to the existing strict checks.
 
 ### Evaluation gates before activation
 
-Independent review approved the schema and examples and required one prompt
-clarification about emitting each occurrence once. Confirm the corrected prompt
-identity before freezing Development D. Require final-head hosted CI, Sonar
-Quality Gate and zero open new-code issues. Before transmission, verify pricing,
-budget, request integrity, ledger and separate owner authorization. Plan one
-attempt per existing A+B description (20 total), with no retries and the frozen
-synthetic inventory. Keep raw and effective role and importance separately in
-private evidence. Check all 115 historical anchors and source-review every
-proposed and effective qualification direction. Record tokens, completeness
-and stop reasons per attempt. Stop and review if any output exceeds 7,000 tokens
-or ends at `max_tokens`. Truncation settles known usage without accepting partial
-content.
+Replay saved D responses to isolate decoder recovery. Review recovered claims
+against their sources before drawing conclusions about usefulness. Replay
+cannot measure the revised prompt. The proposed seven-case smoke and independent
+Stage C each require separate owner authorization. Confirm the latest hosted
+checks, zero open new-code findings, frozen request identities, pricing and
+financial limits before any authorized inference. Production disposition and
+any limited release mode remain open for owner discussion after Stage C.
+No such mode is implemented.
 
 #### Independent Stage C — owner decision, 2026-12-27
 
