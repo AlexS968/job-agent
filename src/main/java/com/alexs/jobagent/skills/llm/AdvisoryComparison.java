@@ -21,6 +21,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class AdvisoryComparison {
     static final int PROJECTION_VERSION=3;
+    private static final String INCOMPLETE_FIELD = "incomplete";
+    private static final String EVIDENCE_FIELD = "evidence";
     private static final String MATCH_STATE = "matchState";
     private final SkillScoreRefresh scoring;
     private final JsonMapper json;
@@ -78,26 +80,33 @@ public class AdvisoryComparison {
         if (role == null || !importance.isString() || !AdvisoryContract.DIRECTIONS.contains(importance.asString())) {
             throw new InvalidDocument();
         }
-        boolean discovery = role != AdvisoryContract.Role.QUALIFICATION || group.path("incomplete").asBoolean(false);
+        boolean discovery = role != AdvisoryContract.Role.QUALIFICATION || group.path(INCOMPLETE_FIELD).asBoolean(false);
         if (discovery && !AdvisoryContract.UNSPECIFIED.equals(importance.asString())) throw new InvalidDocument();
     }
 
     private static void validateTypes(JsonNode group) {
-        if (!group.path("operator").isString() || group.hasNonNull("importance") && !group.get("importance").isString()) {
+        var importance = group.path(AdvisoryContract.FIELD);
+        if (!group.path("operator").isString() || group.hasNonNull(AdvisoryContract.FIELD) && !importance.isString()) {
             throw new InvalidDocument();
         }
-        if (group.hasNonNull(AdvisoryContract.OPEN) && !group.get(AdvisoryContract.OPEN).isBoolean()) throw new InvalidDocument();
-        if (group.hasNonNull("incomplete") && !group.get("incomplete").isBoolean()) throw new InvalidDocument();
-        checkOffsets(group.path("importanceQuote"));
-        for (var term : group.path("terms")) {
-            if (!term.path("name").isString() || !term.path("kind").isString()) throw new InvalidDocument();
-            checkOffsets(term.path("evidence"));
-            checkOffsets(term.path("section"));
-            checkOffsets(term.path("strengthEvidence"));
-            for (var constraint : term.path("constraints")) {
-                if (!constraint.path("kind").isString()) throw new InvalidDocument();
-                checkOffsets(constraint.path("evidence"));
-            }
+        checkOptionalBoolean(group, AdvisoryContract.OPEN);
+        checkOptionalBoolean(group, INCOMPLETE_FIELD);
+        checkOffsets(group.path(AdvisoryContract.QUOTE));
+        for (var term : group.path(AdvisoryContract.TERMS)) validateTermTypes(term);
+    }
+
+    private static void checkOptionalBoolean(JsonNode group, String field) {
+        if (group.hasNonNull(field) && !group.get(field).isBoolean()) throw new InvalidDocument();
+    }
+
+    private static void validateTermTypes(JsonNode term) {
+        if (!term.path("name").isString() || !term.path("kind").isString()) throw new InvalidDocument();
+        checkOffsets(term.path(EVIDENCE_FIELD));
+        checkOffsets(term.path("section"));
+        checkOffsets(term.path("strengthEvidence"));
+        for (var constraint : term.path("constraints")) {
+            if (!constraint.path("kind").isString()) throw new InvalidDocument();
+            checkOffsets(constraint.path(EVIDENCE_FIELD));
         }
     }
 
@@ -198,7 +207,7 @@ public class AdvisoryComparison {
         row.put("name", leaf.name());
         row.put("nameKey", resolution.key());
         row.put("kind", leaf.kind());
-        row.put("evidence", leaf.evidence());
+        row.put(EVIDENCE_FIELD, leaf.evidence());
         row.put("constraints", leaf.constraints());
         row.put("strength", eligible(group) ? group.importance() : "UNKNOWN");
         row.put("negated", false);
@@ -219,7 +228,7 @@ public class AdvisoryComparison {
         }
         var projected = new LinkedHashMap<String,Object>();
         projected.put("operator", operator);
-        projected.put("importance", terms.getFirst().get("strength"));
+        projected.put(AdvisoryContract.FIELD, terms.getFirst().get("strength"));
         projected.put("importanceOrigin", terms.getFirst().get("strengthOrigin"));
         projected.put("alternatives", terms);
         if (group.open()) projected.put(AdvisoryContract.OPEN, true);

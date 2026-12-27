@@ -11,8 +11,10 @@ final class AdvisoryPrivacy {
         "(?iu)\\b(?:contact person|ansprechpartner\\w*|ansprechperson\\w*|recruiting contact)\\b|\\b(?:kontakt|contact|recruiter):");
     private static final Pattern RESPONSIBILITY = Pattern.compile(
         "(?iu)\\b(?:du bist|sie sind|du fungierst als)\\h++(?:\\p{L}{1,30}+\\h++){0,2}$");
+    // Match U with diaeresis as one code point or two, in place. Both callers use Unicode case folding.
+    private static final String U_UMLAUT = "(?:\\x{00FC}|u\\x{0308})";
     private static final Pattern INTRODUCTION = Pattern.compile(
-        "(?iu)\\b(?:für (?:fachliche |allgemeine )?fragen\\b|bei fragen wende dich an|bei fragen wenden sie sich an|bitte wenden sie sich an|"
+        "(?iu)\\b(?:f" + U_UMLAUT + "r (?:fachliche |allgemeine )?fragen\\b|bei fragen wende dich an|bei fragen wenden sie sich an|bitte wenden sie sich an|"
         + "for questions contact|please contact|reach out to)\\b");
     private static final Pattern CONTACT_END = Pattern.compile("(?iu)[;|•]|[!?]|(?<!\\bdr)(?<!\\bprof)(?<!\\b\\p{L})\\.(?=\\h|$)");
     private static final Pattern PHONE_LABEL = Pattern.compile(
@@ -20,9 +22,12 @@ final class AdvisoryPrivacy {
     private static final PhoneNumberUtil NUMBERS = PhoneNumberUtil.getInstance();
     private static final Pattern HEADING = Pattern.compile(
         "(?iu)(?:(?:your|dein|ihr) )?(?:contact(?: person| details)?|recruiter|kontakt|ansprechperson|ansprechpartner)(?:in)?[ :]*");
-    private static final Pattern POSTAL = Pattern.compile(
-        "(?:[A-Z]{1,2}-)?\\d{4,5} +\\p{Lu}[\\p{L} .-]{1,65}|.{1,80}, +\\d{4,5} +\\p{Lu}[\\p{L} .-]{1,45}|"
-        + "(?iu).{1,100}\\b(?:street|avenue|road|lane|boulevard|drive)\\b.{0,80}\\d{5}(?:-\\d{4})?");
+    private static final Pattern POSTCODE_CITY = Pattern.compile(
+        "(?:[A-Z]{1,2}-)?\\d{4,5} +\\p{Lu}[\\p{L} .-]{1,65}");
+    private static final Pattern ADDRESS_WITH_CITY = Pattern.compile(
+        ".{1,80}, +\\d{4,5} +\\p{Lu}[\\p{L} .-]{1,45}");
+    private static final Pattern US_ADDRESS = Pattern.compile(
+        "(?iu).{1,100}\\b(?:street|avenue|road|lane|boulevard|drive)\\b.{0,80}\\d{5}(?:-\\d{4})?");
     private static final Pattern STREET = Pattern.compile(
         "(?iu).{1,70}(?:strasse|straße|str\\.|platz|weg|allee|gasse) +\\d{1,4}[a-z]?");
     private static final Pattern PERSON = Pattern.compile(
@@ -32,7 +37,9 @@ final class AdvisoryPrivacy {
         + "people (?:business partner|partner|recruiter|operations manager)|personalreferent(?:in|/in)?)\\b");
     private static final Pattern SECTION = Pattern.compile(
         "(?iu).{0,55}\\b(?:skills|requirements|qualifications|experience|anforderungen|profil|kenntnisse|erfahrung|"
-        + "required|preferred|optional|erforderlich|erwünscht|technologies|tech stack|benefits|aufgaben)\\b.*");
+        + "technologies|tech stack|benefits|aufgaben)\\b.*");
+    private static final Pattern IMPORTANCE = Pattern.compile(
+        "(?iu).{0,55}\\b(?:required|preferred|optional|erforderlich|erw" + U_UMLAUT + "nscht)\\b.*");
     private static final Pattern LINES = Pattern.compile("[^\\r\\n]++");
     private static final Pattern[] CONTACT_START = {CONTACT, INTRODUCTION};
     private static final Pattern SIGNATURE = Pattern.compile(
@@ -58,27 +65,32 @@ final class AdvisoryPrivacy {
         var lines = LINES.matcher(source);
         while (lines.find()) {
             String line = lines.group().strip();
-            if (line.isEmpty()) continue;
             if (HEADING.matcher(line).matches()) {
                 blank(out, lines.start(), source.length());
                 break;
             }
-            if (previous >= 0 && standaloneContact(line, phoneLines, lines.start() + lines.group().indexOf(line))) {
-                maskSignature(source, out, previous, previousEnd);
+            if (!line.isEmpty()) {
+                if (previous >= 0 && standaloneContact(line, phoneLines, lines.start() + lines.group().indexOf(line))) {
+                    maskSignature(source, out, previous, previousEnd);
+                }
+                if (address(line) || recruiter(line)) {
+                    maskPreviousName(source, out, previous);
+                    blank(out, lines.start(), lines.end());
+                }
+                maskContacts(lines.group(), lines.start(), out);
+                previous = lines.start();
+                previousEnd = lines.end();
             }
-            if (address(line) || recruiter(line)) {
-                maskPreviousName(source, out, previous);
-                blank(out, lines.start(), lines.end());
-            }
-            maskContacts(lines.group(), lines.start(), out);
-            previous = lines.start();
-            previousEnd = lines.end();
         }
+        maskInline(source, out);
+        return out.toString();
+    }
+
+    private static void maskInline(String source, StringBuilder out) {
         for (var pattern : INLINE) {
             var match = pattern.matcher(source);
             while (match.find()) blank(out, match.start(), match.end());
         }
-        return out.toString();
     }
 
     // With no country hint, try both supported national plans. Each also parses +country numbers.
@@ -105,7 +117,7 @@ final class AdvisoryPrivacy {
     private static void maskSignature(String source, StringBuilder out, int start, int end) {
         String line = source.substring(start, end).strip();
         if (line.length() <= 132 && SIGNATURE.matcher(line).matches()
-                && !SECTION.matcher(line).matches() && !TECHNICAL_PREFIX.matcher(line).lookingAt()) {
+                && !isSection(line) && !TECHNICAL_PREFIX.matcher(line).lookingAt()) {
             blank(out, start, end);
         }
     }
@@ -131,16 +143,23 @@ final class AdvisoryPrivacy {
         int start = label;
         while (start > 0 && label - start < 120 && ";|•.!?".indexOf(line.charAt(start - 1)) < 0) start--;
         String prefix = line.substring(start, label).strip();
-        if (prefix.isEmpty() || SECTION.matcher(prefix).matches()) return label;
+        if (prefix.isEmpty() || isSection(prefix)) return label;
         return PERSON.matcher(prefix).lookingAt() ? start : label;
     }
 
+    private static boolean isSection(String line) {
+        return SECTION.matcher(line).matches() || IMPORTANCE.matcher(line).matches();
+    }
+
     private static boolean recruiter(String line) {
-        return line.length() <= 80 && RECRUITMENT.matcher(line).find() && !SECTION.matcher(line).matches();
+        return line.length() <= 80 && RECRUITMENT.matcher(line).find() && !isSection(line);
     }
 
     private static boolean address(String line) {
-        return STREET.matcher(line).matches() || (POSTAL.matcher(line).matches() && !SECTION.matcher(line).matches());
+        if (STREET.matcher(line).matches()) return true;
+        boolean postal = POSTCODE_CITY.matcher(line).matches() || ADDRESS_WITH_CITY.matcher(line).matches()
+            || US_ADDRESS.matcher(line).matches();
+        return postal && !isSection(line);
     }
 
     private static void maskPreviousName(String text, StringBuilder out, int start) {
@@ -148,7 +167,7 @@ final class AdvisoryPrivacy {
         int end = start;
         while (end < text.length() && text.charAt(end) != '\n' && text.charAt(end) != '\r') end++;
         String line = text.substring(start, end).strip();
-        if (PERSON.matcher(line).matches() && !SECTION.matcher(line).matches()) blank(out, start, end);
+        if (PERSON.matcher(line).matches() && !isSection(line)) blank(out, start, end);
     }
 
     private static void blank(StringBuilder out, int start, int end) {

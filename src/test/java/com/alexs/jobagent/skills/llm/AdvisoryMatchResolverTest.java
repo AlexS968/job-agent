@@ -56,4 +56,11 @@ class AdvisoryMatchResolverTest {
         assertEquals(State.UNKNOWN,duplicate.get(STATE));
         assertFalse(duplicate.containsKey("floor"));
     }
+
+    @Test void serializedAssessmentRetainsLevelOrStructuredFact() {
+        var numeric = resolve(Kind.TECHNOLOGY, "{\"level\":4,\"fact\":\"unused\"}", List.of());
+        var certificate = resolve(Kind.CERTIFICATION, "{\"level\":null,\"fact\":{\"held\":true}}", List.of());
+        assertEquals(4, json.valueToTree(numeric).path("assessment").asInt());
+        assertEquals(json.readTree("{\"held\":true}"), json.valueToTree(certificate).path("assessment"));
+    }
 }

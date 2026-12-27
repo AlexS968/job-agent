@@ -42,7 +42,7 @@ final class AdvisoryMatchResolver {
             if ("EDUCATION".equals(term.kind())) return;
             state = fallback(id, term.kind(), assessment);
         }
-        row.put("assessment", assessment.hasNonNull(LEVEL) ? assessment.get(LEVEL) : assessment.get(FACT));
+        row.put("assessment", assessment.get(assessment.hasNonNull(LEVEL) ? LEVEL : FACT));
         row.put("matchState", state);
         row.put("matchOrigin", match == null ? "ADVISORY_FALLBACK" : "DETERMINISTIC");
     }

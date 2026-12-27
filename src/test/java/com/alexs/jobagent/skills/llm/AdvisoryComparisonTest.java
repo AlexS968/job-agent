@@ -252,4 +252,14 @@ class AdvisoryComparisonTest {
             assertFalse(row.has("assessment"));
         }
     }
+
+    @Test void invalidStoredFlagsAndConstraintTypesRemainIsolated() {
+        String config = configuration(4);
+        for (String fields : List.of("\"openAlternative\":1,", "\"incomplete\":\"false\",", "\"importance\":true,")) {
+            assertInvalid(storedDocument(fields), config);
+        }
+        for (String constraint : List.of("{\"kind\":1}", "{\"kind\":\"VERSION\",\"evidence\":{\"start\":\"0\",\"end\":4,\"text\":\"Java\"}}")) {
+            assertInvalid(storedDocument("").replace("[]", "[" + constraint + "]"), config);
+        }
+    }
 }

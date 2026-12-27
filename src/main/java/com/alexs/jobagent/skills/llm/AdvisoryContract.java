@@ -117,28 +117,10 @@ public final class AdvisoryContract {
         }
     }
 
-    private static String string(JsonNode node, String key) {
-        if (!node.path(key).isString()) throw new ContractFailure("INVALID_STRING");
-        return node.get(key).asString();
-    }
-
     private record Input(int index, String operator, int count) {
         Diagnostic diagnostic(Integer term, String reason) {
             return new Diagnostic(index, term, reason, operator, count);
         }
-    }
-
-    private static Input metadata(JsonNode group, int index) {
-        fields(group, Set.of(OPERATOR, TERMS, FIELD, QUOTE, OPEN, ROLE));
-        String operator = string(group, OPERATOR);
-        int size = group.path(TERMS).size();
-        if (!OPERATORS.contains(operator) || !group.path(TERMS).isArray() || size == 0
-                || size > RequirementsPolicy.MAX_CHILDREN) throw new ContractFailure(INVALID_GROUP);
-        if (group.has(OPEN) && !group.get(OPEN).isBoolean()) throw new ContractFailure(INVALID_GROUP);
-        if (group.path(OPEN).asBoolean(false) && "AND".equals(operator)) {
-            throw new ContractFailure(INVALID_GROUP);
-        }
-        return new Input(index, operator, size);
     }
 
     private static final class Batch {
@@ -156,6 +138,24 @@ public final class AdvisoryContract {
 
         Batch(AdvisoryEvidence evidence) {
             this.evidence = evidence;
+        }
+
+        private static String string(JsonNode node, String key) {
+            if (!node.path(key).isString()) throw new ContractFailure("INVALID_STRING");
+            return node.get(key).asString();
+        }
+
+        private static Input metadata(JsonNode group, int index) {
+            fields(group, Set.of(OPERATOR, TERMS, FIELD, QUOTE, OPEN, ROLE));
+            String operator = string(group, OPERATOR);
+            int size = group.path(TERMS).size();
+            if (!OPERATORS.contains(operator) || !group.path(TERMS).isArray() || size == 0
+                    || size > RequirementsPolicy.MAX_CHILDREN) throw new ContractFailure(INVALID_GROUP);
+            if (group.has(OPEN) && !group.get(OPEN).isBoolean()) throw new ContractFailure(INVALID_GROUP);
+            if (group.path(OPEN).asBoolean(false) && "AND".equals(operator)) {
+                throw new ContractFailure(INVALID_GROUP);
+            }
+            return new Input(index, operator, size);
         }
 
         void accept(JsonNode raw, int index) {

@@ -146,4 +146,43 @@ class AdvisoryPrivacyTest {
         }
     }
 
+    @Test void germanContactFormsPreserveOriginalEvidenceOffsets() {
+        String prefix = "📌 Java; ";
+        String suffix = "; Kotlin";
+        for (String cue : new String[]{"für", "FÜR", "fu\u0308r", "FU\u0308R"}) {
+            String contact = cue + " Fragen " + CONTACT_NAME;
+            String source = prefix + contact + suffix;
+            assertPreparedMask(source, prefix + " ".repeat(contact.length()) + suffix);
+            var evidence = decode(source, group(KOTLIN, KOTLIN)).groups().getFirst().terms().getFirst().evidence();
+            assertEquals(source.indexOf(KOTLIN), evidence.start());
+            assertEquals(source.length(), evidence.end());
+            assertEquals(KOTLIN, source.substring(evidence.start(), evidence.end()));
+        }
+    }
+
+    @Test void germanPreferenceProtectsTechnicalPrefixBeforeContactLabel() {
+        for (String word : new String[]{"erwünscht", "ERWÜNSCHT", "erwu\u0308nscht", "ERWU\u0308NSCHT"}) {
+            String prefix = "Spring Boot " + word + " ";
+            String contact = "Kontakt: " + CONTACT_NAME;
+            assertPreparedMask(prefix + contact, prefix + " ".repeat(contact.length()));
+        }
+    }
+
+    @Test void postalFormatsKeepTheirCaseRulesAndSectionExceptions() {
+        for (String address : new String[]{"A-1010 Wien", "DE-12345 Berlin", "1010 Wien",
+                "Example 7, 1010 Wien", "15 Sample RoAd NY 12345", "8 Example LANE CA 12345-1234"}) {
+            assertPreparedMask(address, " ".repeat(address.length()));
+        }
+        for (String technical : new String[]{"de-12345 Berlin", "12345 berlin", "Example 7, 1010 wien",
+                "2024 Java Experience", "Requirements, 12345 Berlin", "Optional Drive CA 12345"}) {
+            assertPreparedMask(technical, technical);
+        }
+    }
+
+    @Test void longPostalNearMissKeepsBlankLinesAndHeadingBoundary() {
+        String prefix = "Example Street " + "Road, ".repeat(2500) + "1234X\r\n  \r\n";
+        String tail = "Kontakt:\n📌 " + CONTACT_NAME;
+        assertPreparedMask(prefix + tail, prefix + " ".repeat("Kontakt:".length()) + "\n"
+            + " ".repeat(tail.length() - "Kontakt:\n".length()));
+    }
 }

@@ -18,7 +18,19 @@ final class AdvisoryEvidence {
         index = canonical(masked);
     }
 
-    private record Index(String text, int[] offsets) {
+    private static final class Index {
+        private final String text;
+        private final int[] offsets;
+
+        private Index(String text, int[] positions) {
+            this.text = text;
+            this.offsets = Arrays.copyOf(positions, text.length());
+        }
+
+        private int position(int originalOffset) {
+            return Arrays.binarySearch(offsets, originalOffset);
+        }
+
         QuoteDTO original(String source, int start, int length) {
             int from = offsets[start];
             int to = offsets[start + length - 1] + 1;
@@ -36,7 +48,7 @@ final class AdvisoryEvidence {
                 text.append(equivalent(ch));
             }
         }
-        return new Index(text.toString(), Arrays.copyOf(offsets, text.length()));
+        return new Index(text.toString(), offsets);
     }
 
     private static char equivalent(char ch) {
@@ -51,8 +63,8 @@ final class AdvisoryEvidence {
 
     QuoteDTO quote(String value) {
         requireText(value, RequirementsPolicy.MAX_QUOTE);
-        String key = canonical(value).text();
-        int at = unique(index.text(), key);
+        String key = canonical(value).text;
+        int at = unique(index.text, key);
         var original = index.original(source, at, key.length());
         requireText(original.text(), RequirementsPolicy.MAX_QUOTE);
         if (!masked.regionMatches(original.start(), original.text(), 0, original.text().length())) {
@@ -82,10 +94,10 @@ final class AdvisoryEvidence {
     static QuoteDTO cue(QuoteDTO evidence, String cue) {
         if (cue == null || cue.isBlank() || cue.length() > RequirementsPolicy.MAX_QUOTE) return null;
         var local = canonical(evidence.text());
-        String key = canonical(cue).text();
+        String key = canonical(cue).text;
         if (key.isBlank()) return null;
-        int at = local.text().indexOf(key);
-        if (at < 0 || local.text().indexOf(key, at + 1) >= 0) return null;
+        int at = local.text.indexOf(key);
+        if (at < 0 || local.text.indexOf(key, at + 1) >= 0) return null;
         var original = local.original(evidence.text(), at, key.length());
         return new QuoteDTO(original.start() + evidence.start(), original.end() + evidence.start(), original.text());
     }
@@ -98,14 +110,14 @@ final class AdvisoryEvidence {
     // Decoder only: evidence must come from quote() on this instance. Its UTF-16 boundaries
     // map to this exact masked source. Stored offsets require independent substring validation.
     QuoteDTO occurrence(QuoteDTO evidence, String name) {
-        String key = canonical(name).text();
+        String key = canonical(name).text;
         if (!validName(name) || !validName(key)) throw new ContractFailure("NAME_INVALID");
-        int start = Arrays.binarySearch(index.offsets(), evidence.start());
-        int end = Arrays.binarySearch(index.offsets(), evidence.end() - 1) + 1;
-        String slice = index.text().substring(start, end);
+        int start = index.position(evidence.start());
+        int end = index.position(evidence.end() - 1) + 1;
+        String slice = index.text.substring(start, end);
         int found = -1;
         for (int i = slice.indexOf(key); i >= 0; i = slice.indexOf(key, i + 1)) {
-            if (bounded(index.text(), start + i, start + i + key.length())) {
+            if (bounded(index.text, start + i, start + i + key.length())) {
                 if (found >= 0) throw new ContractFailure("TERM_AMBIGUOUS");
                 found = start + i;
             }
