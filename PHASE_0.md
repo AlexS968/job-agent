@@ -87,4 +87,4 @@ Current delivery clarification: Phase 1 delivered only the runnable foundation, 
 
 Until cutover, the current Sheet is the sole old-pipeline master. New test data must not control Gmail or become a second live old-state copy. Cutover requires snapshot, provenance-aware import, employer/vacancy/status/action reconciliation, a final delta with the old writer stopped, cloud rehearsal and only then master switch. Keep rollback export and do not blindly restore snapshots to reverse external effects.
 
-Phase 0 delivered documented requirements/design, not deployed resources. After merged PRs, verify completed scope, evidence and safe CV/LinkedIn/interview material; record it in the existing Career Board, Narrative and CAREER_EVIDENCE.md. Region/budget figures do not authorize paid resource creation.
+Phase 0 delivered documented requirements/design, not deployed resources. After merged PRs, verify completed scope, evidence and safe CV/LinkedIn/interview material; record it in the private AI Career repository. Region/budget figures do not authorize paid resource creation.

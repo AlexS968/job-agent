@@ -1,4 +1,6 @@
-# Phase 10.3 checkpoint B — in-progress implementation record
+# Phase 10.3 checkpoint B — implementation record
+
+> Historical record. Phase 10.3 — CLOSED. See the [production operator guide](PRODUCTION_LLM_HANDOFF.md) for current behavior.
 
 ## Protected skills website increment — 2026-12-10
 

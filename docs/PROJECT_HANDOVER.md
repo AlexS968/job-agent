@@ -1,20 +1,34 @@
 # Job Agent — Project Handover Summary
 
-## Phase 10.3 — Advisory extraction V5
+## Phase 10.3 — CLOSED
 
-Local role-aware implementation only. Development D and independent Stage C remain pending. See the [V5 operator procedure](PRODUCTION_LLM_HANDOFF.md).
-Live evaluation, publication, deployment and recurring admission are separate gates.
-Pause the entire batch for any incompatible rollback. Track BUG-012 independently.
+**Advisory Extraction V5.1 — IN PRODUCTION**
 
-## 2026-12-26 — Custom domain before Phase 10.4
+**Regular LLM processing — ACTIVE**
 
-The owner selected jobs.alexsablin.dev on existing Porkbun DNS. This supersedes
-earlier placement and selection notes below. [Migration procedure](CUSTOM_DOMAIN.md)
-covers the local implementation, temporary two-origin operation, read-only
-release-role delta and abort. No installation or public cutover is implied.
-Retain the validation CNAME for renewal, monitor ACM renewal notices and keep both
-Cognito URL pairs until separate retirement approval. Avoid the advisory batch
-and the outstanding BUG-012 production verification window.
+**Production deployment — SUCCESSFUL**
+
+| Verified on 2026-12-27 | Evidence |
+| --- | --- |
+| Source | [PR #153](https://github.com/AlexS968/job-agent/pull/153), [main revision cd68863](https://github.com/AlexS968/job-agent/commit/cd68863679a0aa4a314a5cfa892093e9e751a78e), [CI](https://github.com/AlexS968/job-agent/actions/runs/52135553725) |
+| Deployment | [Successful release](https://github.com/AlexS968/job-agent/actions/runs/52156388168), GitHub deployment 8886665534, journal complete, release lock cleared |
+| Runtime | ECS batch revision 36, Monday–Friday at 19:00 Europe/Berlin |
+| Activation | Committed at 19:13 UTC. Independent readback confirmed 55 eligible queue entries moved from VALIDATION_LIMIT to PENDING. Attempt history and period balances were unchanged. |
+
+Use the [operator guide](PRODUCTION_LLM_HANDOFF.md) for admission, budget,
+pause and recovery. The [release record](PRODUCTION_RELEASE_AUTOMATION.md)
+documents how the installed artifact was verified. The queue count is an
+activation snapshot. Completed extractions are counted from settled attempts.
+
+The owner site is [jobs.alexsablin.dev](https://jobs.alexsablin.dev)
+([domain release](https://github.com/AlexS968/job-agent/actions/runs/51967465135)).
+Retain the validation CNAME and both Cognito URL pairs through any separate
+endpoint retirement. See [domain operations](CUSTOM_DOMAIN.md).
+
+## Historical delivery notes
+
+The following entries record the state at each checkpoint. Use the release
+and operator records above for present-day operations.
 
 ## 2026-12-25 — Phase 10.3 model comparison and subsequent delivery
 
@@ -29,22 +43,16 @@ uses a separate advisory contract. BUG-010 records the historical scanner
 limitation and BUG-011 tracks vocabulary-independent interpretation. The local
 milestones below are dated checkpoints, not a current deployment inventory.
 
-## Phase 10.3 — Advisory dictionary expansion
+## Advisory delivery milestones
 
-The V62 preflight confirmed the 14-skill and 19-form baseline. The local V63 proposal adds 82 skills and retains 245 forms in total. See [the advisory dictionary handoff](PRODUCTION_LLM_HANDOFF.md) for the scope, measurement and recovery procedure.
-
-
-## December 21, 2026 — Production LLM advisory implementation (local review)
-
-The owner approved advisory Claude Haiku 5.5 extraction and dynamic dictionary
-expansion with the deterministic v2 dictionary pinned. The backend V61 and
-React implementation are prepared on separate branches for independent review.
-Focused offline and isolated PostgreSQL results are in [the handoff](PRODUCTION_LLM_HANDOFF.md).
-The consolidated D1–D3/F1–F10 correction and focused checks are in
-[the targeted re-review handoff](PRODUCTION_LLM_CORRECTIONS.md).
-Production activation, D2 IAM installation, connected browser verification, normal
-CI/CD and owner acceptance remain pending. The completed model comparison and
-its publication are separate from production integration.
+[PR #146](https://github.com/AlexS968/job-agent/pull/146) introduced the public
+source queue and advisory dictionary. [PR #147](https://github.com/AlexS968/job-agent/pull/147)
+refined extraction. [PR #148](https://github.com/AlexS968/job-agent/pull/148)
+expanded the V63 seed to 96 skills and 245 forms.
+[PR #149](https://github.com/AlexS968/job-agent/pull/149) separated importance
+from dictionary membership. [PR #150](https://github.com/AlexS968/job-agent/pull/150)
+updated comparison refresh. [PR #153](https://github.com/AlexS968/job-agent/pull/153)
+delivered the deployed role-aware contract.
 
 ## December 19, 2026 — B2 final independent delivery
 
@@ -57,16 +65,11 @@ no release lock. The old embedded UI and legacy approval/signing controls are
 retired. The [current operating contract](FRONTEND_DELIVERY.md) supersedes
 transitional instructions below.
 
-B2 is prepared from the verified backend main. It removes the temporary backend
-browser journey and reader import exception, retains the real synthetic API,
-checks out the exact published frontend source revision, corrects N1 and rejects
-empty static objects. Independent focused review accepted B2. Consolidated offline verification passed
-315 tests, Terraform format/init/validate, workflow syntax and authority checks.
-The initial Terraform validate encountered the previously observed sandbox plugin
-IPC failure; the affected validation succeeded on a single local retry. Required
-hosted CI, owner merge and unattended backend production acceptance remain pending.
-The production baseline remains B1/F1 until B2 succeeds. No new
-authority, runtime deployment, commit, push or PR was performed for B2.
+B2 shipped in [PR #144](https://github.com/AlexS968/job-agent/pull/144)
+and [production run 50550464954](https://github.com/AlexS968/job-agent/actions/runs/50550464954).
+It checks the exact published frontend revision against the synthetic API,
+removes the temporary reader import exception and protects terminal release
+retries and empty static objects.
 
 ## December 19, 2026 — B1/F1 correction pass
 
@@ -199,7 +202,6 @@ project from every old chat or rerun successful checks simply to acquire context
 | [Retirement register](SOURCE_ARCHITECTURE_RETIREMENT_REGISTER.md) | Replacement/reconciliation conditions before removing legacy source code. |
 | [Phase 9A/9B guide](PHASE_9A_SOURCE_COVERAGE.md) | Channel/report implementation, cloud evidence and remaining coverage gaps. |
 | [Phase 9C guide](PHASE_9C_LINKEDIN_ENRICHMENT.md), [page runbook](PHASE_6A_PAGE.md) | Enrichment, budget, page/session contracts and dated release/verification records. |
-| [CAREER_EVIDENCE.md](../CAREER_EVIDENCE.md) | Verified milestones and public-safe claims; not a replacement for the existing AI Career Board/Narrative. |
 
 This summary is an index and state snapshot, not another competing master plan.
 Read the latest dated evidence before interpreting an older paragraph marked

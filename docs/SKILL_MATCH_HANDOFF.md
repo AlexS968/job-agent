@@ -1,5 +1,7 @@
 # Skills table and matching v2.0 — local implementation handoff
 
+> Historical record. Phase 10.3 — CLOSED. See the [production operator guide](PRODUCTION_LLM_HANDOFF.md) for current behavior.
+
 Base: merge 64521a8d1df993ce9ed8eb45b14cb7a423001127 (PR #120), including 676fc6cdb3ae6cc2a4542f059b3c469bc5239646. Branch: codex/skills-ui-scoring-v2. The two normative documents were transferred by content; see SKILL_MATCH_ADDENDUM.md for the Architect's rule dispositions. The older checked-out documentation branch has unrelated owner edits and remains in place. The isolated UI prototype remains separate.
 
 ## Review map

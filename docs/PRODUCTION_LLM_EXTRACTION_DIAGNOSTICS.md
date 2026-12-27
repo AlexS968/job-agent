@@ -1,5 +1,7 @@
 # Phase 10.3 | First production extraction diagnostics
 
+> Historical record. Phase 10.3 — CLOSED. See the [production operator guide](PRODUCTION_LLM_HANDOFF.md) for current behavior.
+
 ## Evidence and scope
 
 The December 22 controlled pilot received three provider responses. It accepted one of 35 groups (three unresolved competency terms); 34 groups were rejected. All three documents were PARTIAL. The actual recorded estimated cost was USD 0.003393. The controlled three-attempt limit is exhausted. This correction does not change it.

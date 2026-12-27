@@ -300,7 +300,6 @@ Proposed remote checks: start with Sonar's built-in **Sonar way** gate for new c
 - [Phase 2 task](docs/PHASE_2_TASK.md): merged synthetic persistence and local outbox/dispatcher.
 - [Phase 3 task](docs/PHASE_3_TASK.md): Greenhouse and Lever source contracts, limits and test evidence.
 - [Phase 4 task](docs/PHASE_4_TASK.md): deterministic evaluation baseline and remaining scope.
-- [CAREER_EVIDENCE.md](CAREER_EVIDENCE.md): verified public-safe evidence; not a replacement for the existing AI Career Board.
 - [FIRST_INCREMENT.md](FIRST_INCREMENT.md) and [PROJECT_PLAN.md](PROJECT_PLAN.md): historical supporting plans; the master plan takes precedence.
 
 - [Event-driven processing ADR](docs/adr/0001-event-driven-processing.md): local outbox contract and remaining cloud boundaries.
