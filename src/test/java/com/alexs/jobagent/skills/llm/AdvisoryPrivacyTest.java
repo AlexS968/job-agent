@@ -179,6 +179,12 @@ class AdvisoryPrivacyTest {
         }
     }
 
+    @Test void longGermanNearMissPreservesTechnicalTextBeforeDecomposedContact() {
+        String prefix = "FU\u0308R FRAGENX ".repeat(1200) + "; Spring Boot ERWU\u0308NSCHT; ";
+        String contact = "FU\u0308R FRAGEN " + CONTACT_NAME;
+        assertPreparedMask(prefix + contact, prefix + " ".repeat(contact.length()));
+    }
+
     @Test void longPostalNearMissKeepsBlankLinesAndHeadingBoundary() {
         String prefix = "Example Street " + "Road, ".repeat(2500) + "1234X\r\n  \r\n";
         String tail = "Kontakt:\n📌 " + CONTACT_NAME;

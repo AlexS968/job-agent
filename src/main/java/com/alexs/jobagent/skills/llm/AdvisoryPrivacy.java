@@ -11,11 +11,9 @@ final class AdvisoryPrivacy {
         "(?iu)\\b(?:contact person|ansprechpartner\\w*|ansprechperson\\w*|recruiting contact)\\b|\\b(?:kontakt|contact|recruiter):");
     private static final Pattern RESPONSIBILITY = Pattern.compile(
         "(?iu)\\b(?:du bist|sie sind|du fungierst als)\\h++(?:\\p{L}{1,30}+\\h++){0,2}$");
-    // Match U with diaeresis as one code point or two, in place. Both callers use Unicode case folding.
-    private static final String U_UMLAUT = "(?:\\x{00FC}|u\\x{0308})";
     private static final Pattern INTRODUCTION = Pattern.compile(
-        "(?iu)\\b(?:f" + U_UMLAUT + "r (?:fachliche |allgemeine )?fragen\\b|bei fragen wende dich an|bei fragen wenden sie sich an|bitte wenden sie sich an|"
-        + "for questions contact|please contact|reach out to)\\b");
+        "(?iu)\\b(?:für (?:fachliche |allgemeine )?fragen\\b|bei fragen wende dich an|bei fragen wenden sie sich an|bitte wenden sie sich an|"
+        + "for questions contact|please contact|reach out to)\\b", Pattern.CANON_EQ);
     private static final Pattern CONTACT_END = Pattern.compile("(?iu)[;|•]|[!?]|(?<!\\bdr)(?<!\\bprof)(?<!\\b\\p{L})\\.(?=\\h|$)");
     private static final Pattern PHONE_LABEL = Pattern.compile(
         "(?iu)\\b(?:tel\\.?|telefon|phone|mobil|fon)\\h*+[:=]?\\h*+\\(?\\+?\\d[\\d ()/.-]{4,24}\\d\\b");
@@ -39,7 +37,7 @@ final class AdvisoryPrivacy {
         "(?iu).{0,55}\\b(?:skills|requirements|qualifications|experience|anforderungen|profil|kenntnisse|erfahrung|"
         + "technologies|tech stack|benefits|aufgaben)\\b.*");
     private static final Pattern IMPORTANCE = Pattern.compile(
-        "(?iu).{0,55}\\b(?:required|preferred|optional|erforderlich|erw" + U_UMLAUT + "nscht)\\b.*");
+        "(?iu).{0,55}\\b(?:required|preferred|optional|erforderlich|erwünscht)\\b.*", Pattern.CANON_EQ);
     private static final Pattern LINES = Pattern.compile("[^\\r\\n]++");
     private static final Pattern[] CONTACT_START = {CONTACT, INTRODUCTION};
     private static final Pattern SIGNATURE = Pattern.compile(
