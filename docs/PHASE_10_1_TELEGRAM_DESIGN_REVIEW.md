@@ -7,7 +7,7 @@ every proposed layout change below needs explicit owner approval.
 
 Scope and limits: reviewed the approved image `design/telegram-bot-en.png` and the
 written contract in `PHASE_10_1_TELEGRAM.md`. Did **not** review the technical
-[connection plan](PHASE_10_1_CONNECTION_PLAN.md), source code or any live Telegram
+connection plan, source code or any live Telegram
 client. No test, build or network check was run. Findings are design-level; rendering
 in real Telegram clients, message-length behavior and button wrapping are unverified.
 

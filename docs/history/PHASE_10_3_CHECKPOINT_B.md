@@ -1,6 +1,6 @@
 # Phase 10.3 checkpoint B — implementation record
 
-> Historical record. Phase 10.3 — CLOSED. See the [production operator guide](PRODUCTION_LLM_HANDOFF.md) for current behavior.
+> Historical record. Phase 10.3 — CLOSED. See the [production operator guide](../PRODUCTION_LLM_HANDOFF.md) for current behavior.
 
 ## Protected skills website increment — 2026-12-10
 
@@ -85,7 +85,7 @@ The earlier foundation and contract records below remain historical evidence.
 
 Baseline remains `codex/phase10-3-dictionary-matching`, committed HEAD
 `24ce0895b8e2dd8da039f16e0498efcd48861f65`. Prior work remains uncommitted.
-Private evidence: `/private/tmp/job-agent-phase10-3-website-evidence/`.
+Private evidence: `<local-evidence-root>/job-agent-phase10-3-website-evidence/`.
 `execution-history.json` records exact commands, results, log hashes and the final
 source identity. `transfer-receipt.json` and `verification.json` record guarded
 transfer/preservation and tracked/untracked whitespace checks. `website.patch`
@@ -193,7 +193,7 @@ workspace was copied wholesale. UI/digest completion remains the next unit.
 - `infra/release/owner-policies/skills-digest-batch-send.json.template` permits
   only `sqs:SendMessage` to one explicitly substituted existing FIFO ARN. A complete
   private review artifact is retained at
-  `/private/tmp/job-agent-phase10-3-b-handoff/owner-installation/skills-digest-batch-send.json`
+  `<local-evidence-root>/job-agent-phase10-3-b-handoff/owner-installation/skills-digest-batch-send.json`
   for existing role `job-agent-p5a-batch-pipeline` and the existing Telegram FIFO.
   It was **not installed**. No Terraform resource, `plan_scope` or deploy-role
   authority changed. Digest activation remains separately approval-gated.
@@ -201,7 +201,7 @@ workspace was copied wholesale. UI/digest completion remains the next unit.
 ### Checks, corrections and source identity
 
 All commands/logs and per-file SHA-256 identities are retained in
-`/private/tmp/job-agent-phase10-3-b-handoff/`. The command/result index is
+`<local-evidence-root>/job-agent-phase10-3-b-handoff/`. The command/result index is
 `storage-execution-history.json`; final transfer identity is
 `storage-transfer-receipt.json`. New/untracked whitespace is included.
 
@@ -288,7 +288,7 @@ and V50 drafts are retained outside the repository and must not be deployed.
 
 ## Baseline and preservation
 
-- Worktree: `/Users/alex/Java-Projects/job-agent-main`.
+- Worktree: `<workspace>/job-agent-main`.
 - Branch: `codex/phase10-3-dictionary-matching`.
 - Committed base: `24ce0895b8e2dd8da039f16e0498efcd48861f65`.
 - The six owner documents, the owner-updated A handoff and existing gold template
@@ -298,8 +298,8 @@ and V50 drafts are retained outside the repository and must not be deployed.
 - V49 remains the highest repository migration. V50 was free at inspection; a
   private V50 draft is not an implemented or tested repository migration.
 
-Private evidence directory: `/private/tmp/job-agent-phase10-3-b-handoff/`.
-The isolated implementation workspace is `/private/tmp/job-agent-phase10-3-b-work`.
+Private evidence directory: `<local-evidence-root>/job-agent-phase10-3-b-handoff/`.
+The isolated implementation workspace is `<local-evidence-root>/job-agent-phase10-3-b-work`.
 Its files are not all release-ready; do not copy it wholesale onto the worktree.
 
 ## Implemented and locally tested pure contracts
@@ -442,7 +442,7 @@ release readiness is requested for this progress record.
 
 This appended record supersedes the earlier outstanding synthetic-measurement
 item only; it does not rewrite the prior contract, foundation or website evidence.
-Checkpoint B remains incomplete. See [the measured report](PHASE_10_3_SYNTHETIC_BASELINE.md)
+Checkpoint B remains incomplete. See [the measured report](../PHASE_10_3_SYNTHETIC_BASELINE.md)
 and its linked machine artifact for exact denominators, per-fixture errors,
 source SHA-256 identities, invocation and limitations.
 
@@ -483,9 +483,9 @@ No B completion or review/release readiness is claimed.
 
 **Implemented and locally verified; B remains incomplete.** The eight concrete
 baseline error cases are resolved, including matcher source-mention scope on
-correct annotated input. See [the appended finding/result report](PHASE_10_3_SYNTHETIC_BASELINE.md#baseline-and-related-finding-corrections--2026-12-11)
+correct annotated input. See [the appended finding/result report](../PHASE_10_3_SYNTHETIC_BASELINE.md#baseline-and-related-finding-corrections--2026-12-11)
 for the complete finding-to-fix table, exact before/after denominators, additional
-regressions, failure/correction history and [verification record](evidence/phase10-3/baseline-correction-verification-v2.json).
+regressions, failure/correction history and [verification record](../evidence/phase10-3/baseline-correction-verification-v2.json).
 Prior evidence above is preserved as dated history, not rewritten as newly passed.
 
 The original 32-fixture corpus, annotations, harness/definitions and before-output
@@ -601,7 +601,7 @@ ordinary-Start working-message recovery are preserved. Tests combine comparison
 with the three retained rich Card Facts examples in all three locales without
 exceeding 3500 rendered UTF-16 units. Callback data remain within 64 bytes.
 
-Synthetic actual-renderer examples: [comparison-render-examples.json](evidence/phase10-3/comparison-render-examples.json).
+Synthetic actual-renderer examples: [comparison-render-examples.json](../evidence/phase10-3/comparison-render-examples.json).
 Website text comes from the actual renderer using the existing test DOM; Telegram
 HTML/keyboards come from `render_screen`. This is not real browser, physical-phone,
 production, real owner-inventory or real gold acceptance.
@@ -626,8 +626,8 @@ batch deadline/schedule, dictionary, V1–V51 or capture boundary was changed.
 
 ### Verification and failure/correction history
 
-Private logs/scripts/commands: `/private/tmp/job-agent-phase10-3-comparisons/`.
-[Public verification index](evidence/phase10-3/comparison-verification.json) records
+Private logs/scripts/commands: `<local-evidence-root>/job-agent-phase10-3-comparisons/`.
+[Public verification index](../evidence/phase10-3/comparison-verification.json) records
 source hashes, exact approved heavy commands and log outcomes. Early failure logs
 are retained; no passing broad baseline/foundation suite was repeated by habit.
 
@@ -775,7 +775,7 @@ No production state, IAM installation or live delivery is inferred from tests.
 ### Scope, permissions and artifacts
 
 Changed files are listed exactly in
-`/private/tmp/job-agent-phase10-3-digest/files.json`. Main additions are V53,
+`<local-evidence-root>/job-agent-phase10-3-digest/files.json`. Main additions are V53,
 `SkillsDigestRepository`, `SkillsDigestService`, `telegram_digest.py` and focused
 Java/Python tests. Existing scheduled-batch wiring, explicit release/Terraform
 worker archive lists, skills ACL contract and migration-count fixtures are updated.
@@ -786,7 +786,7 @@ and `skills_digest_queued(uuid,uuid,text)`. Operator schema minimum is now 53.
 
 The previously retained owner-installation artifact for role
 `job-agent-p5a-batch-pipeline` permits only `sqs:SendMessage` on
-`arn:aws:sqs:us-east-1:212857059160:job-agent-p5a-telegram.fifo`. Code requires no
+`arn:aws:sqs:us-east-1:<account-id>:job-agent-p5a-telegram.fifo`. Code requires no
 batch token/SSM access or additional queue action. The artifact and its template
 are unchanged and **not installed**. These retained identifiers are not a fresh
 AWS verification. SQS client uses the existing enabled SQS bean; activation must
@@ -795,7 +795,7 @@ also supply the existing FIFO URL through the digest-specific property.
 ### Verification and execution history
 
 Full commands, failures, corrections and per-file identities are retained in
-`/private/tmp/job-agent-phase10-3-digest/`; `execution-history.json` is the index.
+`<local-evidence-root>/job-agent-phase10-3-digest/`; `execution-history.json` is the index.
 Tests use synthetic data, real local PostgreSQL and real SDK imports with mocked
 external transports. They do not establish live SQS, Telegram or IAM acceptance.
 
@@ -911,7 +911,7 @@ no migration enables delivery or resets a capture/intake boundary.
 ### Verification, failures and exact evidence
 
 Full commands, snapshots, safe diagnostics, logs and final transfer hashes:
-`/private/tmp/job-agent-phase10-3-review-fixes/` (`execution-history.json`,
+`<local-evidence-root>/job-agent-phase10-3-review-fixes/` (`execution-history.json`,
 `files.json`, `transfer-receipt.json`). Only explicit task files are transferred.
 No wholesale copy of the isolated workspace or publication occurs.
 
@@ -954,7 +954,7 @@ No wholesale copy of the isolated workspace or publication occurs.
 
 ### Frozen measurement (identical definitions and denominator)
 
-New measurement: [B-01–B-06 frozen baseline](evidence/phase10-3/b01-b06-frozen-baseline.json).
+New measurement: [B-01–B-06 frozen baseline](../evidence/phase10-3/b01-b06-frozen-baseline.json).
 Existing b-v1/b-v2 reports and both corpus files are untouched. Compare with the
 previous corrected b-v2 report, not by replacing the original poorer before-fix
 measurement. Corpus SHA-256 remains
@@ -1067,7 +1067,7 @@ production context validation or change observation/evaluation behavior.
 
 ### Final-source verification and execution history
 
-Evidence and exact commands: `/private/tmp/job-agent-phase10-3-capture-separation/`
+Evidence and exact commands: `<local-evidence-root>/job-agent-phase10-3-capture-separation/`
 (`run_checks.sh`, affected continuation scripts, `execution-history.json`,
 `files.json`, `transfer-receipt.json`, incremental `capture-separation.patch`).
 All work is transferred by explicit file list after protected hashes are checked.
@@ -1140,7 +1140,7 @@ Checkpoint B remains open.
 - Exact tested tree: `e88fba23b60ad2439e50b8d44ff660cb7b496eeae254c6a214638f17d4d19371`.
 - Code/build/test/config identity:
   `4507e2bcd4b9749357e33b8ac14994f881d76e4f1bcc17288a3e6b563da42e43`.
-- Evidence: `/private/tmp/job-agent-phase10-3-final-verification/` contains
+- Evidence: `<local-evidence-root>/job-agent-phase10-3-final-verification/` contains
   `frozen-source.json`, `COMMANDS.txt`, `results.json`, individual command logs,
   `post-execution-identity.json` and the final documentation/preservation receipt.
   The checkpoint append was made after execution; it is a documentation-only
@@ -1149,7 +1149,7 @@ Checkpoint B remains open.
 ### Commands and results on that exact source
 
 All commands ran sequentially in the isolated `work/` copy. The Python executable
-was `/private/tmp/job-agent-phase10-3-comparisons/sdk-venv/bin/python` (`$PY` below).
+was `<local-evidence-root>/job-agent-phase10-3-comparisons/sdk-venv/bin/python` (`$PY` below).
 No repository source changed during execution. No failing result was replaced by
 an earlier increment's passing result.
 
@@ -1159,7 +1159,7 @@ an earlier increment's passing result.
 | Clean full Maven | `TESTCONTAINERS_PULL_POLICY=com.alexs.jobagent.LocalImagesOnlyPullPolicy TESTCONTAINERS_RYUK_CONTAINER_IMAGE=testcontainers/ryuk:0.14.0 ./mvnw -o -B clean verify` | BUILD SUCCESS: Surefire 375, zero failures/errors, one deliberate baseline skip; Failsafe 331, zero failures/errors/skips. All 78 expected test classes present. |
 | Website Node | `node --test infra/page/tests/browser-session.test.js infra/page/tests/presentation.test.js infra/page/tests/read-recovery.test.js infra/page/tests/session-app.test.js` | 90/90 passed. |
 | Entire website Python discovery, including PostgreSQL main | `PYTHONDONTWRITEBYTECODE=1 JOB_AGENT_TEST_NO_PULL=1 "$PY" -m unittest discover -s infra/page -p 'test_*.py' -v` | 242 runner entries: 240 passed, one ACL assertion failure, one module-loader error (`jwt` absent). PostgreSQL subset: 109/110 passed. |
-| Entire PostgreSQL reverse order | `PYTHONDONTWRITEBYTECODE=1 JOB_AGENT_TEST_NO_PULL=1 PYTHONPATH="$PWD" "$PY" /private/tmp/job-agent-phase10-3-final-verification/reverse_sql.py` | 107/110 passed; ACL failure plus two fixture-order failures. Reverse method order of the entire SqlIntegrationTest and DatabaseStartupTest, fresh isolated PostgreSQL. |
+| Entire PostgreSQL reverse order | `PYTHONDONTWRITEBYTECODE=1 JOB_AGENT_TEST_NO_PULL=1 PYTHONPATH="$PWD" "$PY" <local-evidence-root>/job-agent-phase10-3-final-verification/reverse_sql.py` | 107/110 passed; ACL failure plus two fixture-order failures. Reverse method order of the entire SqlIntegrationTest and DatabaseStartupTest, fresh isolated PostgreSQL. |
 | Entire Telegram Python discovery | `PYTHONDONTWRITEBYTECODE=1 "$PY" -m unittest discover -s infra/telegram -p 'test_*.py' -v` | 98/98 passed. |
 | ACL/packaging/release contracts | `PYTHONDONTWRITEBYTECODE=1 "$PY" -m unittest infra.page.test_skills_permissions infra.release.tests.test_core infra.release.tests.test_contracts -v` | 40/40 passed; no live IAM validation. |
 
@@ -1327,7 +1327,7 @@ OutboxIT, GreenhouseIngestionIT and RuleEvaluationIT. Their execution is explici
 pending the post-review scoped Maven run; they are not reported as already passing.
 This checkpoint append is the only post-test documentation difference.
 
-Evidence directory: `/private/tmp/job-agent-phase10-3-final-blockers/`.
+Evidence directory: `<local-evidence-root>/job-agent-phase10-3-final-blockers/`.
 `final-tested-source.json` identifies all 601 files, bytes and executable modes.
 Final tested tree:
 `1ad066a097820d85014b1e8cf5a3604b9fc377dda1f58443fe311434b67bc105`.
@@ -1441,7 +1441,7 @@ append is the sole post-test documentation difference, separately identified in
 
 ### Approved commands and actual execution
 
-Evidence directory: `/private/tmp/job-agent-phase10-3-scoped-final/`.
+Evidence directory: `<local-evidence-root>/job-agent-phase10-3-scoped-final/`.
 Exact commands/environment/cleanup: `run_scoped.py`; results and durations:
 `results.json`; discovered methods, Maven XML class accounting and N-04 executions:
 `test-summary.json`. The owner approved this **scoped final** sequence explicitly;
@@ -1604,7 +1604,7 @@ unrelated Java, Telegram, baseline, full Website, image or security suite was re
 
 ### Source identity, preservation and handoff
 
-Evidence: `/private/tmp/job-agent-ordering-fix/` contains `run_checks.py`,
+Evidence: `<local-evidence-root>/job-agent-ordering-fix/` contains `run_checks.py`,
 `results.json` (exact commands/outcomes/durations), individual logs,
 `frozen-source.json`, `post-execution-identity.json`, `task.patch` and
 `final-handoff-receipt.json`. Before/after each command, all 601 frozen paths/bytes/
@@ -1690,7 +1690,7 @@ millisecond benchmark. They do **not** close the broader R4 performance gate.
 
 ### Execution history and final-edit coverage
 
-Evidence directory: `/private/tmp/job-agent-sonar-reliability/`.
+Evidence directory: `<local-evidence-root>/job-agent-sonar-reliability/`.
 The owner approved one focused offline command group; exact args/environment and
 outcomes are in `run_checks.py`, `results.json`, `final-affected-results.json` and
 `final-contracts-results.json`, with their complete logs retained.

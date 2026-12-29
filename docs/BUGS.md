@@ -280,7 +280,7 @@ evidence and limits. This is not a waiver for new audit findings.
 - Routine vulnerability review and consolidated remediation: Mondays, at most once per week, Europe/Berlin. First next window: 2026-12-07. This is a working policy, not an installed scheduled job. Mandatory CI checks remain enabled.
 - The owner prioritizes completing Telegram activation and accepts deferral of the current noncritical findings for the exact B2 image below. This includes the three scanner-fixable Medium findings; no immediate package removal, Dockerfile change, rebuild or rescan is required solely for these findings.
 - Revision: `1bd842f7458f176ea51dbe5018b6cbfb6a8d3b00`. Local image: `sha256:a66dd9af1a003c0c1c08fba241ee091d1e6f126f302a3365799296c235171c9d`. ECR digest was not yet assigned when this decision was recorded.
-- Existing Docker Scout 1.28.0 evidence: 0 Critical, 0 High, 38 Medium, 9 Low. All 47 findings were assessed in the implementation triage. No confirmed severe application-reachable exploit path was identified; native-library reachability is not completely proven absent. Acceptance is a bounded risk decision, not a vulnerability-free claim.
+- Historical Docker Scout 1.28.0 results for the image reviewed at that time: 0 Critical, 0 High, 38 Medium, 9 Low. All 47 findings were assessed in the implementation triage. No confirmed severe application-reachable exploit path was identified; native-library reachability is not completely proven absent. Acceptance is a bounded risk decision, not a vulnerability-free claim.
 - Preserve the original SARIF and build evidence at `/private/tmp/job-agent-b2-release.8GGjzA/`; this temporary path is not a durable archive. Preserve evidence with the release record before temporary files are lost.
 - Monday follow-up: consolidate SASL/Expat fixes and any justified base-image/package changes into one maintenance cycle. Package purging and a distribution change are not prerequisites for this release.
 - Exception: a concrete severe applicable exposure or incident requires immediate owner escalation. This acceptance does not cover a different image, newly established severe exploitability, disabled CI, or unrelated production changes.
@@ -389,7 +389,7 @@ REQUIRED and yields a BLOCKER at owner level zero under active ScoringRequiremen
 The isolated SQL regression preserved historical calculation rows. Future
 source exclusions can change as a consequence of the intended structural
 correction. Live capture acceptance remains pending. See
-[production LLM correction handoff](PRODUCTION_LLM_CORRECTIONS.md).
+[production LLM correction handoff](history/PRODUCTION_LLM_CORRECTIONS.md).
 
 Historical evidence from the [evaluation scanner analysis](MODEL_COMPARISON_REPORT.md#5-dictionary-control-and-source-fidelity):
 20/30 descriptions occupied one physical line. All 16 truncated documents

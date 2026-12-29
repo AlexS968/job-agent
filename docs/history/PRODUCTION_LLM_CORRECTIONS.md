@@ -1,6 +1,6 @@
 # Phase 10.3 | Consolidated production LLM corrections
 
-> Historical record. Phase 10.3 — CLOSED. See the [production operator guide](PRODUCTION_LLM_HANDOFF.md) for current behavior.
+> Historical record. Phase 10.3 — CLOSED. See the [production operator guide](../PRODUCTION_LLM_HANDOFF.md) for current behavior.
 
 Status: uncommitted corrected backend and frontend for targeted independent
 re-review. The reviewed 35 backend and 12 frontend files were verified and
