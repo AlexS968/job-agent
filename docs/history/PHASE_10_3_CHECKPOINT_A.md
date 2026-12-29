@@ -1,6 +1,6 @@
 # Phase 10.3 checkpoint A: pure offline requirements contract
 
-> Historical record. Phase 10.3 — CLOSED. See the [production operator guide](PRODUCTION_LLM_HANDOFF.md) for current behavior.
+> Historical record. Phase 10.3 — CLOSED. See the [production operator guide](../PRODUCTION_LLM_HANDOFF.md) for current behavior.
 
 ## Owner-approved B product and technical dispositions — 2026-12-10
 
@@ -227,7 +227,7 @@ No provider secret or implementation was added in A.
 ## Original A checks, exact source and execution history
 
 OpenJDK 21.0.13.0.2; existing cached dependencies only. Working source:
-`/private/tmp/job-agent-phase10-3-checkpoint-a/work`. No installs, downloads,
+`<local-evidence-root>/job-agent-phase10-3-checkpoint-a/work`. No installs, downloads,
 Docker, database, network, model/provider/Ollama, Spring context or deployment ran.
 The six classes below were explicitly owner-approved as one offline group.
 
@@ -264,7 +264,7 @@ CI/Sonar was run; those are not claimed green.
 ## BUG-001/003 observation checkpoint
 
 Reused retained read-only evidence dated **2026-12-10 13:09:45.718505 UTC** from
-`/private/tmp/job-agent-phase10-2-acceptance-check/result-20261210T130945Z.private.json`.
+`<local-evidence-root>/job-agent-phase10-2-acceptance-check/result-20261210T130945Z.private.json`.
 Salary window: eligible work enrolled after successful V49 deployment, newest 100;
 0 work and 0 acquired v2 salary examples. Alert window: received after parser
 release, newest 25; 0 saved alerts. Management-link presence was not established
@@ -352,7 +352,7 @@ lineage/scope decisions are used by runtime behaviour.
 ### S1S2-R1 verification and exact source (before S1-R)
 
 One owner-approved command, executed offline from
-`/private/tmp/job-agent-phase10-3-checkpoint-a/work`:
+`<local-evidence-root>/job-agent-phase10-3-checkpoint-a/work`:
 
 ```sh
 ./mvnw -o -B -Dtest=DictionaryRequirementScannerTest,RequirementsContractTest,RequirementMatcherTest test
@@ -367,7 +367,7 @@ Uncommitted tested draft: **S1S2-R1**.
 Source/test/resource fingerprint:
 `b8b052e799e55405ae6081e7eac9414e742f16d65a6a891f13c455cc29eab8ad`.
 Per-file hashes and run log are retained in
-`/private/tmp/job-agent-phase10-3-checkpoint-a/s1-s2-run-1-source.json` and
+`<local-evidence-root>/job-agent-phase10-3-checkpoint-a/s1-s2-run-1-source.json` and
 `s1-s2-run-1.log`. This fingerprint is not a new Git revision. No Java/test/schema
 edit followed the successful run; only this handoff was updated. Transfer and
 tracked/untracked whitespace checks cover the actual final working tree.
@@ -418,7 +418,7 @@ Two regression methods cover:
 ### S1R-R1 verification and reproducible identity
 
 One explicitly approved offline invocation from
-`/private/tmp/job-agent-phase10-3-checkpoint-a/work`:
+`<local-evidence-root>/job-agent-phase10-3-checkpoint-a/work`:
 
 ```sh
 ./mvnw -o -B -Dtest=DictionaryRequirementScannerTest test
@@ -435,7 +435,7 @@ Base HEAD remains `24ce0895b8e2dd8da039f16e0498efcd48861f65`.
 Uncommitted tested draft: **S1R-R1**.
 Source/test/resource fingerprint:
 `502552951b0cfc1b0e01e3c88266ebc5a33f33c638fe53fa78518ef6c0ed5207`.
-Manifest: `/private/tmp/job-agent-phase10-3-checkpoint-a/s1r-run-1-source.json`;
+Manifest: `<local-evidence-root>/job-agent-phase10-3-checkpoint-a/s1r-run-1-source.json`;
 log: `s1r-run-1.log` in the same directory. The hash is not a Git commit.
 
 Reproduce it locally without a build: for every relative POSIX path in the
@@ -457,7 +457,7 @@ re-review; this fix does not authorize B or resolve its pending dispositions.
 The accepted S1/S2 and S1-R historical records above are retained unchanged.
 The measured B baseline exposed concrete R1/R3 scope/recall failures; these are now
 corrected under the owner's separate baseline-fix authorization, not retroactively
-claimed as part of A. The [B finding/result report](PHASE_10_3_SYNTHETIC_BASELINE.md#baseline-and-related-finding-corrections--2026-12-11)
+claimed as part of A. The [B finding/result report](../PHASE_10_3_SYNTHETIC_BASELINE.md#baseline-and-related-finding-corrections--2026-12-11)
 records all eight original error cases, new EN/DE controls, unchanged frozen labels,
 source identities and execution/failure/correction history. No dictionary expansion.
 

@@ -5,9 +5,7 @@ reference prepared locally; not implemented or deployed. The phase release plan
 and bounded implementation briefs remain to be agreed. Product authority remains
 [MASTER_PLAN.md](../MASTER_PLAN.md).
 
-The [connection/accounts technical proposal](PHASE_10_1_CONNECTION_PLAN.md) defines
-the next reviewable architecture, compatibility, incremental checks and shared
-release/cost/recovery plan. It is proposed, not implementation authorization.
+For the project scope and delivery record, see the [project handover](PROJECT_HANDOVER.md).
 
 ## Approved visual reference
 

@@ -1,7 +1,7 @@
 # ADR 0012 — Independent automatic production delivery
 
 Status: accepted by owner, 2026-12-18. B1, S0, automatic F1 and frontend recovery
-verified on 2026-12-19; final unattended B2 backend acceptance pending.
+verified on 2026-12-19. B2 shipped in [PR #144](https://github.com/AlexS968/job-agent/pull/144).
 
 ## Decision
 

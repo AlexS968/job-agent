@@ -316,7 +316,7 @@ D1–D3: single-owner shared dictionary; immutable first-activation cutoff,
 seven Berlin calendar days and newest eligible work first; no paid work for
 manual owner rejection or baseline ineligibility. Controlled attempts count
 all outcomes, and bounded retry applies only to proven non-billable transient
-rejections. See [the correction handoff](docs/PRODUCTION_LLM_CORRECTIONS.md).
+rejections. See [the correction handoff](docs/history/PRODUCTION_LLM_CORRECTIONS.md).
 The earlier C planning
 paragraphs below are dated proposals where they differ from this disposition.
 

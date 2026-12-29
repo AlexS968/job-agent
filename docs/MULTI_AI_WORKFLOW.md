@@ -1,8 +1,6 @@
 # Job Agent — Multi-AI Development Workflow
 
-Owner-agreed transition, prepared 2026-12-01. This coordination contract is Step 3,
-not evidence that new environments were created, an audit ran or Phase 9 closed.
-It applies with [AGENTS.md](../AGENTS.md), not instead of it. Product scope and
+Use this workflow with [AGENTS.md](../AGENTS.md). Product scope and
 delivery order remain in [MASTER_PLAN.md](../MASTER_PLAN.md); current state is
 indexed by [Project Handover Summary](PROJECT_HANDOVER.md).
 
@@ -153,29 +151,3 @@ for a new document or Work session at every step.
 Reviewer recommendations are **Ready**, **Ready with owner-recorded deferrals**,
 **Blocked**, or **Insufficient evidence**, with reasons. The owner makes the final
 acceptance decision; a recommendation is not itself a merge or phase closure.
-
-## 5. Phase 9 transition and initial independent audit
-
-1. The planned 9C live session-refresh check passed. Read the handover and bug
-   register before inferring completion of other Phase 9 acceptance criteria.
-2. Step 2 prepared the Project Handover Summary. Step 3 prepares this workflow,
-   aligned AGENTS.md and CLAUDE.md. Local files are not publication or activation.
-3. In Step 4, create new role environments only on the owner's explicit request,
-   verify actual repository/instruction access and transfer the handover. Preserve
-   existing sessions until the owner confirms the transfer is sufficient.
-4. Publish the agreed documentation through the owner-controlled GitHub process.
-   Never assume Claude Desktop has local source access or automatically loaded
-   CLAUDE.md. Verify access; otherwise request a sanitized source package.
-5. Claude's first comprehensive audit covers **all 9A/9B/9C**, including integrated
-   architecture, test quality, security, regressions and deployment evidence gaps.
-   Do not restrict it to PR #87 or reuse the superseded 9C-only audit prompt.
-6. Preserve the owner deferral of BUG-001–006 to 10.2. BUG-007 HTTP 502 and the older
-   unverified 9A employer-board chain require honest triage, not a fabricated pass
-   or automatic scope expansion. Assess findings together before assigning fixes.
-7. Codex fixes agreed findings and Claude re-reviews affected corrections. Official
-   Phase 9 closure follows this owner decision cycle; Telegram starts under the new
-   scheme with its agreed phase-release plan.
-
-The scope of prior security acceptance is documented in the master plan/handover:
-recorded image residuals are due for reassessment at the end of Phase 10. Do not
-repeat successful scans without a concrete reason or waive new findings silently.
