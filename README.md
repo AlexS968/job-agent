@@ -1,17 +1,17 @@
 # Job Agent AI
 
 A job posting asks for Java **or** Kotlin. If I know Java, should Kotlin
-show up as a missing skill? I built Job Agent AI to make decisions like this
-visible while I review job postings.
+show up as a missing skill? In Job Agent AI, I can see how the rules
+calculated a posting’s score and check the requirements against the
+employer’s wording.
 
-The application collects postings, screens them against explicit rules and shows
-the source text behind each extracted skill. I can check a requirement against
-my skills inventory and revisit it when my assessment changes.
-On AWS, a scheduled Java batch processes postings and a separate API serves the web app.
+The application collects job postings, screens them against explicit rules
+and compares the requirements with my skills inventory. I can revisit a
+comparison whenever I update my assessment of a skill.
 
 **Java 21 · Spring Boot · PostgreSQL · AWS · Terraform · Claude API**
 
-[Frontend](https://github.com/AlexS968/job-agent-frontend) · [Evaluation](docs/MODEL_COMPARISON_REPORT.md) · [Architecture decisions](docs/adr/)
+[Frontend](https://github.com/AlexS968/job-agent-frontend) · [Evaluation](docs/MODEL_COMPARISON_REPORT.md) · [Architecture](docs/TARGET_ARCHITECTURE.md) · [Architecture decisions](docs/adr/)
 
 [![Java or Kotlin is required. SQL has a minor gap. Kafka is preferred and absent.](docs/images/qualification.png)](docs/images/qualification.png)
 
@@ -37,8 +37,8 @@ My decision stays linked to the posting and the evaluation I reviewed.
 
 ## Architecture
 
-A scheduled Java batch handles ingestion and evaluation. The web application
-uses a separate API so I can review results after the batch exits.
+A scheduled Java batch on AWS handles ingestion and evaluation. The web
+app uses a separate API so I can review results after the batch exits.
 
 ```mermaid
 flowchart LR
@@ -56,16 +56,15 @@ flowchart LR
     handlers <-->|Data API| db
 ```
 
-The diagram shows the main processing and review paths. The batch runs on
-weekdays at 19:00 Europe/Berlin. Database transactions stay short while the
-application waits for queues and model responses outside the transaction.
+The batch runs on weekdays at 19:00 (Europe/Berlin). It waits for queue
+and model responses outside database transactions to keep them short.
 
 ## LLM integration and evaluation
 
 > Experience with Java or Kotlin is required. Familiarity with Kafka is a plus.
 
-The first sentence describes a single requirement with two alternatives.
-Someone who knows Java should not see a separate gap for Kotlin.
+If I know Java, I meet the first requirement, so Kotlin shouldn’t show up
+as a missing skill. The employer lists Kafka as a preference.
 
 ```mermaid
 flowchart TD
@@ -83,13 +82,14 @@ flowchart TD
     review --> view
 ```
 
-Claude distinguishes applicant qualifications from responsibilities, examples
-and mentions of the employer's technology stack. Java checks whether the quoted
-text can be located unambiguously and whether it contains the skill.
-Java can keep supported groups when other groups fail validation.
+Claude identifies which skills the employer expects applicants to have
+and which ones appear in examples, job responsibilities or descriptions
+of the company’s technology stack. Java checks that each quote can be
+located unambiguously in the posting and contains the named skill.
 
 A quote can be genuine even when the model misreads its meaning. I keep
-model output separate from the deterministic ranking and exclusion rules.
+Claude’s suggestions separate from the Skills v2 rules that determine
+ranking and exclusion.
 
 [![Java or Kotlin earns 50 points. SQL at level 3 against a target of 4 earns 40 points.](docs/images/comparison.png)](docs/images/comparison.png)
 
@@ -97,22 +97,32 @@ model output separate from the deterministic ranking and exclusion rules.
 
 ### What the comparison showed
 
-I compared Claude Haiku 5.5, local Qwen3 14B and a dictionary baseline on
-30 English and German job postings. Each model had 90 scheduled attempts.
+The experiment compared Claude Haiku 5.5, a local Qwen3 14B model and a
+dictionary baseline on 30 real job postings, 15 in English and 15 in German.
+Each model had 90 scheduled attempts, three per posting.
 
 | Measure | Claude | Qwen3 |
 | --- | ---: | ---: |
-| Responses with parseable evidence | 88/90 | 61/90 |
+| Attempts with parseable evidence | 88/90 | 61/90 |
 | Median recorded response time | 5.412 s | 116.223 s |
 | Mean recall on 22 paired postings | 48.46% | 49.14% |
 
-The recall difference was inconclusive. Claude returned parseable evidence more
-consistently and responded faster in this setup. Only two of 180 responses
-satisfied the entire experimental contract. That result led me to simplify
-validation and preserve supported groups when other groups fail.
+In this experiment, Claude responded faster and returned parseable
+evidence more often.
+On the 22 postings with comparable results, neither model had a clear
+advantage in recall.
 
-The [evaluation report](docs/MODEL_COMPARISON_REPORT.md) explains the reference
-labels, uncertainty and dictionary results. The production extractor uses a different contract.
+Of the 180 scheduled attempts, 18 timed out. Only two responses passed
+every check in the experimental contract. An offline analysis checked
+each complete group of requirements separately under the same rules and
+recovered 225 valid claim occurrences from 41 rejected responses. The
+same skill could appear more than once in that count.
+
+The production extractor uses a simpler contract. Java can now keep a
+complete group that passes validation even if another group in the same
+response fails. The [evaluation report](docs/MODEL_COMPARISON_REPORT.md)
+explains the validation failures, the dictionary results and the limits
+of the comparison.
 
 ## How I build with AI
 
@@ -120,10 +130,11 @@ I set the product requirements, chose the skill assessment scale and decided
 which steps needed independent review. I used Codex for implementation and
 tests, and Claude for a separate review of the changes and their evidence.
 
-One review exposed a design problem. Java was interpreting headings and
-connectors a second time and overriding model labels. I compared the behavior
-on saved responses before narrowing Java's role to evidence and structure.
-The source quote remains visible so I can challenge the result.
+One review showed that Java was interpreting headings and words like “or”
+a second time, sometimes overriding the model’s labels. After the two
+approaches were compared on saved responses, I decided to limit Java’s
+role in this step to checking the structure and the supporting text.
+I can still read the original quote and check the interpretation myself.
 
 ## Engineering decisions
 
@@ -140,9 +151,10 @@ gives no level, rule-based scoring defaults to a target of 3 and a minimum of 2.
 Without a matching rule-based target, the advisory comparison leaves levels
 1 through 3 unknown.
 
-**Independent releases.** I chose a green merge to protected main as the trigger
-for routine delivery. The frontend can ship without rebuilding the Java batch.
-Backend releases check compatibility with the deployed frontend.
+**Independent releases.** I chose to trigger routine releases when a pull
+request passes the required checks and merges into the protected `main`
+branch. The frontend can ship without rebuilding the Java batch. Backend
+releases check compatibility with the deployed frontend.
 See [the delivery decision](docs/adr/0012-independent-automatic-delivery.md)
 and [the completed rollout](https://github.com/AlexS968/job-agent/pull/144).
 
@@ -152,9 +164,10 @@ PostgreSQL integration tests exercise the persistence boundary. Flyway manages
 schema changes. GitHub Actions runs checks, with JaCoCo reporting coverage and
 SonarCloud analyzing code quality.
 
-Before each model call, the application reserves a conservative cost estimate.
-It settles that reservation against reported usage. An uncertain outcome keeps
-its reservation, limiting the cost of a lost response.
+Before each model call, the application reserves a conservative estimate
+of the cost. It adjusts the reservation when the provider reports usage.
+If the outcome is uncertain, the amount stays reserved because the
+provider may still have charged for the request.
 
 ## Running locally
 
@@ -188,10 +201,11 @@ docker compose down
 
 ## Status and limitations
 
-The first scheduled run after activation made four model requests on December 28, 2026.
-Three returned partial results. Java retained 75 groups and rejected 19 across those three postings.
-One attempt failed. All three stored results have inventory comparison records.
-These counts describe processing. Measuring accuracy requires independent labels.
+On December 28, 2026, the first scheduled run after activation made four
+model requests. One failed and three returned partial results. Across those
+three postings, Java retained 75 groups and rejected 19.
+The application compared all three partial results with my skills inventory.
+Measuring extraction accuracy would require independent labels.
 
 The website is private. The model can miss skills or misinterpret their importance.
 I review the evidence and decide whether to apply.
