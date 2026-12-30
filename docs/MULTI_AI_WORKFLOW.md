@@ -24,8 +24,8 @@ indexed by [Project Handover Summary](PROJECT_HANDOVER.md).
 
 | Role | Environment | Owns | Boundary |
 | --- | --- | --- | --- |
-| Owner | Human | Priorities, acceptance, resource/spend authorization and publication. | Performs push, PR creation, merge and remote deletion unless a specific new instruction delegates an action. |
-| Architect — Job Agent AI | ChatGPT | Architecture, roadmap, scoped briefs/release plans, handoff completeness, finding disposition and owner decisions. | Does not silently expand implementation, bypass agreed independent review or claim Reviewer checks occurred. |
+| Owner | Human | Priorities, architecture decisions, acceptance, resource/spend authorization and publication. | Performs push, PR creation, merge and remote deletion unless a specific new instruction delegates an action. |
+| Architect — Job Agent AI | ChatGPT | Architecture options and roadmap drafts for the owner's decision, scoped briefs and release plans, handoff completeness, finding disposition within the owner's authorized scope and documentation of owner decisions. | Does not silently expand implementation, bypass agreed independent review or claim Reviewer checks occurred. |
 | Implementation — Job Agent AI | Codex | Agreed source/configuration changes, associated documentation, focused checks and uncommitted handoff. | No commit, push or PR; no self-approval or automatic redesign from a finding. |
 | Reviewer — Job Agent AI | Claude, in the owner's selected environment | Independent technical inspection, consolidated findings and affected re-review. | Read-only by default; no unsolicited fixes, execution or production actions. |
 | Master Project Coordinator | Existing cross-project environment | Cross-project coordination. | Does not absorb Job Agent architecture or independently expand its scope. |

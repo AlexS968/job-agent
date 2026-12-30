@@ -127,8 +127,10 @@ of the comparison.
 ## How I build with AI
 
 I set the product requirements, chose the skill assessment scale and decided
-which steps needed independent review. I used Codex for implementation and
-tests, and Claude for a separate review of the changes and their evidence.
+which steps needed independent review. I used ChatGPT to explore architectural
+options and chose which approach to implement. As the design evolved, I
+revisited those choices. I used Codex for implementation and tests, and
+Claude for a separate review of the changes and their evidence.
 
 One review showed that Java was interpreting headings and words like “or”
 a second time, sometimes overriding the model’s labels. After the two
@@ -202,8 +204,10 @@ docker compose down
 ## Status and limitations
 
 On December 28, 2026, the first scheduled run after activation made four
-model requests. One failed and three returned partial results. Across those
-three postings, Java retained 75 groups and rejected 19.
+model requests. One failed. The other three returned partial results. A result is
+partial when the model marks it incomplete or Java has to reject or adjust
+part of it. Across those three postings, Java retained 75 groups and
+rejected 19.
 The application compared all three partial results with my skills inventory.
 Measuring extraction accuracy would require independent labels.
 
