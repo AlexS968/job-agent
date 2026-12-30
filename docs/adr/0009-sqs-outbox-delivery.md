@@ -1,5 +1,8 @@
 # ADR 0009: Bounded SQS transport for existing outbox events
 
+The [scheduled weekday batch](../../README.md#architecture) now uses SQS
+to deliver outbox events. The status below describes the rollout in November 2026.
+
 Status: decision implemented; diagnostic AWS smoke completed on 2026-11-04 and one bounded rules evaluation smoke on 2026-11-06. The owner reports one controlled two-profile batch and two delivered emails on 2026-11-08, then enabled the recurring schedule. Its first run is due 2026-11-10 and remains unverified. The revised report and security-updated image are merged but not deployed; see the [public-safe architecture](../PHASE_5_AWS_ARCHITECTURE.md).
 
 ## Decision

@@ -1,5 +1,8 @@
 # Extracting technical skills from job postings with Claude and Qwen3
 
+I built [Job Agent AI](../README.md), a Java application that runs on AWS,
+to screen postings for my own job search.
+
 ## Executive summary
 
 The study compared Claude Haiku 5.5 and a local Qwen3 14B model on 30 real job
@@ -7,9 +10,16 @@ postings in English and German. Job Agent already used a dictionary to
 identify skills. I wanted to see what the models could find beyond that
 dictionary and whether they could tell which skills an employer required.
 
-Across 180 scheduled attempts, only two responses passed every check in
-the experimental contract. An offline analysis checked each complete
-group of requirements in the saved responses separately. It recovered
+Of 180 scheduled attempts, 18 timed out and only two produced responses
+that passed every check in the experimental pipeline. The overall success
+rate tells us little about how often a model identified a skill correctly.
+
+A single failed check was enough for the validator to reject the entire response.
+Of the 112 attempts classified as `CONTRACT`, 86 failed primarily because
+the evidence for section headings did not meet the requirements.
+
+An offline analysis checked each complete group of requirements in the
+saved responses separately. It recovered
 **225 valid claim occurrences from 41 rejected responses**.
 A skill can appear more than once in that count.
 [Section 6](#6-strict-validation-failures-and-recoverable-signal) explains
@@ -368,8 +378,8 @@ or documents.
 
 ### What survived a second check
 
-The original validator stopped at the first failure. The offline check
-applied the same strict validation rules to each complete group of
+A single failure was enough for the original validator to reject a response.
+The offline check applied the same strict validation rules to each complete group of
 requirements separately. This recovered **225 valid claim occurrences from
 41 rejected responses**. Of those, 26 were missing from the raw claims
 the decoder had retained before stopping.
